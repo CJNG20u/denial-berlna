@@ -1,0 +1,55 @@
+# --- Sensitive diagnostic artifacts: NEVER commit ---
+# Keep raw ADB/fastboot output outside this repository (e.g. ~/denial-berlna-private/).
+raw/
+private/
+logs/
+dumps/
+*.log
+*.dmesg
+logcat*.txt
+getprop*.txt
+bugreport*
+*.zip
+
+# Device images, partition dumps, proprietary firmware
+*.img
+*.img.*
+*.bin
+*.mbn
+*.mdt
+*.b[0-9][0-9]
+*.elf
+*.sparsechunk*
+*.dtb
+*.dtbo
+*.gz
+*.lz4
+*.xz
+*.zst
+*.tar
+*.cpio
+
+# Credentials and keys
+adbkey
+adbkey.pub
+*.pem
+*.key
+*.p12
+.env
+.env.*
+id_rsa*
+id_ed25519*
+.claude/settings.local.json
+
+# Build trees (host-side work lives outside the repo)
+build/
+out/
+kernel/
+linux*/
+*.o
+*.ko
+
+# Editor / OS noise
+.DS_Store
+*.swp
+*~

@@ -1,0 +1,61 @@
+# AGENTS.md — Permanent rules for every AI agent and contributor
+
+This repository researches a native Linux port to the **Motorola Edge (2021)**, codename **berlna**
+(SKU XT2141-x, Qualcomm SM7325 / Snapdragon 778G, platform `lahaina`, Qualcomm SoC codename `yupik`).
+Do not confuse it with the Edge 2020 (`racer`), the Edge 20 (`berlin`), or the Edge 30 (`dubai`).
+The Edge 30 is a *reference* device, not the target.
+
+## 1. Hardware safety (non-negotiable)
+
+No agent may run, script, or suggest running any of the following against the phone **without explicit,
+written, per-operation approval from the human owner in the current session**:
+
+- `fastboot flash`, `fastboot erase`, `fastboot format`, `fastboot boot`, `fastboot set_active`,
+  `fastboot oem *`, `fastboot flashing *`, `fastboot --set-active`, `fastboot update`
+- `adb reboot` (any target), `adb root`, `adb remount`, `adb disable-verity`, `adb install`, `adb push`
+  to system locations, `adb shell setprop`, `adb shell settings put`, `adb shell pm ...` mutations
+- Any `dd`, `blkdiscard`, `sgdisk`, or write to `/dev/block/*`
+- Rooting, Magisk patching, EDL / Sahara / Firehose / blankflash tooling
+- Any change to bootloader, AVB/vbmeta flags, active slot, or verified-boot state
+
+Approval rules:
+
+1. **No AI agent may approve its own risky hardware operation**, nor one proposed by another AI agent.
+   Only the human owner approves, after an independent review (see `docs/development-roadmap.md`, review gate).
+2. Approval covers one named operation on one named target. It doesn't carry over to later operations.
+3. Before any modifying operation, the recovery readiness checklist in `docs/recovery-plan.md` must be
+   fully satisfied and recorded.
+
+Allowed without approval: read-only `adb shell` commands such as `getprop`, `cat` of world-readable
+sysfs/procfs, `ls`, `dumpsys`, `getevent -p`, and `adb exec-out cat /proc/config.gz`. If a read-only command
+fails with "Permission denied", record it as *inaccessible without root*. Don't work around it.
+
+## 2. Privacy
+
+Never commit: device serial numbers, IMEI/MEID, MAC addresses, account data, ADB keys, credentials,
+unredacted logs (`getprop`, `dmesg`, `logcat`, `bugreport`), partition dumps, extracted proprietary
+firmware, or private host details (usernames, home paths, hostnames). Raw artifacts live **outside** the
+repository. Run `git diff --cached` and the privacy grep in `scripts/README.md` before every commit.
+
+## 3. Engineering honesty
+
+- Label every claim as **Verified** (with command or source + commit), **Assumption**, or **Inaccessible**.
+- Don't invent compatibility claims or numeric success probabilities.
+- Android device trees aren't mainline device trees. Downstream DTS files are *reference data* only.
+- Record upstream URLs with branch and commit SHA so a reviewer can reproduce the evidence.
+
+## 4. Redistribution
+
+Don't add proprietary firmware or vendor binaries to this repo. Reference them by path and name only.
+
+## 5. Multi-agent workflow
+
+| Agent | Role |
+|---|---|
+| Claude Code | Primary research and development |
+| Codex CLI | Independent kernel and safety review |
+| ChatGPT | Architecture, feasibility, and repository audit |
+| Others | Optional independent review |
+
+Each reviewing agent should challenge the claims in `docs/` and add findings under
+`reports/`. Unresolved questions are tracked in `docs/risk-assessment.md`.

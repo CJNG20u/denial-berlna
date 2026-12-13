@@ -1,0 +1,39 @@
+# Risk Assessment, Open Questions & Blockers
+
+## Blockers (for device experiments, not for host development)
+
+| # | Blocker | Resolution path |
+|---|---|---|
+| B1 | DTB/board-id selection by Moto ABL for a mainline DTB (header v3, DTB in `vendor_boot`) | Study the Edge 30 mainline port's boot packaging (pmaports `device-motorola-dubai`, Val Packett's notes). Ask upstream |
+| B2 | `fastboot boot` behaviour with header v3 (does a RAM-booted `boot.img` pair with the flashed stock `vendor_boot` DTB?) | Same research. Then a single approved test with a **stock** image |
+| B3 | No verified stock firmware package / backup of current images | Recovery checklist |
+| B4 | Host lacks `lld`, `bc` (`dtc`, `aarch64-linux-gnu-gcc` optional) | Owner approves `pacman -S` |
+| B5 | Production `qcom,board-id` and full reserved-memory map | Downstream DTS at tag `MMI-T1RM33.1-110-17-8-2`; root read of `/proc/device-tree` would confirm (needs approval) |
+
+## Open questions
+
+1. Exact Awinic amplifier part (aw88261? aw88399? other) behind `aw882xx_smartpa@34`.
+2. Panel init sequence and timings for 144/120/90/60 Hz modes (from `berlin-sde-display-common.dtsi`).
+3. Whether `qcom-wled` WLED5 code works with PM7325B, and whether LCDB needs a new driver or can be modelled as fixed regulators.
+4. Novatek SPI touch: port the downstream driver or extend `novatek-nvt-ts` with an SPI transport? It's a 0-flash part, so firmware is loaded from the host.
+5. Is `/proc/config.gz` exposure stable? (It is world-readable on this build.)
+6. Does the berlna DT share board files with `berlin` (Edge 20)? The downstream display includes `berlin-sde-display.dtsi`. A shared DTSI could serve both.
+7. Whether Denial's `userdata.img` contains per-device assumptions.
+8. Wireless-charging receiver chip identity (not found in modules).
+
+## Assumptions in use
+
+- SM7325 (non-AE) works with the mainline `sm7325.dtsi` that was written for SM7325-AE. **A**
+- Firmware is OEM-signed. The Moto signing key may or may not be shared between berlna and dubai. Either way, use berlna's own firmware. **A**
+- The device is a spare. Loss of Android data is acceptable, but loss of `persist`/modem calibration isn't.
+
+## Risk register
+
+| Risk | Likelihood | Impact | Mitigation |
+|---|---|---|---|
+| Hard brick from bootloader-chain modification | Low if rules followed | Severe | AGENTS.md forbids it; never flash xbl/abl/tz |
+| Loss of IMEI/calibration | Low | Severe | Never touch persist/modemst/fsg; back up when root is approved |
+| Peripheral damage from wrong regulator voltages | Medium during bring-up | High | Copy exact downstream constraints; keep `regulator-always-on` minimal; staged enablement |
+| Privacy leak in repo | Medium | Medium | `.gitignore`, privacy grep, review of staged diff |
+| Upstream churn (kodiak rename, Perpetua rebases) | High | Low | Pin SHAs, rebase regularly |
+| Agent over-reach (agent self-approves an operation) | Medium | Severe | Approval only from the human owner, per operation |
