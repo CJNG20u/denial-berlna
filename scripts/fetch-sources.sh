@@ -2,7 +2,7 @@
 # Fetch every upstream dependency at the exact commit pinned in scripts/sources.lock.
 # Checkouts go to $SRC_DIR (default: ../denial-berlna-src), never into this repo.
 #
-# Usage: scripts/fetch-sources.sh [name...]     (default: kernel + busybox)
+# Usage: scripts/fetch-sources.sh [name...]     (default: kernel + busybox + u-boot)
 #        scripts/fetch-sources.sh --all          (also reference trees: LineageOS, Motorola)
 source "$(dirname "$0")/lib.sh"
 need git curl sha256sum
@@ -34,14 +34,19 @@ fetch_tarball() {
 	url=$(lock_get "$name" url); sha=$(lock_get "$name" sha)
 	file="$SRC_DIR/dl/$(basename "$url")"
 	mkdir -p "$SRC_DIR/dl"
-	[[ -f "$file" ]] || { log "downloading $url"; curl -sfL -o "$file.part" "$url"; mv "$file.part" "$file"; }
+	if [[ ! -f "$file" ]]; then
+		log "downloading $url"
+		curl -sfL --connect-timeout 30 --max-time 900 --retry 5 --retry-delay 15 --retry-all-errors \
+			-o "$file.part" "$url" || die "$name: download failed: $url"
+		mv "$file.part" "$file"
+	fi
 	echo "$sha  $file" | sha256sum -c --quiet - || die "$name: SHA-256 mismatch for $file"
 	log "$name verified ($sha)"
 }
 
 targets=("$@")
 if [[ ${#targets[@]} -eq 0 ]]; then
-	targets=(linux-perpetua busybox)
+	targets=(linux-perpetua busybox u-boot)
 elif [[ "${targets[0]}" == "--all" ]]; then
 	mapfile -t targets < <(awk '!/^[[:space:]]*#/ && NF>=4 {print $1}' "$LOCK_FILE")
 fi

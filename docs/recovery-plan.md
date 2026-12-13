@@ -6,12 +6,12 @@
 
 | Resource | Status | Notes |
 |---|---|---|
-| Exact stock firmware `T1RM33.1-110-17-8-2` RETUS (XT2141-2) | Listed on third-party mirror addrom.com (Google Drive) | Not official. Must verify against Motorola's own tool output. **Not downloaded** |
+| Exact stock firmware `T1RM33.1-110-17-8-2` RETUS (XT2141-2) | **Not obtained (Phase 3 blocker).** Official: Motorola Software Fix/RSA only (owner account + Windows). lolinet removed berlna (5-year retention, README checked 2026-12-13). Third-party: addrom.com (Google Drive), unofficial | A copy from any source can be verified against the phone's `ro.boot.vbmeta.digest` (`docs/firmware-analysis.md`). **Not downloaded** |
 | Motorola Software Fix / Rescue and Smart Assistant (RSA) | Official Windows tool that downloads matching firmware by device | Availability for this SKU **unverified**. Needs a Windows host or VM |
 | LineageOS for berlna (official) | Maintained, lineage-24.0 | Alternative recovery path, but it overwrites partitions |
 | Bootloader fastboot mode | Present, unlocked | Primary recovery interface as long as ABL is intact |
-| Blankflash / EDL (Qualcomm 9008) | Model-specific Motorola blankflash packages exist for some devices | **No berlna blankflash confirmed.** Treat hard-brick recovery as unavailable |
-| `fastboot boot` (RAM boot) | Expected on unlocked Moto ABLs | **Unverified on this unit.** Testing it counts as a device operation and needs approval |
+| Blankflash / EDL (Qualcomm 9008) | lolinet's index still links a `2021/berlna/blankflash/` directory, but it returns 404 (moved out under the retention policy). Nothing obtained or verified | **No berlna blankflash available.** Treat hard-brick recovery as unavailable |
+| `fastboot boot` (RAM boot) | Expected on unlocked Moto ABLs | **Unverified on this unit.** Testing it counts as a device operation and needs approval. The chainload (`bootloader/`) depends on it |
 
 ## 2. Partitions that must never be modified
 
@@ -36,24 +36,57 @@ much later, `userdata`. **RAM boot (`fastboot boot`) is preferred because it wri
 
 | Scenario | Cause | Recoverable? |
 |---|---|---|
-| Kernel panic / black screen on RAM boot | Bad DT/kernel | Yes. Hold power to force reboot into the flashed stock slot |
+| Kernel panic on RAM boot | Bad DT/kernel | Yes: `panic=30` reboots into the untouched stock slot after 30 s. The panic log survives in ramoops (RAM) for the next boot |
+| U-Boot can't find or verify the payload | Packaging error, ABL ramdisk layout differs | Yes: fail-closed, USB ACM console, reset after 300 s idle → stock boot |
+| U-Boot panic (e.g. bogus ABL memory map) | ABL behaviour (boot-blockers P6) | Yes: `PANIC_HANG` is off, so U-Boot resets → stock boot |
+| Hang with black screen (U-Boot or Linux) | Driver fault, NoC error, secure fault | Probably: the watchdog is firmware-owned (P7). Force a reset with a long Power (+ Volume Down) press. Unverified on this unit |
+| Firmware crash-dump ("download"/9008-style) mode after a fault | SDI/watchdog bite with dump mode on | Production Moto units usually have dump mode off; Linux leaves it off (`qcom_scm.download_mode` defaults to 0). If it does happen, a long power press normally exits. Unverified |
 | Stuck at bootloader after flashing boot/vendor_boot | Bad image written | Yes, via fastboot reflash of the backed-up/stock image |
 | Wrong regulator voltage in DT | Electrical damage to a peripheral | **Possibly permanent.** Mitigate by copying values from downstream and enabling regulators minimally |
 | Wiped `persist`/`modemst*`/`fsg` | Accidental erase | **Permanent loss** of IMEI/calibration unless backed up (backup needs root/EDL) |
 | Flashed older bootloader / wrong SKU firmware | Anti-rollback / mismatch | Likely hard brick; no confirmed blankflash |
 | Relocking bootloader with non-stock images | User error | Can brick. **Never relock** |
 
-## 5. Recovery readiness checklist (all must be ✅ before any experimental boot)
+## 5. Recovery from a failed temporary (RAM) boot
 
-- [ ] Independent review (Codex CLI + one human) of `boot-feasibility.md` open questions §2.1–2.3 is recorded in `reports/`
-- [ ] Exact stock firmware for XT2141-2 RETUS `T1RM33.1-110-17-8-2` obtained from an official or verifiable source, with checksums recorded privately
-- [ ] Firmware package inspected: contains boot, vendor_boot, dtbo, vbmeta, and super images for this build
-- [ ] Known-good copies of current `boot_a`, `vendor_boot_a`, `dtbo_a`, `vbmeta_a` obtained (from the stock package; on-device dump requires root, which needs separate approval)
-- [ ] Fastboot mode reached manually by the human with the power+volume-down key combination, and confirmed to work with the host's `fastboot devices` (this requires a reboot and an approved operation)
-- [ ] `fastboot getvar all` reviewed privately (redact serial) for `slot-count`, `current-slot`, `unlocked`, anti-rollback values
-- [ ] Battery > 60 %, stable USB cable, host `android-tools` version recorded
-- [ ] Android user data the owner cares about is backed up (the device is a spare, but confirm)
-- [ ] Written plan for the exact single command to be run, its target, and the rollback command
-- [ ] Explicit approval of that single command by the human owner
+Nothing in the chainload path writes storage, slots, the bootloader environment,
+eFuses or PMIC SDAM (`docs/stage1-audit.md`, `bootloader/README.md`). After **any**
+failure, the phone's next boot is therefore the unchanged stock boot:
 
-Until every box is checked, the status remains **NOT READY** for device experiments.
+1. **USB ACM shows up** (`/dev/ttyACM*`, 1d6b:0104): Linux is up. Collect `/run/diag.txt`, then hold Power to reset.
+2. **U-Boot ACM console shows up:** the payload wasn't found or verified. It resets on its own after 300 s idle.
+3. **Nothing on USB, black screen:** wait 60 s. A kernel panic reboots after 30 s. Then force a reset with a long Power (+ Volume Down) press.
+4. **Stock Android boots afterwards:** recovery is complete. Logs from the failed boot may be in ramoops. Android's `/sys/fs/pstore` needs root to read, so they will usually be read on the next Linux boot instead.
+5. **Fastboot mode** stays reachable with Power + Volume Down from power-off, as long as ABL is intact. Nothing here modifies ABL.
+
+**Not guaranteed:** none of this has been observed on this unit. Key timings,
+the watchdog and dump-mode behaviour, and ABL's reaction to a U-Boot "kernel" are all
+unverified. RAM boot is **not** risk-free (`boot-blockers.md` P3).
+
+## 6. If the bootloader becomes inaccessible
+
+If ABL or fastboot became unusable (not expected from a RAM boot, which writes
+nothing, but possible after any partition write, a firmware fault or a hardware
+fault):
+- With no confirmed berlna blankflash/EDL package, there is **no known
+  owner-side recovery**. Motorola service would be the only path.
+- Hence the rules: no partition writes, never relock, never flash older bootloader-chain firmware, never flash another SKU's firmware.
+
+## 7. Recovery readiness checklist (all must be ✅ before any experimental boot)
+
+| # | Item | Status |
+|---|---|---|
+| 1 | Independent review (Codex CLI + one human) of `bootloader/`, `device/berlna/`, `kernel/configs/`, `initramfs/` recorded in `reports/` | ❌ pending |
+| 2 | Exact stock firmware XT2141-2 RETUS `T1RM33.1-110-17-8-2` obtained, **official source preferred**; vbmeta digest matched against the phone's `ro.boot.vbmeta.digest`; checksums recorded privately | ❌ blocked (`docs/firmware-analysis.md`) |
+| 3 | Firmware inspected on the host: boot, vendor_boot, dtbo, vbmeta, stock DTB/DTBO, cmdline, msm/board IDs, carveouts compared with `tests/check-reserved-memory.py` | ❌ blocked by 2 |
+| 4 | Bootloader compatibility: firmware's bootloader version == installed `MBM-3.0-berlna_global-…-240529`; no older bootloader-chain image ever flashed (anti-rollback) | ❌ blocked by 2 |
+| 5 | Motorola Software Fix/RSA confirmed to offer this SKU and build for the phone (owner action on Windows) | ❌ owner action |
+| 6 | Fastboot mode entered manually by the owner (Power + Volume Down) and seen in `fastboot devices` on the host | ❌ needs an approved reboot |
+| 7 | `fastboot getvar all` reviewed privately (serial redacted): slot, unlocked, anti-rollback | ❌ needs 6 |
+| 8 | Forced-reset key combination and timing confirmed on this unit | ❌ owner action |
+| 9 | Battery > 60 %, known-good USB cable, host `android-tools` version recorded | ❌ |
+| 10 | Owner data backed up (spare device, but confirm) | ❌ owner |
+| 11 | Written plan: the exact single command (`fastboot boot chainload-boot-UNSAFE.img`), the image's SHA-256, the expected outputs, the abort and recovery steps (§5) | ✅ drafted (`reports/phase-3-build-report.md`); needs review |
+| 12 | Explicit approval of that single command by the human owner | ❌ |
+
+Until every item is ✅, the status remains **NOT READY** for device experiments.

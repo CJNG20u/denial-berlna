@@ -15,7 +15,8 @@ This project isn't affiliated with Motorola, Qualcomm, or the Denial project.
 |---|---|
 | 1. Read-only hardware & upstream research | ✅ Done |
 | 2. Host-side stage-1 kernel (DTS, config, initramfs, scripts, CI) | ✅ Compiled and host-validated, **untested on hardware** |
-| Device experiments | **NO-GO**: see [docs/boot-blockers.md](docs/boot-blockers.md) |
+| 3. RAM-only bootloader (U-Boot chainload), stage-1 audit, recovery prep | ✅ Built, structurally validated, QEMU-emulated; **untested on hardware**; stock firmware **blocked** |
+| Device experiments | **NO-GO**: see [docs/boot-blockers.md](docs/boot-blockers.md) and [docs/recovery-plan.md](docs/recovery-plan.md) §7 |
 
 Build instructions and handoff: [docs/BUILDING.md](docs/BUILDING.md). Latest results: [reports/build-report.md](reports/build-report.md).
 
@@ -39,6 +40,11 @@ Key findings:
 | [docs/recovery-plan.md](docs/recovery-plan.md) | Never-touch partitions, brick scenarios, readiness checklist |
 | [docs/risk-assessment.md](docs/risk-assessment.md) | Blockers, open questions, assumptions |
 | [docs/development-roadmap.md](docs/development-roadmap.md) | Phased plan with review gates |
+| [reports/phase-3-build-report.md](reports/phase-3-build-report.md) | Phase 3 results, checksums, blockers |
+| [bootloader/README.md](bootloader/README.md) | RAM-only U-Boot chainload design and safety properties |
+| [docs/stage1-audit.md](docs/stage1-audit.md) | Stage-1 kernel/DT audit against downstream |
+| [docs/firmware-analysis.md](docs/firmware-analysis.md) | Stock firmware status and verification method |
+| [docs/boot-blockers.md](docs/boot-blockers.md) | Open boot blockers |
 
 ## Rules for contributors and AI agents
 

@@ -5,22 +5,37 @@
 #   - never mounts a block device, never formats, never writes partitions
 #   - never installs anything, never reboots on its own
 #   - only pseudo-filesystems (proc, sysfs, devtmpfs, devpts, configfs,
-#     pstore, tmpfs) are mounted
+#     debugfs, pstore, tmpfs) are mounted; pstore is mounted read-only
+#   - no network shell. USB ACM serial is the only interactive interface.
+#     USB networking is off unless "berlna.usbnet=1" is on the command line,
+#     and then it only serves the read-only diagnostic report.
 #
-# Boot markers are written to /dev/kmsg (kernel log, so they land in pstore
-# and on the framebuffer console) as "BERLNA-DIAG: <stage>".
+# Markers ("BERLNA-DIAG: <stage>") go to /dev/kmsg (kernel log, which
+# pstore/ramoops keeps in RAM across a warm reset) and, when available, to
+# /dev/pmsg0 (also RAM-only). Stages, in order:
+#   init-start, pseudo-fs-mounted, pstore-*, KERNEL-OK,
+#   USB-OK | USB-FAIL <reason>, USB-CONFIGURED (host enumerated),
+#   [usbnet-*], SHELL-READY, DIAG-SUMMARY errors=<n>
 
 PATH=/bin:/sbin:/usr/bin:/usr/sbin
 export PATH
 
 marker() {
 	echo "BERLNA-DIAG: $*" > /dev/kmsg 2>/dev/null || echo "BERLNA-DIAG: $*"
+	[ -c /dev/pmsg0 ] && echo "BERLNA-DIAG: $*" > /dev/pmsg0 2>/dev/null
 }
 
 fail() {
 	# Controlled error reporting: log, keep going, never reboot.
 	marker "ERROR $*"
 	echo "$*" >> /run/diag-errors 2>/dev/null
+}
+
+cmdline_has() {
+	case " $(cat /proc/cmdline 2>/dev/null) " in
+	*" $1 "*) return 0 ;;
+	esac
+	return 1
 }
 
 mount -t devtmpfs devtmpfs /dev 2>/dev/null
@@ -32,52 +47,68 @@ mkdir -p /dev/pts /run /tmp
 mount -t devpts devpts /dev/pts || fail "mount devpts"
 mount -t tmpfs -o mode=0755,size=16m tmpfs /run || fail "mount run"
 mount -t tmpfs -o size=16m tmpfs /tmp || fail "mount tmp"
+: > /run/diag-errors
+mount -t debugfs -o mode=0700 debugfs /sys/kernel/debug 2>/dev/null
 marker "pseudo-fs-mounted"
 
-# pstore: read logs from the previous (crashed) boot, if any
-if [ -d /sys/fs/pstore ]; then
-	mount -t pstore -o ro pstore /sys/fs/pstore 2>/dev/null && marker "pstore-mounted"
+# pstore: logs of the previous boot, if it crashed or was warm-reset. Mounted
+# read-only so records are never erased from here. (This boot's console and
+# markers are written to the same RAM region by the kernel; that is volatile
+# DRAM, not storage.)
+if [ -d /sys/fs/pstore ] && mount -t pstore -o ro pstore /sys/fs/pstore 2>/dev/null; then
+	marker "pstore-mounted ro, $(ls /sys/fs/pstore | wc -l) record(s) from previous boot"
+else
+	fail "pstore not available"
 fi
 
-if grep -q 'berlna.qemu_test=1' /proc/cmdline; then
+if cmdline_has berlna.qemu_test=1; then
 	QEMU_TEST=1
 	marker "qemu-test-mode (generic emulation, NOT phone hardware)"
 fi
 
-# --- System summary into the kernel log ---
-marker "kernel $(uname -r) machine $(cat /sys/firmware/devicetree/base/model 2>/dev/null | tr -d '\0')"
-[ -r /sys/devices/soc0/soc_id ] && marker "soc_id $(cat /sys/devices/soc0/soc_id)"
+# --- 1. Kernel reached userspace ---------------------------------------------
+marker "KERNEL-OK $(uname -r) on '$(tr -d '\0' < /sys/firmware/devicetree/base/model 2>/dev/null)'"
+[ -r /sys/devices/soc0/soc_id ] && marker "soc_id $(cat /sys/devices/soc0/soc_id) machine $(cat /sys/devices/soc0/machine 2>/dev/null)"
 marker "cpus $(grep -c ^processor /proc/cpuinfo) memtotal $(awk '/MemTotal/{print $2}' /proc/meminfo)kB"
 
-# --- USB gadget: NCM (network) + ACM (serial) ---
+# --- 2. USB: ACM serial (always), NCM (only with berlna.usbnet=1) -----------
+G=/sys/kernel/config/usb_gadget/diag
+
 setup_gadget() {
-	udc=$(ls /sys/class/udc 2>/dev/null | head -n1)
-	if [ -z "$udc" ]; then
-		fail "no USB device controller (UDC) found"
-		return 1
-	fi
+	# The DWC3 controller can take a moment to register its UDC.
+	i=0
+	while [ $i -lt 10 ]; do
+		udc=$(ls /sys/class/udc 2>/dev/null | head -n1)
+		[ -n "$udc" ] && break
+		sleep 1; i=$((i + 1))
+	done
+	[ -n "$udc" ] || { echo "no USB device controller (UDC) after 10s"; return 1; }
 	mount -t configfs configfs /sys/kernel/config 2>/dev/null
-	g=/sys/kernel/config/usb_gadget/diag
-	mkdir -p $g || { fail "configfs gadget"; return 1; }
-	echo 0x1d6b > $g/idVendor        # Linux Foundation
-	echo 0x0104 > $g/idProduct       # Multifunction Composite Gadget
-	mkdir -p $g/strings/0x409
-	echo "denial-berlna"            > $g/strings/0x409/manufacturer
-	echo "berlna stage-1 diagnostics" > $g/strings/0x409/product
-	echo "berlna-diag"              > $g/strings/0x409/serialnumber
-	mkdir -p $g/functions/ncm.usb0 $g/functions/acm.usb0
-	mkdir -p $g/configs/c.1/strings/0x409
-	echo "NCM+ACM" > $g/configs/c.1/strings/0x409/configuration
-	ln -s $g/functions/ncm.usb0 $g/configs/c.1/
-	ln -s $g/functions/acm.usb0 $g/configs/c.1/
-	echo "$udc" > $g/UDC || { fail "bind UDC $udc"; return 1; }
-	marker "usb-gadget-bound udc=$udc"
+	mkdir -p $G || { echo "configfs gadget"; return 1; }
+	echo 0x1d6b > $G/idVendor        # Linux Foundation
+	echo 0x0104 > $G/idProduct       # Multifunction Composite Gadget
+	mkdir -p $G/strings/0x409
+	echo "denial-berlna"              > $G/strings/0x409/manufacturer
+	echo "berlna stage-1 diagnostics" > $G/strings/0x409/product
+	echo "berlna-diag"                > $G/strings/0x409/serialnumber
+	mkdir -p $G/configs/c.1/strings/0x409
+	mkdir -p $G/functions/acm.usb0 || { echo "acm function"; return 1; }
+	ln -s $G/functions/acm.usb0 $G/configs/c.1/
+	cfg="ACM"
+	if [ -n "$USBNET" ]; then
+		mkdir -p $G/functions/ncm.usb0 && ln -s $G/functions/ncm.usb0 $G/configs/c.1/ && cfg="ACM+NCM"
+	fi
+	echo "$cfg" > $G/configs/c.1/strings/0x409/configuration
+	echo "$udc" > $G/UDC || { echo "bind UDC $udc"; return 1; }
+	echo "udc=$udc functions=$cfg"
 }
 
-setup_network() {
-	ifname=$(cat /sys/kernel/config/usb_gadget/diag/functions/ncm.usb0/ifname 2>/dev/null)
-	[ -n "$ifname" ] || { fail "ncm ifname"; return 1; }
-	ip link set "$ifname" up && ip addr add 172.16.42.1/24 dev "$ifname" || { fail "ip config"; return 1; }
+# Read-only diagnostics over the USB network link, only when asked for.
+setup_usbnet() {
+	ifname=$(cat $G/functions/ncm.usb0/ifname 2>/dev/null)
+	[ -n "$ifname" ] || { fail "usbnet: no ncm interface"; return 1; }
+	ip link set "$ifname" up && ip addr add 172.16.42.1/24 dev "$ifname" \
+		|| { fail "usbnet: ip config"; return 1; }
 	cat > /run/udhcpd.conf <<EOF
 start 172.16.42.2
 end 172.16.42.2
@@ -86,29 +117,54 @@ option subnet 255.255.255.0
 lease_file /run/udhcpd.leases
 EOF
 	touch /run/udhcpd.leases
-	udhcpd /run/udhcpd.conf && marker "dhcp-server-started on $ifname (host gets 172.16.42.2)"
-	# Unauthenticated shell, bound to the USB link address only.
-	telnetd -b 172.16.42.1:23 -l /bin/sh && marker "telnetd-listening 172.16.42.1:23 (USB link only)"
+	udhcpd /run/udhcpd.conf || fail "usbnet: udhcpd"
+	mkdir -p /run/www
+	/bin/diag > /run/www/diag.txt 2>&1
+	# Static files only, read-only directory, bound to the USB link address.
+	httpd -p 172.16.42.1:80 -h /run/www && \
+		marker "usbnet-up $ifname 172.16.42.1 (host .2): http://172.16.42.1/diag.txt (read-only, no shell)"
 }
 
-if [ -z "$QEMU_TEST" ]; then
-	if setup_gadget; then
-		setup_network
-		# Serial shell on the ACM function
-		( while true; do setsid -c /bin/sh </dev/ttyGS0 >/dev/ttyGS0 2>&1; sleep 1; done ) &
-		marker "acm-shell-on-ttyGS0"
-	fi
-fi
+watch_usb_state() {
+	# Background: report when a host actually enumerates the gadget.
+	udc=$1; i=0
+	while [ $i -lt 120 ]; do
+		st=$(cat /sys/class/udc/$udc/state 2>/dev/null)
+		if [ "$st" = configured ]; then marker "USB-CONFIGURED host enumerated the gadget"; return 0; fi
+		sleep 1; i=$((i + 1))
+	done
+	marker "USB-WAITING no host enumeration after 120s (state=${st:-unknown})"
+}
 
-marker "BOOT-OK stage1 shell ready"
+cmdline_has berlna.usbnet=1 && USBNET=1
 
 if [ -n "$QEMU_TEST" ]; then
-	/bin/diag
+	marker "USB-SKIPPED qemu-test-mode has no USB device controller"
+elif out=$(setup_gadget 2>&1); then
+	marker "USB-OK acm on ttyGS0 ($out)"
+	watch_usb_state "$(cat $G/UDC)" &
+	if [ -n "$USBNET" ]; then setup_usbnet; else marker "usbnet-off (enable with berlna.usbnet=1)"; fi
+	# Serial shell on the ACM function: the primary interface.
+	( while true; do setsid -c /bin/sh -l </dev/ttyGS0 >/dev/ttyGS0 2>&1; sleep 1; done ) &
+	marker "SHELL-READY ttyGS0 (USB ACM)"
+else
+	fail "USB $out"
+	marker "USB-FAIL $out"
+fi
+
+# --- 3. Diagnostics summary --------------------------------------------------
+/bin/diag > /run/diag.txt 2>&1
+nerr=$(grep -c . /run/diag-errors 2>/dev/null)
+marker "DIAG-SUMMARY errors=${nerr:-0} (full report: /run/diag.txt; list: /run/diag-errors)"
+[ "${nerr:-0}" -gt 0 ] && while read -r e; do marker "  error: $e"; done < /run/diag-errors
+
+if [ -n "$QEMU_TEST" ]; then
+	cat /run/diag.txt
 	marker "qemu-test-complete"
 	poweroff -f
 fi
 
-# Local shell on the console (framebuffer VT or whatever console= points to)
+# Local shell on the console, if the kernel has one.
 while true; do
 	setsid -c /bin/sh -l </dev/console >/dev/console 2>&1
 	sleep 1

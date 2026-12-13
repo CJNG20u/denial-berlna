@@ -36,6 +36,13 @@ for n in ufshc@1d84000 gpu@3d00000 remoteproc@4080000 remoteproc@3700000 \
          phy@88e8000 rmtfs@9c900000; do
 	expect_status "$n" disabled
 done
+# Phase 3 audit: unverified display handoff and persistent-state paths stay OFF
+for n in framebuffer@e1000000 efuse@784000 reboot-mode; do
+	expect_status "$n" disabled
+done
+# The APSS watchdog is firmware-owned on this platform (kodiak.dtsi); Linux must not drive it.
+expect_status watchdog@17c10000 reserved
+
 # Hardware that must be ON
 expect_status usb@a600000 okay
 expect_status phy@88e3000 okay
@@ -63,5 +70,8 @@ for r in "${regs[@]}"; do
 	fi
 	[[ -z "$(prop "$p" regulator-always-on)" ]] || bad "$n must not be always-on"
 done
+
+# Every downstream firmware carveout covered by an enabled reserved region
+python3 -I "$HERE/check-reserved-memory.py" "$DTB" --quiet && ok "downstream carveouts covered" || bad "reserved-memory coverage"
 
 exit $fail

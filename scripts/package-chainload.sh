@@ -1,0 +1,184 @@
+#!/usr/bin/env bash
+# Package the RAM-only chainload: U-Boot as the "kernel" of an Android boot
+# image (header v3), with the real kernel + DTB + initramfs carried in the
+# boot image's ramdisk as a FIT that U-Boot finds with `abl_fit`.
+#
+# Nothing here writes vendor_boot, dtbo or any other partition. ABL still
+# takes its own DTB from the stock vendor_boot; U-Boot ignores it (except
+# for the memory map and the initrd range) and boots Linux with our DTB.
+#
+# Usage:
+#   scripts/package-chainload.sh --qemu-test
+#       Emulation payload for tests/qemu-chainload.sh (QEMU virt DTB).
+#   scripts/package-chainload.sh --i-understand-this-is-unsafe
+#       berlna boot image. UNREVIEWED; NOT approved for fastboot boot.
+#
+# ┌──────────────────────────────────────────────────────────────────────────┐
+# │ The berlna output is for HOST-SIDE INSPECTION ONLY. Running it on the    │
+# │ phone (even `fastboot boot`, which writes nothing) needs independent     │
+# │ review and the owner's explicit approval of that one operation.         │
+# │ See AGENTS.md, docs/boot-blockers.md, docs/recovery-plan.md.             │
+# └──────────────────────────────────────────────────────────────────────────┘
+source "$(dirname "$0")/lib.sh"
+assert_no_device_ops
+need mkbootimg unpack_bootimg sha256sum fdtput fdtget cmp
+
+MODE="${1:-}"
+ART="$OUT_DIR/artifacts"
+MKIMAGE="$OUT_DIR/uboot-berlna/tools/mkimage"
+[[ -x "$MKIMAGE" ]] || MKIMAGE="$OUT_DIR/uboot-qemu/tools/mkimage"
+[[ -x "$MKIMAGE" ]] || die "mkimage missing: run scripts/build-bootloader.sh first"
+
+# Must equal berlna_desc in bootloader/configs/denial-berlna.env.
+FIT_DESC="denial-berlna chainload payload v1"
+grep -qxF "berlna_desc=$FIT_DESC" "$REPO_ROOT/bootloader/configs/denial-berlna.env" \
+	|| die "FIT description out of sync with bootloader/configs/denial-berlna.env"
+
+# make_fit <dtb> <out.itb>: kernel Image.gz + DTB + initramfs, SHA-256 per image.
+make_fit() {
+	local dtb=$1 out=$2 its="${2%.itb}.its"
+	cat > "$its" <<-EOF
+	/dts-v1/;
+	/ {
+		description = "$FIT_DESC";
+		#address-cells = <1>;
+		images {
+			kernel-1 {
+				description = "Linux $(cat "$OUT_DIR/kbuild/include/config/kernel.release" 2>/dev/null || echo unknown)";
+				data = /incbin/("$ART/Image.gz");
+				type = "kernel_noload";
+				arch = "arm64";
+				os = "linux";
+				compression = "gzip";
+				load = <0>;
+				entry = <0>;
+				hash-1 { algo = "sha256"; };
+			};
+			fdt-1 {
+				description = "$(basename "$dtb")";
+				data = /incbin/("$dtb");
+				type = "flat_dt";
+				arch = "arm64";
+				compression = "none";
+				hash-1 { algo = "sha256"; };
+			};
+			ramdisk-1 {
+				description = "initramfs-berlna-stage1";
+				data = /incbin/("$ART/initramfs-berlna-stage1.cpio.gz");
+				type = "ramdisk";
+				arch = "arm64";
+				os = "linux";
+				compression = "none";
+				hash-1 { algo = "sha256"; };
+			};
+		};
+		configurations {
+			default = "conf-1";
+			conf-1 {
+				description = "berlna stage-1";
+				kernel = "kernel-1";
+				fdt = "fdt-1";
+				ramdisk = "ramdisk-1";
+			};
+		};
+	};
+	EOF
+	"$MKIMAGE" -f "$its" "$out" > "${out%.itb}.mkimage.txt" || die "mkimage failed for $out"
+	[[ "$(fdtget -t s "$out" / description)" == "$FIT_DESC" ]] || die "FIT description check failed"
+}
+
+for f in Image.gz "$DTB_NAME.dtb" initramfs-berlna-stage1.cpio.gz; do
+	[[ -f "$ART/$f" ]] || die "missing $ART/$f: build kernel and initramfs first"
+done
+
+case "$MODE" in
+--qemu-test)
+	need qemu-system-aarch64
+	PKG="$OUT_DIR/chainload-qemu"
+	rm -rf "$PKG"; mkdir -p "$PKG"
+	[[ -f "$ART/u-boot-qemu-chainload-test.bin" ]] || die "run scripts/build-bootloader.sh qemu first"
+	# QEMU virt DTB for exactly the machine tests/qemu-chainload.sh starts.
+	qemu-system-aarch64 -M virt,dumpdtb="$PKG/virt.dtb" -cpu max -smp 2 -m 2048 -nographic >/dev/null 2>&1 \
+		|| die "qemu dumpdtb failed"
+	fdtput -c "$PKG/virt.dtb" /chosen 2>/dev/null || true
+	# QEMU puts fresh random seeds in /chosen each run; drop them for reproducibility.
+	for p in rng-seed kaslr-seed; do fdtput -d "$PKG/virt.dtb" /chosen "$p" 2>/dev/null || true; done
+	fdtput -t s "$PKG/virt.dtb" /chosen bootargs "console=ttyAMA0 berlna.qemu_test=1 panic=-1"
+	# Re-serialise: fdtput -d leaves the deleted bytes in the blob's free space.
+	dtc -q -I dtb -O dtb -o "$PKG/virt.norm.dtb" "$PKG/virt.dtb" && mv "$PKG/virt.norm.dtb" "$PKG/virt.dtb"
+	make_fit "$PKG/virt.dtb" "$PKG/payload.itb"
+	# Emulate ABL's header-v3 ramdisk concatenation: vendor ramdisk first
+	# (here an odd-sized deterministic filler, so the FIT is unaligned), then
+	# the boot image ramdisk (our FIT).
+	python3 -c 'import sys,hashlib
+out=b""; i=0
+while len(out) < 3000001:
+    out += hashlib.sha256(b"vendor-ramdisk-filler-%d" % i).digest(); i += 1
+sys.stdout.buffer.write(out[:3000001])' > "$PKG/vendor-ramdisk-filler.bin"
+	cat "$PKG/vendor-ramdisk-filler.bin" "$PKG/payload.itb" > "$PKG/initrd-combined.bin"
+
+	# Negative cases: wrong description, and a corrupted image hash.
+	cp "$PKG/payload.itb" "$PKG/payload-wrongdesc.itb"
+	fdtput -t s "$PKG/payload-wrongdesc.itb" / description "some other payload"
+	cat "$PKG/vendor-ramdisk-filler.bin" "$PKG/payload-wrongdesc.itb" > "$PKG/initrd-wrongdesc.bin"
+	cp "$PKG/payload.itb" "$PKG/payload-badhash.itb"
+	python3 - "$PKG/payload-badhash.itb" <<-'EOF'
+	import sys
+	p = sys.argv[1]; b = bytearray(open(p, "rb").read())
+	# Flip one byte in the middle of the file (inside the kernel data).
+	b[len(b) // 2] ^= 0xFF
+	open(p, "wb").write(b)
+	EOF
+	cat "$PKG/vendor-ramdisk-filler.bin" "$PKG/payload-badhash.itb" > "$PKG/initrd-badhash.bin"
+	(cd "$PKG" && sha256sum payload.itb initrd-combined.bin > SHA256SUMS)
+	log "emulation payload ready in $PKG"
+	;;
+
+--i-understand-this-is-unsafe)
+	PKG="$OUT_DIR/UNSAFE-chainload"
+	rm -rf "$PKG"; mkdir -p "$PKG"
+	[[ -f "$ART/u-boot-berlna.bin" ]] || die "run scripts/build-bootloader.sh berlna first"
+
+	# Payload DTB: the validated kernel DTB plus the kernel command line in
+	# /chosen/bootargs (U-Boot's "bootargs" is unset, so this is kept).
+	# No qcom,msm-id/board-id: ABL never sees this DTB.
+	#  rdinit=/init           diagnostic initramfs
+	#  clk/pd_ignore_unused   do not switch off what ABL left running
+	#  panic=30               a kernel panic reboots after 30 s (back to stock boot)
+	CMDLINE="rdinit=/init loglevel=7 printk.devkmsg=on clk_ignore_unused pd_ignore_unused panic=30"
+	cp "$ART/$DTB_NAME.dtb" "$PKG/$DTB_NAME-payload.dtb"
+	fdtput -t s "$PKG/$DTB_NAME-payload.dtb" /chosen bootargs "$CMDLINE"
+	make_fit "$PKG/$DTB_NAME-payload.dtb" "$PKG/payload.itb"
+
+	# Header v3 boot image, as berlna's ABL expects (BoardConfigCommon.mk:
+	# BOARD_BOOT_HEADER_VERSION 3, pagesize 4096, base 0). os_version and
+	# patch level mirror the installed stock build (13, 2024-05).
+	mkbootimg --header_version 3 --pagesize 4096 --base 0x00000000 \
+		--kernel "$ART/u-boot-berlna.bin" \
+		--ramdisk "$PKG/payload.itb" \
+		--cmdline "" \
+		--os_version 13.0.0 --os_patch_level 2024-05 \
+		-o "$PKG/chainload-boot-UNSAFE.img"
+
+	rm -rf "$PKG/unpack"
+	unpack_bootimg --boot_img "$PKG/chainload-boot-UNSAFE.img" --out "$PKG/unpack" > "$PKG/unpack.txt"
+	grep -q 'boot image header version: 3' "$PKG/unpack.txt" || die "boot image header is not v3"
+	cmp -s "$PKG/unpack/kernel" "$ART/u-boot-berlna.bin" || die "kernel (U-Boot) round-trip mismatch"
+	cmp -s "$PKG/unpack/ramdisk" "$PKG/payload.itb" || die "ramdisk (FIT) round-trip mismatch"
+	sz=$(stat -c %s "$PKG/chainload-boot-UNSAFE.img")
+	((sz <= 100663296)) || die "boot image is $sz bytes, exceeds the 96 MiB boot partition size"
+
+	cat > "$PKG/DO-NOT-FLASH.txt" <<-'EOF'
+	UNSAFE / UNREVIEWED host-side packaging output from denial-berlna.
+	chainload-boot-UNSAFE.img = U-Boot (kernel slot) + FIT payload (ramdisk slot).
+	Never flash it. Do not pass it to fastboot boot until it has been
+	independently reviewed AND the owner has explicitly approved that single
+	operation. Recovery prerequisites: docs/recovery-plan.md.
+	EOF
+	(cd "$PKG" && sha256sum chainload-boot-UNSAFE.img payload.itb "$DTB_NAME-payload.dtb" > SHA256SUMS)
+	log "packaged (UNSAFE, inspection only):"; (cd "$PKG" && ls -l ./*.img ./*.itb && cat SHA256SUMS) >&2
+	;;
+*)
+	die "usage: $0 --qemu-test | --i-understand-this-is-unsafe"
+	;;
+esac

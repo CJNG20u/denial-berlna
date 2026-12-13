@@ -1,0 +1,100 @@
+# bootloader/: RAM-only U-Boot chainload for berlna
+
+**Status: built and validated on the host (structural and QEMU emulation). Never run
+on a phone. Not approved for `fastboot boot`.** See `AGENTS.md` for the approval rules.
+
+## Problem this solves
+
+berlna uses Android boot header v3. Motorola ABL takes the DTB from the
+**vendor_boot partition**, and `fastboot boot` only uploads a boot image. A
+mainline kernel sent that way would start with the stock downstream DTB, and
+writing vendor_boot is forbidden (docs/boot-blockers.md, P1).
+
+## Design
+
+```
+fastboot boot (RAM only)
+   └─ boot.img v3
+        ├─ kernel slot : u-boot-berlna.bin  (U-Boot + embedded control DTB = our validated berlna DTB)
+        └─ ramdisk slot: payload.itb       (FIT: Image.gz + berlna DTB w/ bootargs + initramfs, SHA-256 each)
+
+ABL loads: stock vendor ramdisk ++ our ramdisk → one initrd range in RAM
+           stock DTB (from vendor_boot) → passed to U-Boot in x0 (memory map + initrd range only)
+
+U-Boot:  abl_fit  → scan ABL's initrd range for the FIT whose root description is
+                    "denial-berlna chainload payload v1", validate, copy to an LMB buffer
+         iminfo   → verify all SHA-256 hashes
+         imxtract → kernel / fdt / ramdisk to LMB-allocated addresses
+         booti    → Linux with OUR DTB (/memory filled from ABL's map, cmdline from payload DTB)
+```
+
+Nothing is written to storage at any stage. Rebooting the phone returns it to the
+stock boot flow, because no partition, slot or environment store was changed.
+
+| Piece | File |
+|---|---|
+| Upstream U-Boot | `v2026.10` @ `5508406582f6f7120dce0c4b3059819a41788db2` (`scripts/sources.lock`) |
+| Config fragment on `qcom_defconfig` | `configs/berlna.config` |
+| Compiled-in environment | `configs/denial-berlna.env` |
+| `abl_fit` command | `patches/0001-cmd-add-abl_fit-to-find-a-FIT-payload-in-ABL-ramdisk.patch` |
+| Reserve ABL ramdisk + FDT in LMB | `patches/0002-mach-snapdragon-reserve-ABL-ramdisk-and-FDT-in-LMB.patch` |
+| Emulation-only harness | `patches/emulation/`, `configs/qemu-chainload-test.config` (never in the berlna image) |
+| Build | `scripts/build-bootloader.sh` |
+| Package | `scripts/package-chainload.sh` |
+| Validate | `scripts/validate-chainload.sh`, `tests/qemu-chainload.sh` |
+
+### Why U-Boot uses its own copy of our DTB
+
+`arch/arm/mach-snapdragon/board.c` prefers a DT embedded in the U-Boot image
+over ABL's ("for supporting quirky devices where it's easier to leave the
+downstream DT in place to improve ABL compatibility"). From ABL's DT it takes only
+the `/memory` banks, because our DT's `memory@80000000` has size 0, and the initrd range.
+Embedding the same DTB we boot Linux with means:
+
+- U-Boot's allocator (LMB) reserves exactly the `/reserved-memory` that Linux
+  reserves. `tests/check-reserved-memory.py` checks this list against all 26 fixed
+  carveouts of the stock firmware.
+- U-Boot never binds a driver to downstream nodes it doesn't understand.
+
+## Safety properties (enforced by `scripts/validate-chainload.sh`)
+
+| Property | How |
+|---|---|
+| No storage access | MMC, UFS, SCSI, NVMe, USB storage, SPI flash and MTD are not built. |
+| Environment is never saved | `ENV_IS_NOWHERE` is set, and `saveenv`/`eraseenv` are not built. |
+| No install, flash or update paths | EFI loader, EFI capsule updates, DFU, fastboot, UMS and GPT writes are not built. |
+| No commands that write hardware | No `mw`/`cp`/`go`/`gzwrite`, I2C, GPIO, regulator, pinmux, clock or watchdog commands. |
+| U-Boot does not drive the watchdog, display or network | WDT, VIDEO and NET are not built. |
+| Fail-closed boot | Any failure (payload missing, wrong description, bad hash, extract error) stops before anything executes. |
+| Failure path | U-Boot starts a USB ACM console. If it is idle for 300 s it resets (`RESET_TO_RETRY`), back to ABL and the stock boot. A U-Boot panic also resets (`PANIC_HANG` off). |
+| No autoboot interruption | `BOOTDELAY=-2`. Nothing on the phone can drop U-Boot into a console by accident. |
+
+The full built command list is checked against an allowlist:
+`abl_fit bdinfo boot bootd booti bootm coninfo cyclic dm echo editenv env exit
+false fdt help iminfo imxtract itest log meminfo panic poweroff printenv reset rng
+run setenv setexpr showvar sleep source test true version`.
+
+## Memory placement
+
+- **U-Boot:** ABL loads it at its normal kernel address. It is
+  position-independent and relocates itself to the top of ABL's highest RAM bank.
+- **ABL's ramdisk and FDT:** reserved in LMB before any allocation (patch 0002).
+  `abl_fit` reserves the ramdisk range again, so the copy can never overlap
+  its source.
+- **FIT copy and kernel/ramdisk/fdt buffers:** taken from LMB at runtime (2 MiB
+  aligned). LMB excludes `/reserved-memory`, U-Boot itself and the ABL regions
+  above. No fixed addresses are used.
+- **Linux:** gets ABL's memory map in `/memory` (fixed up by U-Boot) and the same
+  `/reserved-memory`.
+
+## What has been validated, and what has not
+
+| Category | Result |
+|---|---|
+| Structural (host) | Config policy, command allowlist, compiled env, arm64 Image header, embedded DTB == kernel DTB, reserved-memory coverage, boot image v3 round trip, FIT contents == validated artifacts. All pass. |
+| Emulation (QEMU virt) | The same `abl_fit` and `berlna_boot` logic runs with an unaligned FIT behind a 3 MB fake vendor ramdisk. It locates the FIT, verifies hashes, extracts, `booti`s, and the payload kernel reaches userspace. Wrong-description and corrupted-hash payloads fail closed. |
+| **Hardware** | **UNTESTED.** Unknowns:<br>• Whether Motorola ABL accepts a non-Linux kernel in `fastboot boot`.<br>• Where ABL places kernel, ramdisk and FDT.<br>• Whether ABL's `/memory` is sane (U-Boot's docs warn that some ABLs give bogus entries).<br>• Whether ABL's FDT carries `linux,initrd-start/end`.<br>• Whether the snapdragon board code, RPMh, the clock driver and the USB PHY work on SM7325 under Motorola firmware.<br>• What happens on a hang (the APSS watchdog is firmware-owned). |
+
+The emulation harness differs from the phone in its board glue. qemu-arm has
+no LMB reservation from ABL and uses fixed load addresses. Patch 0002 is
+therefore exercised only by compilation and review, not by a run.

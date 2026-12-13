@@ -5,10 +5,14 @@
  * STAGE-1 DIAGNOSTIC DEVICE TREE: EXPERIMENTAL, UNTESTED ON HARDWARE.
  *
  * Scope: SoC infrastructure from sm7325.dtsi, firmware-reserved memory,
- * pstore/ramoops, the bootloader-initialised framebuffer, keys, and USB 2.0
- * peripheral mode. Everything with unresolved electrical requirements
- * (UFS, display/DSI, GPU, remoteprocs, Wi-Fi/BT, audio, touch, charger,
- * cameras) is left disabled.
+ * pstore/ramoops, keys, and USB 2.0 peripheral mode. Everything with
+ * unresolved electrical requirements (UFS, display/DSI, GPU, remoteprocs,
+ * Wi-Fi/BT, audio, touch, charger, cameras) is left disabled, and so is the
+ * splash framebuffer (format unverified) and every inherited node with a
+ * path to persistent hardware state (eFuses, PMIC SDAM reboot-mode).
+ *
+ * This DTB is also U-Boot's control devicetree in the chainload path
+ * (bootloader/), so its /reserved-memory protects both stages.
  *
  * Every board-specific value below cites its downstream source. Paths are
  * relative to arch/arm64/boot/dts/vendor/qcom/ in LineageOS
@@ -38,8 +42,10 @@
 	 * No qcom,msm-id / qcom,board-id: upstream bindings forbid them on
 	 * SM7325. The downstream base DTB that ABL selects carries
 	 * msm-id <475 0x10000> (yupik.dtsi:31) and board-id <0 0>
-	 * (yupik-moto-base.dts:18); scripts/package-boot.sh adds those to the
-	 * packaged copy only. Whether ABL needs them is UNVERIFIED.
+	 * (yupik-moto-base.dts:18). In the chainload path ABL never sees this
+	 * DTB (it keeps using the stock vendor_boot DTB), so they are not needed;
+	 * scripts/package-boot.sh (vendor_boot route, superseded) adds them to
+	 * its packaged copy only.
 	 */
 
 	chosen {
@@ -50,10 +56,14 @@
 		/*
 		 * Continuous-splash buffer left by ABL: cont_splash_region @
 		 * 0xe1000000 (yupik.dtsi:510-513). Panel is 1080x2460 (dumpsys
-		 * display on device). The pixel format/stride are ASSUMED to match
-		 * the other SM7325 Motorola phone (dubai); unverified on berlna.
+		 * display on device). DISABLED (Phase 3 audit): the pixel format
+		 * and stride are ASSUMED (copied from dubai), not verified for
+		 * berlna's ABL splash setup, and the stock DTB/firmware that would
+		 * confirm them is not yet available. Enable only after verification.
+		 * The splash memory itself stays reserved (splash@e1000000 below).
 		 */
 		framebuffer0: framebuffer@e1000000 {
+			status = "disabled";
 			compatible = "simple-framebuffer";
 			reg = <0x0 0xe1000000 0x0 (1080 * 2460 * 4)>;
 			width = <1080>;
@@ -258,5 +268,27 @@
 };
 
 &usb_1_qmpphy {
+	status = "disabled";
+};
+
+/*
+ * Phase 3 audit: inherited nodes with a path to persistent hardware state.
+ */
+
+/*
+ * QFPROM eFuses (kodiak.dtsi). The nvmem driver exposes a fuse-blowing write
+ * path; its only consumer here is the (disabled) GPU speed bin.
+ */
+&qfprom {
+	status = "disabled";
+};
+
+/*
+ * nvmem-reboot-mode (pmk8350.dtsi) writes a boot-mode byte into PMIC SDAM
+ * that survives reboot and is read by the bootloader. Motorola keeps its own
+ * restart-reason data in the same SDAM block (yupik-moto-extra-overlay.dtsi:
+ * pmk8350_sdam_2 extra_restart_reason@a0); the encodings are unverified.
+ */
+&{/reboot-mode} {
 	status = "disabled";
 };

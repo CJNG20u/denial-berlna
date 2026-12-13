@@ -13,6 +13,9 @@
 # │ explicit owner approval. See docs/boot-blockers.md.                      │
 # └──────────────────────────────────────────────────────────────────────────┘
 #
+# SUPERSEDED (Phase 3) by scripts/package-chainload.sh, which needs no
+# vendor_boot. Kept only so the vendor_boot route stays inspectable.
+#
 # The images are produced so reviewers can inspect the layout
 # (unpack_bootimg round-trip) and so the blocker analysis is concrete.
 source "$(dirname "$0")/lib.sh"

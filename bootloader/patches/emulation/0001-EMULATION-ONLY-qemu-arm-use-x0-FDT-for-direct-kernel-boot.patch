@@ -1,0 +1,40 @@
+From: denial-berlna <denial-berlna@users.noreply.github.com>
+Subject: [PATCH] EMULATION ONLY: qemu-arm: use the x0 FDT when direct-kernel
+ booted
+
+Test-harness patch, applied only to the qemu_arm64 emulation build of
+denial-berlna (never to the berlna image). When QEMU boots U-Boot with
+-kernel/-initrd it hands over its DTB in x0, like Qualcomm ABL does; use it
+so the abl_fit chainload flow can be exercised end to end.
+
+diff --git a/board/emulation/qemu-arm/qemu-arm.c b/board/emulation/qemu-arm/qemu-arm.c
+index 38f0ec5f..4ef54e11 100644
+--- a/board/emulation/qemu-arm/qemu-arm.c
++++ b/board/emulation/qemu-arm/qemu-arm.c
+@@ -9,6 +9,7 @@
+ #include <efi.h>
+ #include <efi_loader.h>
+ #include <fdtdec.h>
++#include <linux/libfdt.h>
+ #include <init.h>
+ #include <log.h>
+ #include <usb.h>
+@@ -146,6 +147,18 @@ int dram_init_banksize(void)
+ 
+ int board_fdt_blob_setup(void **fdtp)
+ {
++#if IS_ENABLED(CONFIG_SAVE_PREV_BL_FDT_ADDR)
++	/*
++	 * Direct kernel boot (-kernel): QEMU passes its DTB in x0, the way a
++	 * previous-stage bootloader such as Qualcomm ABL does.
++	 */
++	void *prev = (void *)get_prev_bl_fdt_addr();
++
++	if (prev && !fdt_check_header(prev)) {
++		*fdtp = prev;
++		return 0;
++	}
++#endif
+ 	/* QEMU loads a generated DTB for us at the start of RAM. */
+ 	*fdtp = (void *)CFG_SYS_SDRAM_BASE;
+ 

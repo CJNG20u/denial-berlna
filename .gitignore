@@ -53,3 +53,7 @@ linux*/
 .DS_Store
 *.swp
 *~
+
+# Python bytecode (embeds absolute host paths)
+__pycache__/
+*.pyc

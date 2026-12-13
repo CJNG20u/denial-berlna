@@ -1,0 +1,236 @@
+From: denial-berlna <denial-berlna@users.noreply.github.com>
+Subject: [PATCH 1/2] cmd: add abl_fit to find a FIT payload in a chainloading
+ bootloader's ramdisk
+
+When U-Boot is booted as the kernel of an Android boot image (for example by
+Qualcomm ABL), the boot image's ramdisk is the only other thing that can be
+delivered in RAM. abl_fit scans the initrd range advertised in the previous
+bootloader's /chosen for a FIT whose root description matches exactly,
+validates it (fdt_check_full + fit_check_format), and copies it to an
+aligned LMB allocation. The ramdisk range is reserved in LMB first so the
+copy can never overlap its source. RAM only: no storage access.
+
+diff --git a/cmd/Kconfig b/cmd/Kconfig
+index ff90a870..f81d5ea5 100644
+--- a/cmd/Kconfig
++++ b/cmd/Kconfig
+@@ -617,6 +617,16 @@ config CMD_XIMG
+ 	help
+ 	  Extract a part of a multi-image.
+ 
++config CMD_ABL_FIT
++	bool "abl_fit - locate a FIT payload in a chainloading bootloader's ramdisk"
++	depends on FIT && SAVE_PREV_BL_FDT_ADDR
++	help
++	  When U-Boot is booted as the kernel of an Android boot image by a
++	  previous-stage bootloader (for example Qualcomm ABL), this command
++	  scans the initrd range that bootloader advertised in /chosen for a
++	  FIT image with a given root description, and copies it to an aligned
++	  LMB-reserved buffer. It only reads RAM; it never accesses storage.
++
+ config SYS_XIMG_LEN
+ 	hex "imxtract max gunzip size"
+ 	default 0x800000
+diff --git a/cmd/Makefile b/cmd/Makefile
+index ce772e55..655d7749 100644
+--- a/cmd/Makefile
++++ b/cmd/Makefile
+@@ -214,6 +214,7 @@ obj-$(CONFIG_CMD_USB_SDP) += usb_gadget_sdp.o
+ obj-$(CONFIG_CMD_THOR_DOWNLOAD) += thordown.o
+ obj-$(CONFIG_CMD_VBE) += vbe.o
+ obj-$(CONFIG_CMD_XIMG) += ximg.o
++obj-$(CONFIG_CMD_ABL_FIT) += abl_fit.o
+ obj-$(CONFIG_CMD_XXD) += xxd.o
+ obj-$(CONFIG_CMD_SPL) += spl.o
+ obj-$(CONFIG_CMD_W1) += w1.o
+diff --git a/cmd/abl_fit.c b/cmd/abl_fit.c
+new file mode 100644
+index 00000000..11ef0e78
+--- /dev/null
++++ b/cmd/abl_fit.c
+@@ -0,0 +1,185 @@
++// SPDX-License-Identifier: GPL-2.0+
++/*
++ * abl_fit - locate a FIT payload inside the ramdisk that a previous-stage
++ * bootloader (for example Qualcomm ABL) loaded into RAM, and copy it to an
++ * aligned, LMB-reserved buffer.
++ *
++ * This lets U-Boot be booted as the "kernel" of an Android boot image with
++ * the real kernel, devicetree and initramfs carried in the boot image's
++ * ramdisk as a FIT, so that nothing has to be written to storage.
++ *
++ * The command only reads RAM. It never touches storage or the environment
++ * store.
++ */
++
++#include <command.h>
++#include <env.h>
++#include <image.h>
++#include <init.h>
++#include <lmb.h>
++#include <log.h>
++#include <mapmem.h>
++#include <linux/errno.h>
++#include <linux/libfdt.h>
++#include <linux/sizes.h>
++#include <linux/string.h>
++#include <asm/unaligned.h>
++
++#define ABL_FIT_MAX_SIZE	SZ_256M
++
++static int abl_fit_get_addr(const void *fdt, int node, const char *name,
++			    u64 *val)
++{
++	const void *prop;
++	int len;
++
++	prop = fdt_getprop(fdt, node, name, &len);
++	if (!prop)
++		return -ENOENT;
++
++	if (len == sizeof(u32))
++		*val = get_unaligned_be32(prop);
++	else if (len == sizeof(u64))
++		*val = get_unaligned_be64(prop);
++	else
++		return -EINVAL;
++
++	return 0;
++}
++
++/* Read the initrd range that the previous bootloader put in its /chosen. */
++static int abl_fit_initrd_range(ulong *start, ulong *end)
++{
++	phys_addr_t fdt_addr = get_prev_bl_fdt_addr();
++	const void *fdt;
++	u64 s, e;
++	int node;
++
++	if (!fdt_addr)
++		return -ENODATA;
++
++	fdt = map_sysmem(fdt_addr, 0);
++	if (fdt_check_header(fdt))
++		return -ENODATA;
++
++	node = fdt_path_offset(fdt, "/chosen");
++	if (node < 0)
++		return -ENODATA;
++
++	if (abl_fit_get_addr(fdt, node, "linux,initrd-start", &s) ||
++	    abl_fit_get_addr(fdt, node, "linux,initrd-end", &e))
++		return -ENODATA;
++
++	if (!s || e <= s)
++		return -EINVAL;
++
++	*start = s;
++	*end = e;
++
++	return 0;
++}
++
++/*
++ * Check that @fit is a structurally valid FIT whose root "description"
++ * matches @desc exactly.
++ */
++static bool abl_fit_matches(const void *fit, ulong size, const char *desc)
++{
++	const char *d;
++	int len;
++
++	if (fdt_check_full(fit, size))
++		return false;
++
++	d = fdt_getprop(fit, 0, FIT_DESC_PROP, &len);
++	if (!d || len != strlen(desc) + 1 || strcmp(d, desc))
++		return false;
++
++	return !fit_check_format(fit, size);
++}
++
++static int do_abl_fit(struct cmd_tbl *cmdtp, int flag, int argc,
++		      char *const argv[])
++{
++	const char *desc, *var;
++	ulong start, end, p;
++	unsigned int candidates = 0;
++	int ret;
++
++	if (argc != 3)
++		return CMD_RET_USAGE;
++
++	desc = argv[1];
++	var = argv[2];
++
++	ret = abl_fit_initrd_range(&start, &end);
++	if (ret) {
++		printf("abl_fit: no initrd range from previous bootloader (%d)\n",
++		       ret);
++		return CMD_RET_FAILURE;
++	}
++
++	printf("abl_fit: previous-bootloader initrd %#lx..%#lx (%lu bytes)\n",
++	       start, end, end - start);
++
++	/*
++	 * Keep the allocator away from the ramdisk while we copy out of it.
++	 * The region may already be reserved by board code, which is fine.
++	 */
++	ret = lmb_alloc_mem(LMB_MEM_ALLOC_ADDR, 0, &(phys_addr_t){ start },
++			    end - start, LMB_NONE);
++	if (ret && ret != -EEXIST)
++		log_debug("abl_fit: could not reserve initrd range: %d\n", ret);
++
++	for (p = start; p + sizeof(struct fdt_header) <= end; p++) {
++		const u8 *b = map_sysmem(p, 0);
++		phys_addr_t dst;
++		ulong size;
++		void *fit;
++
++		if (get_unaligned_be32(b) != FDT_MAGIC)
++			continue;
++
++		size = get_unaligned_be32(b + 4);
++		if (size < sizeof(struct fdt_header) || size > end - p ||
++		    size > ABL_FIT_MAX_SIZE)
++			continue;
++
++		candidates++;
++
++		ret = lmb_alloc_mem(LMB_MEM_ALLOC_ANY, SZ_2M, &dst, size,
++				    LMB_NONE);
++		if (ret) {
++			printf("abl_fit: cannot allocate %lu bytes: %d\n",
++			       size, ret);
++			return CMD_RET_FAILURE;
++		}
++
++		fit = map_sysmem(dst, size);
++		memmove(fit, b, size);
++
++		if (abl_fit_matches(fit, size, desc)) {
++			printf("abl_fit: found \"%s\" at offset %#lx, %lu bytes, copied to %#llx\n",
++			       desc, p - start, size, (unsigned long long)dst);
++			env_set_hex(var, dst);
++			env_set_hex("abl_fit_size", size);
++			return CMD_RET_SUCCESS;
++		}
++
++		lmb_free(dst, size, LMB_NONE);
++	}
++
++	printf("abl_fit: no FIT with description \"%s\" (%u FDT candidates)\n",
++	       desc, candidates);
++
++	return CMD_RET_FAILURE;
++}
++
++U_BOOT_CMD(abl_fit, 3, 0, do_abl_fit,
++	   "find a FIT payload in the previous bootloader's ramdisk (RAM only)",
++	   "<description> <envvar>\n"
++	   "    - scan the initrd range given in the previous bootloader's\n"
++	   "      /chosen for a FIT whose root description equals <description>,\n"
++	   "      copy it to an aligned reserved buffer and store its address\n"
++	   "      in <envvar> (size in abl_fit_size)"
++);

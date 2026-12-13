@@ -1,0 +1,71 @@
+From: denial-berlna <denial-berlna@users.noreply.github.com>
+Subject: [PATCH 2/2] mach-snapdragon: reserve ABL ramdisk and FDT before
+ allocating load addresses
+
+board_late_init() allocates kernel/ramdisk/fdt load addresses from LMB, which
+knows nothing about the ramdisk and FDT that ABL placed in DRAM. A payload
+carried in that ramdisk could therefore be overwritten by a later copy to
+${kernel_addr_r} and friends. Reserve both regions first when booted from ABL.
+
+diff --git a/arch/arm/mach-snapdragon/board.c b/arch/arm/mach-snapdragon/board.c
+index 35735f15..76cbb1cc 100644
+--- a/arch/arm/mach-snapdragon/board.c
++++ b/arch/arm/mach-snapdragon/board.c
+@@ -519,6 +519,48 @@ void __weak qcom_late_init(void)
+ 
+ #define lmb_alloc(size, addr) lmb_alloc_mem(LMB_MEM_ALLOC_ANY, SZ_2M, addr, size, LMB_NONE)
+ 
++/*
++ * When chainloaded by ABL, the ramdisk (which may carry a FIT payload for
++ * abl_fit) and ABL's FDT sit in otherwise "free" DRAM. Reserve them before
++ * allocating load addresses so nothing we allocate can overlap them.
++ */
++static void qcom_reserve_prevbl_regions(void)
++{
++	const void *fdt = (const void *)get_prev_bl_fdt_addr();
++	const fdt32_t *p;
++	phys_addr_t addr;
++	u64 s = 0, e = 0;
++	int node, len;
++
++	if (qcom_boot_source != QCOM_BOOT_SOURCE_ANDROID || !fdt ||
++	    fdt_check_header(fdt))
++		return;
++
++	addr = (phys_addr_t)fdt;
++	if (lmb_alloc_mem(LMB_MEM_ALLOC_ADDR, 0, &addr, fdt_totalsize(fdt),
++			  LMB_NONE))
++		log_debug("Could not reserve ABL FDT\n");
++
++	node = fdt_path_offset(fdt, "/chosen");
++	if (node < 0)
++		return;
++
++	p = fdt_getprop(fdt, node, "linux,initrd-start", &len);
++	if (p)
++		s = len == 8 ? get_unaligned_be64(p) : get_unaligned_be32(p);
++	p = fdt_getprop(fdt, node, "linux,initrd-end", &len);
++	if (p)
++		e = len == 8 ? get_unaligned_be64(p) : get_unaligned_be32(p);
++
++	if (!s || e <= s)
++		return;
++
++	addr = s;
++	if (lmb_alloc_mem(LMB_MEM_ALLOC_ADDR, 0, &addr, e - s, LMB_NONE))
++		log_warning("Could not reserve ABL ramdisk %#llx..%#llx\n",
++			    (unsigned long long)s, (unsigned long long)e);
++}
++
+ /* Stolen from arch/arm/mach-apple/board.c */
+ int board_late_init(void)
+ {
+@@ -526,6 +568,8 @@ int board_late_init(void)
+ 	phys_addr_t addr;
+ 	struct fdt_header *fdt_blob = (struct fdt_header *)gd->fdt_blob;
+ 
++	qcom_reserve_prevbl_regions();
++
+ 	/* We need to be fairly conservative here as we support boards with just 1G of TOTAL RAM */
+ 	status |= !lmb_alloc(SZ_128M, &addr) ?
+ 		env_set_hex("loadaddr", addr) : 1;

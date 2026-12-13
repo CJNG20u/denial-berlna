@@ -19,7 +19,12 @@ mkdir -p "$ART" "$LOGS"
 echo "$BB_SHA  $BB_TAR" | sha256sum -c --quiet - || die "BusyBox tarball checksum mismatch"
 
 # --- BusyBox (static) --------------------------------------------------------
-if [[ ! -x "$BB_BUILD/busybox" ]]; then
+# Applets removed from the BusyBox defconfig. Changing this list forces a rebuild.
+#  - storage/flash/RTC writers: never needed in a diagnostic shell
+#  - network daemons that give shells or file transfer: no network shell
+BB_DROP='HWCLOCK|FSCK|MKFS[A-Z0-9_]*|MKE2FS|MKDOSFS|FDISK|FLASH[A-Z_]*|NANDWRITE|NANDDUMP|UBI[A-Z_]*|BLKDISCARD|SWAPON|SWAPOFF|MKSWAP|TELNETD|FTPD|TFTPD|INETD|RDATE|NTPD'
+BB_POLICY=$(printf '%s' "$BB_DROP" | sha256sum | cut -c1-16)
+if [[ ! -x "$BB_BUILD/busybox" ]] || [[ "$(cat "$BB_BUILD/.denial-policy" 2>/dev/null)" != "$BB_POLICY" ]]; then
 	log "building $BB_VER (static, ${CROSS_COMPILE%-})"
 	rm -rf "$BB_BUILD"; tar -C "$OUT_DIR" -xjf "$BB_TAR"
 	{
@@ -31,15 +36,16 @@ if [[ ! -x "$BB_BUILD/busybox" ]]; then
 		# BusyBox 1.37 enables x86 SHA-NI code paths on non-x86 targets; disable.
 		sed -i -E 's/^CONFIG_(SHA1|SHA256)_HWACCEL=y/# CONFIG_\1_HWACCEL is not set/' "$cfg"
 		# Not needed in a diagnostic shell; avoid surprises.
-		sed -i -E 's/^CONFIG_(FEATURE_)?(HWCLOCK|FSCK|MKFS[A-Z0-9_]*|MKE2FS|MKDOSFS|FDISK|FLASH[A-Z_]*|NANDWRITE|NANDDUMP|UBI[A-Z_]*|BLKDISCARD|SWAPON|SWAPOFF|MKSWAP)=y/# CONFIG_\1\2 is not set/' "$cfg"
+		sed -i -E "s/^CONFIG_(FEATURE_)?($BB_DROP)=y/# CONFIG_\\1\\2 is not set/" "$cfg"
 		yes "" | make -C "$BB_BUILD" ARCH=arm64 CROSS_COMPILE="$CROSS_COMPILE" oldconfig >/dev/null
 		make -C "$BB_BUILD" ARCH=arm64 CROSS_COMPILE="$CROSS_COMPILE" -j"$(nproc)"
+		echo "$BB_POLICY" > "$BB_BUILD/.denial-policy"
 	} > "$LOGS/busybox-build.log" 2>&1 || { tail -40 "$LOGS/busybox-build.log"; die "BusyBox build failed"; }
 fi
 file "$BB_BUILD/busybox" | grep -q 'ARM aarch64.*statically linked' || die "busybox is not a static aarch64 binary"
 
 # Destructive applets that must never be present
-for a in mkfs.ext2 mke2fs mkdosfs mkfs.vfat fdisk flash_eraseall flashcp nandwrite blkdiscard mkswap; do
+for a in mkfs.ext2 mke2fs mkdosfs mkfs.vfat fdisk flash_eraseall flashcp nandwrite blkdiscard mkswap hwclock telnetd ftpd tftpd inetd rdate ntpd; do
 	"$BB_BUILD/busybox" --list | grep -qx "$a" && die "unsafe applet '$a' enabled in BusyBox"
 done
 

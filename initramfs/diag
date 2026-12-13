@@ -1,17 +1,73 @@
 #!/bin/sh
-# Read-only hardware diagnostics. Prints to stdout; never writes to hardware.
+# Read-only hardware diagnostics. Prints to stdout. Only READS sysfs, procfs,
+# debugfs and the devicetree; never writes to any of them.
+s() { echo; echo "--- $*"; }
+rd() { [ -r "$1" ] && tr -d '\0' < "$1"; }
+
 echo "=== denial-berlna diag ==="
-echo "--- kernel";     uname -a; cat /proc/cmdline
-echo "--- model";      cat /sys/firmware/devicetree/base/model 2>/dev/null | tr -d '\0'; echo
-echo "--- soc";        for f in machine family soc_id revision; do [ -r /sys/devices/soc0/$f ] && echo "$f=$(cat /sys/devices/soc0/$f)"; done
-echo "--- cpu";        grep -E 'processor|CPU part' /proc/cpuinfo | paste - - 2>/dev/null
-echo "--- memory";     head -3 /proc/meminfo
-echo "--- iomem (reserved/System RAM)"; grep -E 'System RAM|reserved' /proc/iomem 2>/dev/null | head -40
-echo "--- udc";        ls /sys/class/udc 2>/dev/null
-echo "--- regulators"; for r in /sys/class/regulator/regulator.*; do [ -r $r/name ] && echo "$(cat $r/name) $(cat $r/microvolts 2>/dev/null) $(cat $r/state 2>/dev/null)"; done
-echo "--- input";      cat /proc/bus/input/devices 2>/dev/null | grep -E '^N:'
-echo "--- drm/fb";     ls /sys/class/drm /sys/class/graphics 2>/dev/null
-echo "--- pstore";     ls -l /sys/fs/pstore 2>/dev/null
-echo "--- deferred probes"; cat /sys/kernel/debug/devices_deferred 2>/dev/null || echo "(debugfs not mounted)"
-echo "--- dmesg errors"; dmesg | grep -iE 'error|fail|warn' | tail -40
+s kernel;  uname -a; cat /proc/cmdline
+s "devicetree"
+echo "model=$(rd /sys/firmware/devicetree/base/model)"
+echo "compatible=$(tr '\0' ' ' < /sys/firmware/devicetree/base/compatible 2>/dev/null)"
+# Status of the nodes the stage-1 audit cares about (absent = not in DT).
+for p in chosen/framebuffer@e1000000 soc@0/efuse@784000 reboot-mode \
+         soc@0/watchdog@17c10000 soc@0/usb@a600000 soc@0/phy@88e3000 \
+         soc@0/ufshc@1d84000 soc@0/display-subsystem@ae00000; do
+	d=/sys/firmware/devicetree/base/$p
+	if [ -d "$d" ]; then echo "$p status=$(rd $d/status || echo okay)"; else echo "$p absent"; fi
+done
+echo "reserved-memory:"
+for r in /sys/firmware/devicetree/base/reserved-memory/*/; do
+	[ -d "$r" ] || continue
+	n=${r%/}; n=${n##*/}
+	echo "  $n status=$(rd $r/status || echo okay)$( [ -e $r/no-map ] && echo ' no-map')"
+done
+
+s soc;     for f in machine family soc_id revision; do [ -r /sys/devices/soc0/$f ] && echo "$f=$(cat /sys/devices/soc0/$f)"; done
+s cpu;     grep -E 'processor|CPU part|CPU variant' /proc/cpuinfo | paste - - - 2>/dev/null
+for pol in /sys/devices/system/cpu/cpufreq/policy*; do
+	[ -d "$pol" ] || continue
+	echo "${pol##*/}: cpus=$(cat $pol/related_cpus) cur=$(cat $pol/scaling_cur_freq 2>/dev/null) min=$(cat $pol/cpuinfo_min_freq) max=$(cat $pol/cpuinfo_max_freq) gov=$(cat $pol/scaling_governor 2>/dev/null)"
+done
+[ -d /sys/devices/system/cpu/cpufreq/policy0 ] || echo "(no cpufreq policies)"
+echo "cpuidle driver: $(cat /sys/devices/system/cpu/cpuidle/current_driver 2>/dev/null || echo none)"
+
+s memory;  head -5 /proc/meminfo
+echo "iomem (System RAM / reserved):"; grep -E 'System RAM|reserved' /proc/iomem 2>/dev/null | head -60
+
+s "clocks (enabled, from debugfs clk_summary)"
+if [ -r /sys/kernel/debug/clk/clk_summary ]; then
+	awk 'NR<=2 || $2>0' /sys/kernel/debug/clk/clk_summary | head -80
+else echo "(debugfs clk_summary unavailable)"; fi
+
+s "power domains"
+if [ -r /sys/kernel/debug/pm_genpd/pm_genpd_summary ]; then
+	head -60 /sys/kernel/debug/pm_genpd/pm_genpd_summary
+else echo "(debugfs pm_genpd_summary unavailable)"; fi
+
+s regulators
+for r in /sys/class/regulator/regulator.*; do
+	[ -r $r/name ] || continue
+	echo "$(cat $r/name): uV=$(cat $r/microvolts 2>/dev/null) state=$(cat $r/state 2>/dev/null) users=$(cat $r/num_users 2>/dev/null)"
+done
+
+s thermal
+for z in /sys/class/thermal/thermal_zone*; do
+	[ -r $z/type ] && echo "$(cat $z/type): $(cat $z/temp 2>/dev/null)"
+done
+
+s usb;     ls /sys/class/udc 2>/dev/null || echo "(no UDC)"
+for u in /sys/class/udc/*; do [ -r $u/state ] && echo "${u##*/}: state=$(cat $u/state) speed=$(cat $u/current_speed 2>/dev/null)"; done
+s input;   grep -E '^N:' /proc/bus/input/devices 2>/dev/null
+s "drm/fb"; ls /sys/class/drm /sys/class/graphics 2>/dev/null
+s "watchdog"; ls /sys/class/watchdog 2>/dev/null || echo "(no watchdog device)"
+s pstore;  ls -l /sys/fs/pstore 2>/dev/null
+s "bound platform drivers"
+for d in /sys/bus/platform/drivers/*; do
+	devs=$(ls $d 2>/dev/null | grep -vE '^(bind|unbind|uevent|module|new_id|remove_id)$' | tr '\n' ' ')
+	[ -n "$devs" ] && echo "${d##*/}: $devs"
+done
+s "deferred probes"; cat /sys/kernel/debug/devices_deferred 2>/dev/null || echo "(debugfs not mounted)"
+s "dmesg errors/warnings"; dmesg | grep -iE 'error|fail|warn|timeout|abort' | tail -60
+s "diag errors (init)"; cat /run/diag-errors 2>/dev/null
 echo "=== end diag ==="

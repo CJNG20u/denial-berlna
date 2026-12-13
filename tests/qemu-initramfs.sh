@@ -19,7 +19,7 @@ cat "$LOG"
 
 fail=0
 for m in "BERLNA-DIAG: init-start" "BERLNA-DIAG: pseudo-fs-mounted" \
-         "BERLNA-DIAG: qemu-test-mode" "BERLNA-DIAG: BOOT-OK" \
+         "BERLNA-DIAG: qemu-test-mode" "BERLNA-DIAG: KERNEL-OK" "BERLNA-DIAG: USB-SKIPPED" "BERLNA-DIAG: DIAG-SUMMARY" \
          "=== denial-berlna diag ===" "BERLNA-DIAG: qemu-test-complete"; do
 	if grep -qF "$m" "$LOG"; then echo "PASS  marker: $m"; else echo "FAIL  marker: $m"; fail=1; fi
 done

@@ -6,9 +6,9 @@ Mainline = `kodiak.dtsi` / `sm7325-motorola-dubai-common.dtsi` in linux-perpetua
 
 | Item | berlna DTS value | Downstream evidence | Mainline/dubai | Status |
 |---|---|---|---|---|
-| msm-id | packaging copy only: `<475 0x10000>` | `yupik.dtsi:31` (`<475 0x10000>, <515 0x10000>`); device `soc_id=475` | dubai: none | Verified value; ABL acceptance **unverified** |
-| board-id | packaging copy only: `<0 0>` | `yupik-moto-base.dts:18` | dubai: none | Verified value; ABL acceptance **unverified** |
-| Splash FB | `0xe1000000`, 1080×2460 | `cont_splash_region` `yupik.dtsi:510`; 1080×2460 from `dumpsys display` | dubai: same address, 1080×2400 | Address verified; **pixel format assumed** a8r8g8b8 |
+| msm-id | vendor_boot packaging copy only (not used by the chainload): `<475 0x10000>` | `yupik.dtsi:31` (`<475 0x10000>, <515 0x10000>`); device `soc_id=475` | dubai: none | Verified value; ABL acceptance **unverified** |
+| board-id | vendor_boot packaging copy only (not used by the chainload): `<0 0>` | `yupik-moto-base.dts:18` | dubai: none | Verified value; ABL acceptance **unverified** |
+| Splash FB | `0xe1000000`, 1080×2460 | `cont_splash_region` `yupik.dtsi:510`; 1080×2460 from `dumpsys display` | dubai: same address, 1080×2400 | Address verified; **pixel format assumed** a8r8g8b8 → node **disabled** in Phase 3 (memory stays reserved) |
 | ramoops | `0xae000000`/`0xc0000` | `yupik-moto-extra-overlay.dtsi:28-35` | dubai: identical | Verified (2 sources) |
 | MMI debug | `0xadf90000`/`0x70000` | wdog_cpuctx `0xadf90000+0x2e000`, mmi_annotate `0xadfcf800+0x800`, tzlog `0xadfd0000+0x30000` | — | Verified (merged span) |
 | cdsp secure heap | `0x81800000`/`0x1e00000` no-map | `yupik.dtsi` | absent in kodiak | Verified, added |
@@ -40,3 +40,13 @@ camera PMICs, PM7325B (no mainline dtsi), PMR735A and PM8350C regulators other t
 
 - Whether ABL keeps the panel lit and the splash buffer at `0xe1000000` after handing over to a non-Android kernel.
 - Production board-id seen by ABL, and the DTBO overlay behaviour with a mainline base DTB.
+
+## Phase 3 additions
+
+| Item | Value in our DTB | Downstream source | Status |
+|---|---|---|---|
+| QFPROM `efuse@784000` | disabled | n/a (mainline node; GPU speed-bin only) | Disabled: fuse write path |
+| `/reboot-mode` (PMK8350 SDAM) | disabled | Moto `pmk8350_sdam_2` `extra_restart_reason@a0` (`yupik-moto-extra-overlay.dtsi`) | Disabled: persistent boot-mode byte, encodings unverified |
+| APSS watchdog `watchdog@17c10000` | `reserved` (from kodiak) | downstream `qcom,msm-watchdog` driven by the Android kernel | Linux doesn't drive it |
+| Fixed carveouts | 25 enabled regions | 26 downstream carveouts | All covered (`tests/check-reserved-memory.py`) |
+
