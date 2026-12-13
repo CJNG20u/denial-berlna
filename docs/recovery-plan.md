@@ -22,7 +22,7 @@ Device-unique data (irreplaceable, holds IMEI/calibration/keys): `persist`, `pro
 `uefivarstore`, `rtice`, `kpan`, `logfs`. Also never touch the GPT/partition tables (`sda`–`sdf` whole disks).
 
 The only partitions a future, approved experiment might touch: `boot_b`/`vendor_boot_b`/`dtbo_b` (inactive slot) and,
-much later, `userdata`. **RAM boot (`fastboot boot`) is preferred, so that nothing is written at all.**
+much later, `userdata`. **RAM boot (`fastboot boot`) is preferred because it writes no partition.** It is *not* risk-free: a booted kernel can still damage hardware through wrong regulator settings or write storage if storage drivers are enabled. See `boot-blockers.md` P3.
 
 ## 3. Anti-rollback
 

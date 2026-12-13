@@ -1,0 +1,59 @@
+# Shared helpers for denial-berlna scripts. Source, don't execute.
+# shellcheck shell=bash
+
+set -euo pipefail
+
+REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+# Large checkouts and build outputs live OUTSIDE the repository.
+SRC_DIR="${SRC_DIR:-$(dirname "$REPO_ROOT")/denial-berlna-src}"
+OUT_DIR="${OUT_DIR:-$(dirname "$REPO_ROOT")/denial-berlna-out}"
+LOCK_FILE="$REPO_ROOT/scripts/sources.lock"
+
+KERNEL_SRC="$SRC_DIR/linux-perpetua"
+
+# Optional user-local tool prefix (official Arch packages, signature-verified and
+# extracted without root; see docs/BUILDING.md). System tools work too.
+TOOLS_PREFIX="${TOOLS_PREFIX:-$SRC_DIR/tools/root}"
+if [[ -d "$TOOLS_PREFIX/usr/bin" ]]; then
+	export PATH="$TOOLS_PREFIX/usr/bin:$PATH"
+	# Private libraries of prefix binaries (liblld*, qemu deps). Appended last so
+	# they never shadow system libraries.
+	export DENIAL_TOOLS_LIBDIR="$TOOLS_PREFIX/usr/lib"
+	export LD_LIBRARY_PATH="${LD_LIBRARY_PATH:+$LD_LIBRARY_PATH:}$DENIAL_TOOLS_LIBDIR"
+fi
+DTB_NAME="sm7325-motorola-berlna"
+
+# Reproducibility knobs
+export SOURCE_DATE_EPOCH="${SOURCE_DATE_EPOCH:-1765584000}"   # 2025-12-13T00:00:00Z
+export KBUILD_BUILD_TIMESTAMP="${KBUILD_BUILD_TIMESTAMP:-@$SOURCE_DATE_EPOCH}"
+export KBUILD_BUILD_USER="${KBUILD_BUILD_USER:-denial-berlna}"
+export KBUILD_BUILD_HOST="${KBUILD_BUILD_HOST:-builder}"
+export KBUILD_BUILD_VERSION="${KBUILD_BUILD_VERSION:-1}"
+# Empty but set: stops setlocalversion appending "+" for the patched tree.
+export LOCALVERSION="${LOCALVERSION:-}"
+export LC_ALL=C
+export TZ=UTC
+
+log()  { printf '\033[1;34m[%s]\033[0m %s\n' "$(basename "$0")" "$*" >&2; }
+die()  { printf '\033[1;31m[%s] ERROR:\033[0m %s\n' "$(basename "$0")" "$*" >&2; exit 1; }
+
+need() {
+	local missing=()
+	for t in "$@"; do command -v "$t" >/dev/null 2>&1 || missing+=("$t"); done
+	((${#missing[@]} == 0)) || die "missing host tools: ${missing[*]}"
+}
+
+# lock_get <name> <field>  (fields: url ref sha)
+lock_get() {
+	awk -v n="$1" -v f="$2" '
+		/^[[:space:]]*#/ || NF < 4 { next }
+		$1 == n { if (f=="url") print $2; else if (f=="ref") print $3; else if (f=="sha") print $4; found=1 }
+		END { if (!found) exit 1 }' "$LOCK_FILE" || die "no '$1' in sources.lock"
+}
+
+# Refuse to run anything that could talk to a phone.
+assert_no_device_ops() {
+	if [[ "${DENIAL_BERLNA_ALLOW_DEVICE:-}" != "" ]]; then
+		die "DENIAL_BERLNA_ALLOW_DEVICE is set, but these scripts never touch devices. Unset it."
+	fi
+}

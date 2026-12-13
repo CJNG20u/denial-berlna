@@ -1,0 +1,17 @@
+#!/bin/sh
+# Read-only hardware diagnostics. Prints to stdout; never writes to hardware.
+echo "=== denial-berlna diag ==="
+echo "--- kernel";     uname -a; cat /proc/cmdline
+echo "--- model";      cat /sys/firmware/devicetree/base/model 2>/dev/null | tr -d '\0'; echo
+echo "--- soc";        for f in machine family soc_id revision; do [ -r /sys/devices/soc0/$f ] && echo "$f=$(cat /sys/devices/soc0/$f)"; done
+echo "--- cpu";        grep -E 'processor|CPU part' /proc/cpuinfo | paste - - 2>/dev/null
+echo "--- memory";     head -3 /proc/meminfo
+echo "--- iomem (reserved/System RAM)"; grep -E 'System RAM|reserved' /proc/iomem 2>/dev/null | head -40
+echo "--- udc";        ls /sys/class/udc 2>/dev/null
+echo "--- regulators"; for r in /sys/class/regulator/regulator.*; do [ -r $r/name ] && echo "$(cat $r/name) $(cat $r/microvolts 2>/dev/null) $(cat $r/state 2>/dev/null)"; done
+echo "--- input";      cat /proc/bus/input/devices 2>/dev/null | grep -E '^N:'
+echo "--- drm/fb";     ls /sys/class/drm /sys/class/graphics 2>/dev/null
+echo "--- pstore";     ls -l /sys/fs/pstore 2>/dev/null
+echo "--- deferred probes"; cat /sys/kernel/debug/devices_deferred 2>/dev/null || echo "(debugfs not mounted)"
+echo "--- dmesg errors"; dmesg | grep -iE 'error|fail|warn' | tail -40
+echo "=== end diag ==="

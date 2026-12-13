@@ -1,0 +1,115 @@
+#!/bin/sh
+# denial-berlna stage-1 diagnostic init (BusyBox).
+#
+# Safety contract (enforced by tests/check-initramfs-safety.sh):
+#   - never mounts a block device, never formats, never writes partitions
+#   - never installs anything, never reboots on its own
+#   - only pseudo-filesystems (proc, sysfs, devtmpfs, devpts, configfs,
+#     pstore, tmpfs) are mounted
+#
+# Boot markers are written to /dev/kmsg (kernel log, so they land in pstore
+# and on the framebuffer console) as "BERLNA-DIAG: <stage>".
+
+PATH=/bin:/sbin:/usr/bin:/usr/sbin
+export PATH
+
+marker() {
+	echo "BERLNA-DIAG: $*" > /dev/kmsg 2>/dev/null || echo "BERLNA-DIAG: $*"
+}
+
+fail() {
+	# Controlled error reporting: log, keep going, never reboot.
+	marker "ERROR $*"
+	echo "$*" >> /run/diag-errors 2>/dev/null
+}
+
+mount -t devtmpfs devtmpfs /dev 2>/dev/null
+marker "init-start"
+
+mount -t proc proc /proc || fail "mount proc"
+mount -t sysfs sysfs /sys || fail "mount sysfs"
+mkdir -p /dev/pts /run /tmp
+mount -t devpts devpts /dev/pts || fail "mount devpts"
+mount -t tmpfs -o mode=0755,size=16m tmpfs /run || fail "mount run"
+mount -t tmpfs -o size=16m tmpfs /tmp || fail "mount tmp"
+marker "pseudo-fs-mounted"
+
+# pstore: read logs from the previous (crashed) boot, if any
+if [ -d /sys/fs/pstore ]; then
+	mount -t pstore -o ro pstore /sys/fs/pstore 2>/dev/null && marker "pstore-mounted"
+fi
+
+if grep -q 'berlna.qemu_test=1' /proc/cmdline; then
+	QEMU_TEST=1
+	marker "qemu-test-mode (generic emulation, NOT phone hardware)"
+fi
+
+# --- System summary into the kernel log ---
+marker "kernel $(uname -r) machine $(cat /sys/firmware/devicetree/base/model 2>/dev/null | tr -d '\0')"
+[ -r /sys/devices/soc0/soc_id ] && marker "soc_id $(cat /sys/devices/soc0/soc_id)"
+marker "cpus $(grep -c ^processor /proc/cpuinfo) memtotal $(awk '/MemTotal/{print $2}' /proc/meminfo)kB"
+
+# --- USB gadget: NCM (network) + ACM (serial) ---
+setup_gadget() {
+	udc=$(ls /sys/class/udc 2>/dev/null | head -n1)
+	if [ -z "$udc" ]; then
+		fail "no USB device controller (UDC) found"
+		return 1
+	fi
+	mount -t configfs configfs /sys/kernel/config 2>/dev/null
+	g=/sys/kernel/config/usb_gadget/diag
+	mkdir -p $g || { fail "configfs gadget"; return 1; }
+	echo 0x1d6b > $g/idVendor        # Linux Foundation
+	echo 0x0104 > $g/idProduct       # Multifunction Composite Gadget
+	mkdir -p $g/strings/0x409
+	echo "denial-berlna"            > $g/strings/0x409/manufacturer
+	echo "berlna stage-1 diagnostics" > $g/strings/0x409/product
+	echo "berlna-diag"              > $g/strings/0x409/serialnumber
+	mkdir -p $g/functions/ncm.usb0 $g/functions/acm.usb0
+	mkdir -p $g/configs/c.1/strings/0x409
+	echo "NCM+ACM" > $g/configs/c.1/strings/0x409/configuration
+	ln -s $g/functions/ncm.usb0 $g/configs/c.1/
+	ln -s $g/functions/acm.usb0 $g/configs/c.1/
+	echo "$udc" > $g/UDC || { fail "bind UDC $udc"; return 1; }
+	marker "usb-gadget-bound udc=$udc"
+}
+
+setup_network() {
+	ifname=$(cat /sys/kernel/config/usb_gadget/diag/functions/ncm.usb0/ifname 2>/dev/null)
+	[ -n "$ifname" ] || { fail "ncm ifname"; return 1; }
+	ip link set "$ifname" up && ip addr add 172.16.42.1/24 dev "$ifname" || { fail "ip config"; return 1; }
+	cat > /run/udhcpd.conf <<EOF
+start 172.16.42.2
+end 172.16.42.2
+interface $ifname
+option subnet 255.255.255.0
+lease_file /run/udhcpd.leases
+EOF
+	touch /run/udhcpd.leases
+	udhcpd /run/udhcpd.conf && marker "dhcp-server-started on $ifname (host gets 172.16.42.2)"
+	# Unauthenticated shell, bound to the USB link address only.
+	telnetd -b 172.16.42.1:23 -l /bin/sh && marker "telnetd-listening 172.16.42.1:23 (USB link only)"
+}
+
+if [ -z "$QEMU_TEST" ]; then
+	if setup_gadget; then
+		setup_network
+		# Serial shell on the ACM function
+		( while true; do setsid -c /bin/sh </dev/ttyGS0 >/dev/ttyGS0 2>&1; sleep 1; done ) &
+		marker "acm-shell-on-ttyGS0"
+	fi
+fi
+
+marker "BOOT-OK stage1 shell ready"
+
+if [ -n "$QEMU_TEST" ]; then
+	/bin/diag
+	marker "qemu-test-complete"
+	poweroff -f
+fi
+
+# Local shell on the console (framebuffer VT or whatever console= points to)
+while true; do
+	setsid -c /bin/sh -l </dev/console >/dev/console 2>&1
+	sleep 1
+done

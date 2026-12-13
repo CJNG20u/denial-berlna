@@ -1,0 +1,78 @@
+name: build
+
+# Host-side build and validation only. No job here talks to a phone.
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  privacy:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - run: bash tests/privacy-scan.sh
+
+  build:
+    needs: privacy
+    runs-on: ubuntu-24.04
+    timeout-minutes: 150
+    env:
+      SRC_DIR: ${{ github.workspace }}/../src
+      OUT_DIR: ${{ github.workspace }}/../out
+      DTSCHEMA_VENV: ${{ github.workspace }}/../venv
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install host tools
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q --no-install-recommends \
+            clang lld llvm bc bison flex libssl-dev libelf-dev cpio \
+            device-tree-compiler gcc-aarch64-linux-gnu qemu-system-arm \
+            mkbootimg file python3-venv
+          python3 -m venv "$DTSCHEMA_VENV"
+          "$DTSCHEMA_VENV/bin/pip" install -q dtschema yamllint
+
+      - name: Fetch pinned sources
+        run: scripts/fetch-sources.sh linux-perpetua busybox
+
+      - name: Build kernel + DTB
+        run: scripts/build-kernel.sh
+
+      - name: Build initramfs
+        run: scripts/build-initramfs.sh
+
+      - name: Validate (dtc, dt-schema, DTB asserts, initramfs safety, QEMU)
+        run: scripts/validate-build.sh
+
+      - name: Package (inspection only, UNSAFE)
+        run: scripts/package-boot.sh --i-understand-this-is-unsafe
+
+      - name: Summary
+        if: always()
+        run: |
+          {
+            echo '### denial-berlna host build'
+            echo '```'
+            cat "$OUT_DIR/logs/validation-summary.txt" 2>/dev/null || echo "no validation summary"
+            cat "$OUT_DIR"/artifacts/SHA256SUMS.* 2>/dev/null || true
+            echo '```'
+            echo 'Hardware status: UNTESTED. Artifacts are not uploaded (independent review pending).'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload logs (no binaries)
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: build-logs
+          path: |
+            ${{ env.OUT_DIR }}/logs/
+            ${{ env.OUT_DIR }}/artifacts/SHA256SUMS.*
+            ${{ env.OUT_DIR }}/artifacts/build-info-*.txt
+            ${{ env.OUT_DIR }}/artifacts/config-berlna-stage1
+          retention-days: 30

@@ -1,0 +1,262 @@
+// SPDX-License-Identifier: (GPL-2.0+ OR BSD-3-Clause)
+/*
+ * Motorola Edge (2021), codename "berlna" (XT2141), Qualcomm SM7325.
+ *
+ * STAGE-1 DIAGNOSTIC DEVICE TREE: EXPERIMENTAL, UNTESTED ON HARDWARE.
+ *
+ * Scope: SoC infrastructure from sm7325.dtsi, firmware-reserved memory,
+ * pstore/ramoops, the bootloader-initialised framebuffer, keys, and USB 2.0
+ * peripheral mode. Everything with unresolved electrical requirements
+ * (UFS, display/DSI, GPU, remoteprocs, Wi-Fi/BT, audio, touch, charger,
+ * cameras) is left disabled.
+ *
+ * Every board-specific value below cites its downstream source. Paths are
+ * relative to arch/arm64/boot/dts/vendor/qcom/ in LineageOS
+ * android_kernel_motorola_sm7325 @ 78ec2cb07da62f0828ee33b28d98ed8a7d40d43c.
+ * See device/berlna/hardware-values.md for the cross-check table.
+ *
+ * Structure follows sm7325-motorola-dubai-common.dtsi (Val Packett), but no
+ * dubai value was copied without confirming it in berlna's downstream tree.
+ */
+
+/dts-v1/;
+
+#include <dt-bindings/gpio/gpio.h>
+#include <dt-bindings/input/linux-event-codes.h>
+#include <dt-bindings/pinctrl/qcom,pmic-gpio.h>
+#include <dt-bindings/regulator/qcom,rpmh-regulator.h>
+#include "sm7325.dtsi"
+#include "pm7325.dtsi"
+#include "pmk8350.dtsi" /* PMK7325 */
+
+/ {
+	model = "Motorola Edge (2021)";
+	compatible = "motorola,berlna", "qcom,sm7325";
+	chassis-type = "handset";
+
+	/*
+	 * No qcom,msm-id / qcom,board-id: upstream bindings forbid them on
+	 * SM7325. The downstream base DTB that ABL selects carries
+	 * msm-id <475 0x10000> (yupik.dtsi:31) and board-id <0 0>
+	 * (yupik-moto-base.dts:18); scripts/package-boot.sh adds those to the
+	 * packaged copy only. Whether ABL needs them is UNVERIFIED.
+	 */
+
+	chosen {
+		#address-cells = <2>;
+		#size-cells = <2>;
+		ranges;
+
+		/*
+		 * Continuous-splash buffer left by ABL: cont_splash_region @
+		 * 0xe1000000 (yupik.dtsi:510-513). Panel is 1080x2460 (dumpsys
+		 * display on device). The pixel format/stride are ASSUMED to match
+		 * the other SM7325 Motorola phone (dubai); unverified on berlna.
+		 */
+		framebuffer0: framebuffer@e1000000 {
+			compatible = "simple-framebuffer";
+			reg = <0x0 0xe1000000 0x0 (1080 * 2460 * 4)>;
+			width = <1080>;
+			height = <2460>;
+			stride = <(1080 * 4)>;
+			format = "a8r8g8b8";
+			clocks = <&gcc GCC_DISP_HF_AXI_CLK>,
+				 <&dispcc DISP_CC_MDSS_MDP_CLK>,
+				 <&dispcc DISP_CC_MDSS_BYTE0_CLK>,
+				 <&dispcc DISP_CC_MDSS_BYTE0_INTF_CLK>,
+				 <&dispcc DISP_CC_MDSS_PCLK0_CLK>,
+				 <&dispcc DISP_CC_MDSS_VSYNC_CLK>;
+			power-domains = <&dispcc DISP_CC_MDSS_CORE_GDSC>;
+		};
+	};
+
+	gpio-keys {
+		compatible = "gpio-keys";
+
+		pinctrl-0 = <&key_vol_up_default>;
+		pinctrl-names = "default";
+
+		/* yupik-moto-common-overlay-base.dtsi:29-37 */
+		key-volume-up {
+			label = "Volume Up";
+			gpios = <&pm7325_gpios 6 GPIO_ACTIVE_LOW>;
+			linux,code = <KEY_VOLUMEUP>;
+			debounce-interval = <15>;
+		};
+	};
+
+	reserved-memory {
+		/*
+		 * Regions that are no-map in downstream yupik.dtsi but absent from
+		 * mainline kodiak.dtsi. Reserving them prevents Linux from
+		 * allocating memory that firmware (TZ/hyp/DSPs) may still own.
+		 */
+		cdsp_secure_heap_mem: cdsp-secure-heap@81800000 {
+			reg = <0x0 0x81800000 0x0 0x1e00000>;
+			no-map;
+		};
+
+		pil_cvp_mem: cvp@86200000 {
+			reg = <0x0 0x86200000 0x0 0x500000>;
+			no-map;
+		};
+
+		pil_camera_mem: camera@8ad00000 {
+			reg = <0x0 0x8ad00000 0x0 0x500000>;
+			no-map;
+		};
+
+		/*
+		 * pil_ipa_gsi_mem. kodiak.dtsi already reserves the neighbouring
+		 * ipa-fw@8b700000 (0x10000) and zap@8b71a000 (0x2000), matching
+		 * downstream pil_ipa_fw_mem / pil_gpu_micro_code_mem.
+		 */
+		pil_ipa_gsi_mem: ipa-gsi@8b710000 {
+			reg = <0x0 0x8b710000 0x0 0xa000>;
+			no-map;
+		};
+
+		/* Motorola debug regions, yupik-moto-extra-overlay.dtsi:37-50 */
+		mmi_debug_mem: mmi-debug@adf90000 {
+			reg = <0x0 0xadf90000 0x0 0x70000>;
+			no-map;
+		};
+
+		/* yupik-moto-extra-overlay.dtsi:28-35 */
+		ramoops@ae000000 {
+			compatible = "ramoops";
+			reg = <0x0 0xae000000 0x0 0xc0000>;
+			console-size = <0x40000>;
+			pmsg-size = <0x40000>;
+			record-size = <0x3f800>;
+			no-map;
+		};
+
+		/* removed_mem, yupik.dtsi */
+		removed_mem: removed@c0000000 {
+			reg = <0x0 0xc0000000 0x0 0x5100000>;
+			no-map;
+		};
+
+		/*
+		 * cont_splash_region (0x2300000) + dfps_data_memory (0x100000);
+		 * also matches chan1_shbuf (0xe1000000, 0x2400000) in yupik.dtsi.
+		 */
+		splash_mem: splash@e1000000 {
+			reg = <0x0 0xe1000000 0x0 0x2400000>;
+			no-map;
+		};
+	};
+};
+
+/*
+ * Downstream reserved_xbl_uefi @ 0x80880000, size 0x14000 (yupik.dtsi);
+ * kodiak.dtsi only reserves 0x80884000 + 0x10000. Use the berlna firmware's
+ * (larger) window.
+ */
+&reserved_xbl_uefi_log {
+	reg = <0x0 0x80880000 0x0 0x14000>;
+};
+
+&apps_rsc {
+	/*
+	 * Only the three rails the USB 2.0 HS PHY needs are described. Voltages
+	 * are pinned to the downstream boot values (qcom,init-voltage in
+	 * yupik-regulators.dtsi), which also match the HS PHY's
+	 * qcom,vdd-voltage-level in yupik-usb.dtsi:89-99. All other rails are
+	 * left untouched (owned by the bootloader's RPMh votes).
+	 */
+	regulators-0 {
+		compatible = "qcom,pm7325-rpmh-regulators";
+		qcom,pmic-id = "b";
+
+		/* L2B: yupik-regulators.dtsi:92-98, range 2.700-3.544 V, init 3.072 V */
+		vreg_l2b_3p07: ldo2 {
+			regulator-name = "vreg_l2b_3p07";
+			regulator-min-microvolt = <3072000>;
+			regulator-max-microvolt = <3072000>;
+			regulator-initial-mode = <RPMH_REGULATOR_MODE_HPM>;
+		};
+	};
+
+	regulators-1 {
+		compatible = "qcom,pm8350c-rpmh-regulators";
+		qcom,pmic-id = "c";
+
+		/* L1C: yupik-regulators.dtsi:552-558, range 1.800-1.980 V, init 1.800 V */
+		vreg_l1c_1p8: ldo1 {
+			regulator-name = "vreg_l1c_1p8";
+			regulator-min-microvolt = <1800000>;
+			regulator-max-microvolt = <1800000>;
+			regulator-initial-mode = <RPMH_REGULATOR_MODE_HPM>;
+		};
+
+		/* L10C: yupik-regulators.dtsi:747-749, range 0.720-1.050 V, init 0.880 V */
+		vreg_l10c_0p88: ldo10 {
+			regulator-name = "vreg_l10c_0p88";
+			regulator-min-microvolt = <880000>;
+			regulator-max-microvolt = <880000>;
+			regulator-initial-mode = <RPMH_REGULATOR_MODE_HPM>;
+		};
+	};
+};
+
+&pm7325_gpios {
+	/* yupik-pmic-overlay.dtsi:11-14 (+ bias/power-source as on dubai) */
+	key_vol_up_default: key-vol-up-default-state {
+		pins = "gpio6";
+		function = PMIC_GPIO_FUNC_NORMAL;
+		bias-pull-up;
+		input-enable;
+		power-source = <1>;
+	};
+};
+
+&pon_pwrkey {
+	status = "okay";
+};
+
+/* Downstream pmk8350.dtsi pon_hlos@1300: KPDPWR = KEY_POWER, RESIN = KEY_VOLUMEDOWN */
+&pon_resin {
+	linux,code = <KEY_VOLUMEDOWN>;
+	status = "okay";
+};
+
+/*
+ * Mainline reserves a fixed rmtfs carve-out at 0x9c900000 and hands it to the
+ * modem via SCM. Downstream berlna allocates rmtfs dynamically, and the modem is
+ * not started in stage 1, so keep the driver (and its SCM assign) out.
+ */
+&rmtfs_mem {
+	status = "disabled";
+};
+
+/*
+ * Downstream berlna disables the USB3/DP QMP PHY and runs DWC3 high-speed
+ * only (yupik-berlin-common-overlay.dtsi:30-47). Type-C role detection
+ * needs pmic_glink (ADSP firmware), so force peripheral mode for USB
+ * gadget diagnostics.
+ */
+&usb_1 {
+	qcom,select-utmi-as-pipe-clk;
+	maximum-speed = "high-speed";
+	dr_mode = "peripheral";
+
+	phys = <&usb_1_hsphy>;
+	phy-names = "usb2-phy";
+
+	status = "okay";
+};
+
+&usb_1_hsphy {
+	/* yupik-usb.dtsi:96-98: vdd=L10C, vdda18=L1C, vdda33=L2B */
+	vdda-pll-supply = <&vreg_l10c_0p88>;
+	vdda18-supply = <&vreg_l1c_1p8>;
+	vdda33-supply = <&vreg_l2b_3p07>;
+
+	status = "okay";
+};
+
+&usb_1_qmpphy {
+	status = "disabled";
+};

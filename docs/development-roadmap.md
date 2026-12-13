@@ -22,7 +22,7 @@ Hardware audit, upstream analysis, strategy, compatibility matrix, recovery plan
 Complete the checklist in `recovery-plan.md` (stock firmware, getvar, fastboot reachability).
 
 ## Phase 4: First RAM boot ⚠
-Single `fastboot boot` of a minimal initramfs kernel (USB NCM + pstore). Nothing is flashed. Success = the host sees a USB gadget.
+Single `fastboot boot` of a minimal initramfs kernel (USB NCM + pstore). Nothing is flashed, but this is still a hardware-risk experiment (`boot-blockers.md` P3), and it is currently impossible without writing `vendor_boot` (P1). Success = the host sees a USB gadget.
 
 ## Phase 5: Incremental bring-up ⚠
 ADSP + pmic_glink (USB-C role, battery) → GPU (freedreno, zap from device firmware) → Wi-Fi/BT → panel driver

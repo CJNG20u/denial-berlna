@@ -1,0 +1,12 @@
+diff --git a/Documentation/devicetree/bindings/arm/qcom.yaml b/Documentation/devicetree/bindings/arm/qcom.yaml
+index 07457cf12..0ba159309 100644
+--- a/Documentation/devicetree/bindings/arm/qcom.yaml
++++ b/Documentation/devicetree/bindings/arm/qcom.yaml
+@@ -1095,6 +1095,7 @@ properties:
+ 
+       - items:
+           - enum:
++              - motorola,berlna
+               - motorola,dubai
+               - nothing,spacewar
+               - xiaomi,taoyao

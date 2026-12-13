@@ -32,7 +32,7 @@ generic ramdisk) + `vendor_boot` (vendor ramdisk + **DTB**) + separate `dtbo`. R
 | Source availability | Mainline + dubai template (GPL/BSD DT) + exact downstream reference tag | Exact tag available | Same as A |
 | Hardware support ceiling | Matches upstream SoC progress, improving over time | Full Android-equivalent hardware, but only through Android userspace blobs | — |
 | Debugging | pstore, USB gadget, simple-fb. No UART known | Same, plus known-good drivers | Best: each stage isolates one subsystem |
-| Recovery | Images are only RAM-booted (`fastboot boot`) during bring-up → stock untouched | Same | Same |
+| Recovery | RAM-booting (`fastboot boot`) writes no partition, but it is **not risk-free**: the booted kernel has full hardware access (regulators, storage, firmware memory). See `boot-blockers.md` P3 | Same | Same |
 | Device safety | Main risk is a wrong regulator/reserved-memory config. Mitigated by staging and copying values from downstream | Lower electrical risk (known-good DT) | Highest. Minimal driver set first |
 | Maintainability | High. Can be upstreamed to Perpetua/mainline, which is what Denial expects | Very low | — |
 
@@ -42,7 +42,7 @@ generic ramdisk) + `vendor_boot` (vendor ramdisk + **DTB**) + separate `dtbo`. R
 `sm7325-motorola-berlna.dts` derived from the Edge 30 DTS and berlna's downstream values. Bring it up in stages:
 
 1. Stage 0 (host only): DTS + kernel builds cleanly; `dtbs_check` clean; boot image packed and reviewed.
-2. Stage 1: RAM-boot only (no flashing); initramfs with USB NCM/ACM gadget + pstore; success = USB enumeration.
+2. Stage 1: RAM-boot only (no flashing, but still a device experiment with real hardware risk, see `boot-blockers.md` P3); initramfs with USB NCM/ACM gadget + pstore; success = USB enumeration.
 3. Stage 2: UFS read-only, framebuffer, regulators, remoteprocs (ADSP for pmic_glink → USB-C/battery).
 4. Stage 3: GPU (freedreno), Wi-Fi/BT, DSI panel driver, touch.
 5. Stage 4: Denial userspace on external rootfs or a dedicated partition, after a full backup.

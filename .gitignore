@@ -44,7 +44,7 @@ id_ed25519*
 # Build trees (host-side work lives outside the repo)
 build/
 out/
-kernel/
+/kernel-src/
 linux*/
 *.o
 *.ko

@@ -1,0 +1,10 @@
+# Pinned upstream sources (verified 2026-12-13 with git ls-remote).
+# name                          url                                                                 ref                              sha (git commit) / sha256 (tarball)
+linux-perpetua                  https://github.com/denialwm/linux-perpetua                          perpetua/v7.3                    0c4e7e76fc3d54fdea38b6994f89443a24aa73b8
+busybox                         https://busybox.net/downloads/busybox-1.37.0.tar.bz2                1.37.0                           3311dff32e746499f4df0d5df04d7eb396382d7e108bb9250e7b519b837043a4
+# Reference-only trees (hardware data; never built here). Fetched blob-less by --all.
+ref-linux-mainline              https://github.com/torvalds/linux                                   master                           e1a93c1918306748a44cba93fdb3acc0cbfc2c68
+ref-lineage-kernel-sm7325       https://github.com/LineageOS/android_kernel_motorola_sm7325         lineage-24.0                     78ec2cb07da62f0828ee33b28d98ed8a7d40d43c
+ref-lineage-device-berlna       https://github.com/LineageOS/android_device_motorola_berlna         lineage-24.0                     88e9c7a895e47e40700008c9f9a27530516d38fe
+ref-lineage-device-sm7325-common https://github.com/LineageOS/android_device_motorola_sm7325-common lineage-24.0                     f125ec9b6399676c4e095d3e67b9cd487a313707
+ref-moto-kernel-msm             https://github.com/MotorolaMobilityLLC/kernel-msm                   MMI-T1RM33.1-110-17-8-2          78c86034c0606de627dd3592d889543749703f4d

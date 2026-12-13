@@ -13,15 +13,17 @@ This project isn't affiliated with Motorola, Qualcomm, or the Denial project.
 
 | Phase | State |
 |---|---|
-| 1. Read-only hardware & upstream research | ✅ Done, awaiting independent review |
-| 2. Host-side kernel/DTS development | Not started (GO after review) |
-| Device experiments | **NO-GO** (recovery checklist incomplete) |
+| 1. Read-only hardware & upstream research | ✅ Done |
+| 2. Host-side stage-1 kernel (DTS, config, initramfs, scripts, CI) | ✅ Compiled and host-validated, **untested on hardware** |
+| Device experiments | **NO-GO**: see [docs/boot-blockers.md](docs/boot-blockers.md) |
+
+Build instructions and handoff: [docs/BUILDING.md](docs/BUILDING.md). Latest results: [reports/build-report.md](reports/build-report.md).
 
 Key findings:
-- No native Linux port for berlna exists yet.
-- SM7325 is supported in mainline, and the **Motorola Edge 30 (dubai)** mainline DTS is the closest template.
+- No native Linux port for berlna existed. This repo contains a first stage-1 mainline DTS (`device/berlna/`).
+- SM7325 is supported in mainline, and the **Motorola Edge 30 (dubai)** DTS was the structural template.
 - The stock Android 5.4 kernel can't host Denial (no `DRM_MSM`, `FHANDLE`, `USER_NS`, `DEVTMPFS`).
-- New work is needed for the NT36672E 144 Hz panel, Novatek SPI touch, PM7325B WLED/LCDB, and the audio amp.
+- Header-v3 boot keeps the DTB in `vendor_boot`, so a RAM boot can't supply our DTB yet (blocker P1).
 
 ## Documents
 
