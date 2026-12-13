@@ -21,13 +21,16 @@ jobs:
     needs: privacy
     runs-on: ubuntu-24.04
     timeout-minutes: 150
-    env:
-      # Outside the checkout, absolute, without '..' (upload-artifact rejects it).
-      SRC_DIR: ${{ runner.temp }}/src
-      OUT_DIR: ${{ runner.temp }}/out
-      DTSCHEMA_VENV: ${{ runner.temp }}/venv
     steps:
       - uses: actions/checkout@v4
+
+      # Outside the checkout, absolute, without '..' (upload-artifact rejects it).
+      # The runner context is not available in job-level env, hence GITHUB_ENV.
+      - name: Set build directories
+        run: |
+          echo "SRC_DIR=$RUNNER_TEMP/src" >> "$GITHUB_ENV"
+          echo "OUT_DIR=$RUNNER_TEMP/out" >> "$GITHUB_ENV"
+          echo "DTSCHEMA_VENV=$RUNNER_TEMP/venv" >> "$GITHUB_ENV"
 
       - name: Install host tools
         run: |
