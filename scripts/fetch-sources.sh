@@ -29,15 +29,27 @@ fetch_git() {
 	[[ "$(git -C "$dest" rev-parse HEAD)" == "$sha" ]] || die "$name: SHA mismatch"
 }
 
+# Byte-identical mirrors (verified against the pinned SHA-256, 2026-12-13).
+declare -A MIRRORS=(
+	[busybox]=https://deb.debian.org/debian/pool/main/b/busybox/busybox_1.37.0.orig.tar.bz2
+)
+
 fetch_tarball() {
 	local name=$1 url sha file
 	url=$(lock_get "$name" url); sha=$(lock_get "$name" sha)
 	file="$SRC_DIR/dl/$(basename "$url")"
 	mkdir -p "$SRC_DIR/dl"
 	if [[ ! -f "$file" ]]; then
-		log "downloading $url"
-		curl -sfL --connect-timeout 30 --max-time 900 --retry 5 --retry-delay 15 --retry-all-errors \
-			-o "$file.part" "$url" || die "$name: download failed: $url"
+		# Mirrors are safe: the pinned SHA-256 below is checked whatever the source.
+		local m ok=""
+		for m in "$url" "${MIRRORS[$name]:-}"; do
+			[[ -n "$m" ]] || continue
+			log "downloading $m"
+			curl -sfL --connect-timeout 30 --max-time 600 --retry 3 --retry-delay 15 --retry-all-errors \
+				-o "$file.part" "$m" && { ok=1; break; }
+			log "$name: download failed: $m"
+		done
+		[[ -n "$ok" ]] || die "$name: all downloads failed"
 		mv "$file.part" "$file"
 	fi
 	echo "$sha  $file" | sha256sum -c --quiet - || die "$name: SHA-256 mismatch for $file"

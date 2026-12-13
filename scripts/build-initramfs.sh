@@ -27,7 +27,10 @@ BB_POLICY=$(printf '%s' "$BB_DROP" | sha256sum | cut -c1-16)
 if [[ ! -x "$BB_BUILD/busybox" ]] || [[ "$(cat "$BB_BUILD/.denial-policy" 2>/dev/null)" != "$BB_POLICY" ]]; then
 	log "building $BB_VER (static, ${CROSS_COMPILE%-})"
 	rm -rf "$BB_BUILD"; tar -C "$OUT_DIR" -xjf "$BB_TAR"
-	{
+	# Subshell with set -e: inside "{ ...; } || die" errexit is ignored, which
+	# once hid a failed make (CI run 49175814839).
+	(
+		set -euo pipefail
 		make -C "$BB_BUILD" ARCH=arm64 CROSS_COMPILE="$CROSS_COMPILE" defconfig
 		cfg="$BB_BUILD/.config"
 		sed -i -E 's/^# CONFIG_STATIC is not set/CONFIG_STATIC=y/' "$cfg"
@@ -39,8 +42,9 @@ if [[ ! -x "$BB_BUILD/busybox" ]] || [[ "$(cat "$BB_BUILD/.denial-policy" 2>/dev
 		sed -i -E "s/^CONFIG_(FEATURE_)?($BB_DROP)=y/# CONFIG_\\1\\2 is not set/" "$cfg"
 		yes "" | make -C "$BB_BUILD" ARCH=arm64 CROSS_COMPILE="$CROSS_COMPILE" oldconfig >/dev/null
 		make -C "$BB_BUILD" ARCH=arm64 CROSS_COMPILE="$CROSS_COMPILE" -j"$(nproc)"
+		test -x "$BB_BUILD/busybox"
 		echo "$BB_POLICY" > "$BB_BUILD/.denial-policy"
-	} > "$LOGS/busybox-build.log" 2>&1 || { tail -40 "$LOGS/busybox-build.log"; die "BusyBox build failed"; }
+	) > "$LOGS/busybox-build.log" 2>&1 || { grep -nE 'error|Error|\*\*\*' "$LOGS/busybox-build.log" | head -20; tail -40 "$LOGS/busybox-build.log"; die "BusyBox build failed"; }
 fi
 # Check ELF properties, not file(1) wording ("statically linked" vs "static-pie linked").
 bb_elf="$BB_BUILD/busybox"

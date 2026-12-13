@@ -107,7 +107,7 @@ It is compared but never printed or committed.
 | Docs | `docs/firmware-analysis.md` (rewritten), `docs/recovery-plan.md`, `docs/boot-blockers.md`, `docs/stage1-audit.md`, `device/berlna/hardware-values.md`, `bootloader/README.md`, `docs/BUILDING.md`, `README.md`, `CLAUDE.md` | Findings, corrections, checklist |
 
 Corrections to earlier docs:
-- The berlna DTBO is entry **4**, not 5.
+- The berlna DTBO is entry **4** in this package. *(Phase 3.6 correction: the index is build-specific. It is 5 on the installed slot A and 14 on slot B, with byte-identical content. Earlier "entry 5" notes were right for the installed build.)*
 - The PMIC row now separates our DT (SID 0–1) from the hardware (SID 0–4).
 - `avbtool` is the distro host tool. Earlier text called it third-party code that needs approval.
 

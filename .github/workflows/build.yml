@@ -37,19 +37,29 @@ jobs:
           sudo apt-get update -q
           sudo apt-get install -y -q --no-install-recommends \
             clang lld llvm bc bison flex libssl-dev libelf-dev cpio \
-            device-tree-compiler gcc-aarch64-linux-gnu qemu-system-arm \
+            device-tree-compiler gcc-aarch64-linux-gnu libc6-dev-arm64-cross qemu-system-arm \
             mkbootimg file python3-venv xxd libgnutls28-dev uuid-dev
           python3 -m venv "$DTSCHEMA_VENV"
           "$DTSCHEMA_VENV/bin/pip" install -q dtschema yamllint
 
-      - name: Cache source tarballs (integrity still enforced by sources.lock SHA-256)
-        uses: actions/cache@v4
+      # Restore/save split: saved right after a successful fetch, even if a
+      # later step fails (plain actions/cache saves only on job success).
+      - name: Restore source tarballs (integrity still enforced by sources.lock SHA-256)
+        id: dlcache
+        uses: actions/cache/restore@v4
         with:
           path: ${{ runner.temp }}/src/dl
           key: dl-${{ hashFiles('scripts/sources.lock') }}
 
       - name: Fetch pinned sources
         run: scripts/fetch-sources.sh linux-perpetua busybox u-boot
+
+      - name: Save source tarballs
+        if: steps.dlcache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ runner.temp }}/src/dl
+          key: dl-${{ hashFiles('scripts/sources.lock') }}
 
       - name: Build kernel + DTB
         run: scripts/build-kernel.sh

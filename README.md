@@ -17,6 +17,7 @@ This project isn't affiliated with Motorola, Qualcomm, or the Denial project.
 | 2. Host-side stage-1 kernel (DTS, config, initramfs, scripts, CI) | ✅ Compiled and host-validated, **untested on hardware** |
 | 3. RAM-only bootloader (U-Boot chainload), stage-1 audit, recovery prep | ✅ Built, structurally validated, QEMU-emulated; **untested on hardware**; stock firmware **blocked** |
 | 3.5 Stock firmware analysis (`T1RMS33.1-110-17-8`, third-party, older build) | ✅ Analysed; DT verified against stock; **not** the installed build, so analysis firmware only |
+| 3.6 Installed firmware, read-only ADB-root extraction | ✅ 39/39 copies verified against the device; slot-A vbmeta chain matches the phone; DT identical; **stock slot-A boot missing** (Magisk); recovery NOT READY |
 | Device experiments | **NO-GO**: see [docs/boot-blockers.md](docs/boot-blockers.md) and [docs/recovery-plan.md](docs/recovery-plan.md) §7 |
 
 Build instructions and handoff: [docs/BUILDING.md](docs/BUILDING.md). Latest results: [reports/build-report.md](reports/build-report.md).
@@ -43,6 +44,7 @@ Key findings:
 | [docs/development-roadmap.md](docs/development-roadmap.md) | Phased plan with review gates |
 | [reports/phase-3-build-report.md](reports/phase-3-build-report.md) | Phase 3 results, checksums, blockers |
 | [reports/phase-3.5-firmware-analysis.md](reports/phase-3.5-firmware-analysis.md) | Phase 3.5 stock firmware analysis, fixes, current checksums |
+| [reports/phase-3.6-installed-firmware.md](reports/phase-3.6-installed-firmware.md) | Phase 3.6 read-only extraction of the installed firmware, verification, recovery inventory |
 | [bootloader/README.md](bootloader/README.md) | RAM-only U-Boot chainload design and safety properties |
 | [docs/stage1-audit.md](docs/stage1-audit.md) | Stage-1 kernel/DT audit against downstream |
 | [docs/firmware-analysis.md](docs/firmware-analysis.md) | Stock firmware status and verification method |

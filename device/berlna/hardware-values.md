@@ -7,7 +7,7 @@ Mainline = `kodiak.dtsi` / `sm7325-motorola-dubai-common.dtsi` in linux-perpetua
 | Item | berlna DTS value | Downstream evidence | Mainline/dubai | Status |
 |---|---|---|---|---|
 | msm-id | vendor_boot packaging copy only (not used by the chainload): `<475 0x10000>` | `yupik.dtsi:31` (`<475 0x10000>, <515 0x10000>`); device `soc_id=475` | dubai: none | Verified value; ABL acceptance **unverified** |
-| board-id | vendor_boot packaging copy only (not used by the chainload): `<0 0>` | `yupik-moto-base.dts:18`; **stock firmware: base DTB `<0 0>`, berlna DTBO entry 4 `<0x41 0x9100>`** | dubai: none | Verified value; ABL acceptance **unverified** |
+| board-id | vendor_boot packaging copy only (not used by the chainload): `<0 0>` | `yupik-moto-base.dts:18`; **stock firmware: base DTB `<0 0>`, berlna DTBO `<0x41 0x9100>` (entry 4 in the package, 5 in installed slot A, 14 in slot B: the index is build-specific; content identical)** | dubai: none | Verified value; ABL acceptance **unverified** |
 | Splash FB | `0xe1000000`, 1080×2460 | `cont_splash_region` `yupik.dtsi:510`; 1080×2460 from `dumpsys display` | dubai: same address, 1080×2400 | Address **verified from firmware** (uefiplat.cfg "Display Reserved" 0xE1000000+0x2400000; stock `splash_region`), 1080×2460 **verified** (stock panel `mipi_mot_vid_tianma_1080p_dsc_678`, XBL panel table); **pixel format/stride still assumed** a8r8g8b8 → node **disabled** |
 | ramoops | `0xae000000`/`0xc0000` | `yupik-moto-extra-overlay.dtsi:28-35` | dubai: identical | Verified (2 sources) |
 | MMI debug | `0xadf90000`/`0x70000` | wdog_cpuctx `0xadf90000+0x2e000`, mmi_annotate `0xadfcf800+0x800`, tzlog `0xadfd0000+0x30000` | — | Verified (merged span) |
@@ -52,7 +52,7 @@ camera PMICs, PM7325B (no mainline dtsi), PMR735A and PM8350C regulators other t
 
 ## Phase 3.5: checked against stock firmware `T1RMS33.1-110-17-8`
 
-Source: vendor_boot Yupik DTB + `dtbo.img` entry 4 (`qcom,yupik-Berlna`),
+Source: vendor_boot Yupik DTB + `dtbo.img` entry 4 (`qcom,yupik-Berlna`; byte-identical to installed slot A's entry 5, Phase 3.6),
 analysed with `scripts/analyze-firmware.sh`. One build older than the phone.
 
 | Item | Stock firmware | Ours | Status |

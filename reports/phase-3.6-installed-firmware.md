@@ -39,6 +39,11 @@ See `docs/firmware-analysis.md` § Installed firmware for detail.
 - `scripts/device-readonly-backup.sh` (approval flag, partition allowlist and denylist, read-only commands only) and `scripts/verify-device-backup.sh` (host-only).
 - No kernel/DT/U-Boot functional change was required: all installed-firmware facts match the Phase 3.5 implementation (carveouts, rails, text_offset 0x80000, 64-bit initrd cells, bank sorting by upstream `board.c`, `NR_DRAM_BANKS` 24).
 - Docs: firmware analysis, recovery plan §1/§7/§8, the reserved-memory table's provenance.
+- CI fixes (CI had been red since Phase 3):
+  - Install `libc6-dev-arm64-cross`. Without it, the BusyBox cross build fell back to the host `/usr/include` and failed on `bits/libc-header-start.h`.
+  - The BusyBox build runs in a `set -e` subshell. `{ …; } || die` had hidden that failed `make`.
+  - The BusyBox tarball has a Debian mirror fallback (byte-identical; pinned SHA-256 still enforced).
+  - The source cache is saved right after the fetch step instead of on job success.
 
 ## Tests
 - QEMU chainload 21/21 PASS, including 4 new ablfdt checks.

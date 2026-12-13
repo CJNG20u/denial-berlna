@@ -12,4 +12,4 @@ Summary for Claude Code sessions:
 - Redact serial numbers, IMEI, MACs, keys, and host usernames before writing anything into `docs/` or `reports/`.
 - Downloaded code is untrusted: inspect it and don't execute third-party scripts without approval.
 - Don't install host packages without approval. Known missing host tools are listed in `docs/hardware-audit.md`.
-- Current phase: **Phase 3.5: stock firmware analysis, host only.** Never execute binaries extracted from firmware. Building, compiling and QEMU testing on the host are authorized. No device-side experiment (reboot, `fastboot boot`, flash, any code on the phone) is authorized. Keep proprietary firmware and extracted images outside Git.
+- Current phase: **Phase 3.6 done: read-only installed-firmware extraction (owner-approved for that operation only; any new phone access needs fresh approval). Host-only work otherwise.** Never execute binaries extracted from firmware. Building, compiling and QEMU testing on the host are authorized. No device-side experiment (reboot, `fastboot boot`, flash, any code on the phone) is authorized. Keep proprietary firmware and extracted images outside Git.

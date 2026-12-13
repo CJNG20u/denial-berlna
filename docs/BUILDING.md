@@ -22,6 +22,8 @@ scripts/package-chainload.sh               FIT payload + header-v3 boot.img (UNS
 scripts/validate-chainload.sh              config policy, command allowlist, env, layout, memory, FIT, QEMU
 scripts/host-shims/xxd                     `xxd -i` stand-in, used only if the host lacks xxd
 scripts/analyze-firmware.sh                static stock-firmware analysis (AVB, DT vs ours, ABL); output outside Git
+scripts/device-readonly-backup.sh          READ-ONLY ADB-root backup of boot/bootloader partitions (owner approval flag required)
+scripts/verify-device-backup.sh            host-only verification/analysis of that backup
 scripts/firmware/                          parse-only helpers: avb_verify, moto_unpack, dt_compare, dtnodes
 tests/                                     check-dtb, check-reserved-memory, check-initramfs-safety,
                                            qemu-initramfs, qemu-chainload, privacy-scan

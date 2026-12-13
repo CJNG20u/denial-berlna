@@ -53,6 +53,10 @@ A RAM-booted kernel has full hardware privileges. What Phase 3 changed:
   - Its vbmeta digest and size (6656 vs 6720) **don't match** the phone.
   - Its bootloader is 41 days **older** than the phone's.
   - It is analysis firmware, not recovery firmware (`docs/firmware-analysis.md`).
+- Phase 3.6 extracted the installed firmware read-only (`docs/firmware-analysis.md` § Installed firmware).
+  - The slot-A vbmeta chain matches the phone's digest, so vendor_boot_a, dtbo_a and the bootloader chain are verified exact backups.
+  - **The stock slot-A `boot` is missing.** `boot_a` is Magisk-patched from slot B's older boot, and Magisk kept no backup.
+  - Full inventory of what is still missing: `docs/recovery-plan.md` §8.
 - No berlna blankflash is available. Treat a hard brick as unrecoverable.
 
 ## P5: Display handoff
@@ -65,7 +69,7 @@ from firmware:
 Still unknown:
 - The UEFI GOP **pixel format and stride**, which no DT or string table states.
 - Whether the panel stays lit after a U-Boot handover.
-- ABL rewrites `/reserved-memory/splash_region` at boot, so the runtime address could in principle differ.
+- ~~ABL rewrites `splash_region`, so the runtime address could differ~~. Phase 3.6 read ABL's live FDT: it is `0xE1000000+0x2300000` after the rewrite, identical to the static value.
 
 U-Boot's `abl_fit` now prints ABL's live `splash_region` (read-only), so a first
 hardware run yields that fact. Feedback channels meanwhile:
@@ -90,7 +94,12 @@ Static evidence from the stock ABL (`docs/firmware-analysis.md`):
 - Uncompressed Images are supported, with a space check.
 - Load failures fall back to fastboot.
 
-Item 4 matches ABL's v3 handling as far as strings show. Items 1–3 still need hardware.
+Phase 3.6 answered items 3 and 4 for the Android boot path, from ABL's live FDT (`/sys/firmware/fdt`):
+- `/memory` is sane: 3 banks, 7.90 GiB, unsorted. U-Boot's snapdragon `board.c` sorts banks and allows up to 24.
+- The initrd range uses 64-bit cells and is exactly vendor ramdisk + boot ramdisk bytes, so concatenation is proven.
+- The FDT has dtc-invalid `/chosen` property names. U-Boot reads it via libfdt only, and a QEMU case (`ablfdt`) covers this.
+
+`fastboot boot` might follow a different ABL path than a normal boot. Items 1 and 2 still need hardware.
 
 If 2 or 3 fails, U-Boot panics, and `PANIC_HANG` is off, so the phone resets. Or it
 hangs (see P7). It never touches storage either way.
