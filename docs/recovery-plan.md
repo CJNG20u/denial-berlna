@@ -6,7 +6,8 @@
 
 | Resource | Status | Notes |
 |---|---|---|
-| Exact stock firmware `T1RM33.1-110-17-8-2` RETUS (XT2141-2) | **Not obtained (Phase 3 blocker).** Official: Motorola Software Fix/RSA only (owner account + Windows). lolinet removed berlna (5-year retention, README checked 2026-12-13). Third-party: addrom.com (Google Drive), unofficial | A copy from any source can be verified against the phone's `ro.boot.vbmeta.digest` (`docs/firmware-analysis.md`). **Not downloaded** |
+| Exact stock firmware `T1RM33.1-110-17-8-2` RETUS (XT2141-2) | **Not obtained.** Official: Motorola Software Fix/RSA only (owner account + Windows). lolinet removed berlna (5-year retention, README checked 2026-12-13) | A copy from any source can be verified against the phone's `ro.boot.vbmeta.digest` (`docs/firmware-analysis.md`) |
+| Older RETUS package `T1RMS33.1-110-17-8` (owner-supplied, third-party mirror) | **Analysis firmware only (Phase 3.5).** Correctly signed and internally consistent, but its vbmeta digest does **not** match the phone, and its bootloader (2024-04-18) is **older** than the phone's (2024-05-29) | Used for DT, ABL and memory-map analysis. **Not verified for recovery.** Never flash its `bootloader.img` or `gpt.bin` |
 | Motorola Software Fix / Rescue and Smart Assistant (RSA) | Official Windows tool that downloads matching firmware by device | Availability for this SKU **unverified**. Needs a Windows host or VM |
 | LineageOS for berlna (official) | Maintained, lineage-24.0 | Alternative recovery path, but it overwrites partitions |
 | Bootloader fastboot mode | Present, unlocked | Primary recovery interface as long as ABL is intact |
@@ -26,10 +27,11 @@ much later, `userdata`. **RAM boot (`fastboot boot`) is preferred because it wri
 
 ## 3. Anti-rollback
 
-- AVB rollback indexes exist in vbmeta (LineageOS sets `BOARD_AVB_ROLLBACK_INDEX := 37`). The stock value isn't known.
+- AVB rollback indexes exist in vbmeta. Stock `T1RMS33.1-110-17-8` uses **34** for vbmeta and vbmeta_system, equal to the phone's `ro.boot.hab.csv` (34). The installed build's index and the RPMB-stored values aren't readable without fastboot. LineageOS sets 37: flashing it would raise the stored index if the bootloader were locked.
 - With the bootloader unlocked, AVB rollback-index enforcement on boot images is relaxed. Downgrading **bootloader
   firmware** (xbl/abl/tz) to an older Moto release, however, can trip Qualcomm/Moto anti-rollback and hard-brick.
   **Rule: never flash any firmware package older than `T1RM33.1-110-17-8-2` / bootloader `MBM-3.0-…-240529`.**
+  The analysed `T1RMS33.1-110-17-8` package (bootloader `…-240418`, `abl.elf` ARB 0x01, `BOOTLOADER_ANTI_ROLLBACK_VER_SUM=009`) **is** older, so its `bootloader.img` must not be flashed.
 - Exact anti-rollback fuse behaviour for berlna: **unknown**.
 
 ## 4. Brick scenarios
@@ -77,16 +79,22 @@ fault):
 | # | Item | Status |
 |---|---|---|
 | 1 | Independent review (Codex CLI + one human) of `bootloader/`, `device/berlna/`, `kernel/configs/`, `initramfs/` recorded in `reports/` | ❌ pending |
-| 2 | Exact stock firmware XT2141-2 RETUS `T1RM33.1-110-17-8-2` obtained, **official source preferred**; vbmeta digest matched against the phone's `ro.boot.vbmeta.digest`; checksums recorded privately | ❌ blocked (`docs/firmware-analysis.md`) |
-| 3 | Firmware inspected on the host: boot, vendor_boot, dtbo, vbmeta, stock DTB/DTBO, cmdline, msm/board IDs, carveouts compared with `tests/check-reserved-memory.py` | ❌ blocked by 2 |
-| 4 | Bootloader compatibility: firmware's bootloader version == installed `MBM-3.0-berlna_global-…-240529`; no older bootloader-chain image ever flashed (anti-rollback) | ❌ blocked by 2 |
+| 2 | Exact stock firmware XT2141-2 RETUS `T1RM33.1-110-17-8-2` obtained, **official source preferred**; vbmeta digest matched against the phone's `ro.boot.vbmeta.digest`; checksums recorded privately | ❌ **open.** Phase 3.5 analysed `T1RMS33.1-110-17-8` (third-party): signatures valid, model/region/CID/security version match, **digest does not match** → analysis firmware only |
+| 3 | Firmware inspected on the host: boot, vendor_boot, dtbo, vbmeta, stock DTB/DTBO, cmdline, msm/board IDs, carveouts compared with `tests/check-reserved-memory.py` | 🟡 **done for `T1RMS33.1-110-17-8`** (`scripts/analyze-firmware.sh`, `docs/firmware-analysis.md`): carveouts identical, USB rails/keys match, one discrepancy fixed (`lpass_audiocc`). Re-run on the exact build when obtained |
+| 4 | Bootloader compatibility: firmware's bootloader version == installed `MBM-3.0-berlna_global-…-240529`; no older bootloader-chain image ever flashed (anti-rollback) | ❌ analysed package is `…-240418` (**older**); exact-build package still needed |
 | 5 | Motorola Software Fix/RSA confirmed to offer this SKU and build for the phone (owner action on Windows) | ❌ owner action |
 | 6 | Fastboot mode entered manually by the owner (Power + Volume Down) and seen in `fastboot devices` on the host | ❌ needs an approved reboot |
 | 7 | `fastboot getvar all` reviewed privately (serial redacted): slot, unlocked, anti-rollback | ❌ needs 6 |
 | 8 | Forced-reset key combination and timing confirmed on this unit | ❌ owner action |
 | 9 | Battery > 60 %, known-good USB cable, host `android-tools` version recorded | ❌ |
 | 10 | Owner data backed up (spare device, but confirm) | ❌ owner |
-| 11 | Written plan: the exact single command (`fastboot boot chainload-boot-UNSAFE.img`), the image's SHA-256, the expected outputs, the abort and recovery steps (§5) | ✅ drafted (`reports/phase-3-build-report.md`); needs review |
+| 11 | Written plan: the exact single command (`fastboot boot chainload-boot-UNSAFE.img`), the image's SHA-256, the expected outputs, the abort and recovery steps (§5) | ✅ drafted (`reports/phase-3.5-firmware-analysis.md` §9, image SHA updated for Phase 3.5); needs review |
 | 12 | Explicit approval of that single command by the human owner | ❌ |
 
 Until every item is ✅, the status remains **NOT READY** for device experiments.
+
+**Analysis firmware vs recovery firmware.** A package is *useful for hardware
+analysis* if it is the right model and board generation; `T1RMS33.1-110-17-8`
+is. It is *verified as suitable for recovery* only if its vbmeta digest equals
+the phone's `ro.boot.vbmeta.digest` **and** its bootloader is not older than the
+installed one. A model and region match is never enough on its own.

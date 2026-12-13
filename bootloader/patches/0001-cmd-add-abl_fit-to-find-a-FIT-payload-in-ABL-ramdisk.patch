@@ -1,5 +1,5 @@
 From: denial-berlna <denial-berlna@users.noreply.github.com>
-Subject: [PATCH 1/2] cmd: add abl_fit to find a FIT payload in a chainloading
+Subject: [PATCH 1/3] cmd: add abl_fit to find a FIT payload in a chainloading
  bootloader's ramdisk
 
 When U-Boot is booted as the kernel of an Android boot image (for example by
@@ -9,6 +9,10 @@ bootloader's /chosen for a FIT whose root description matches exactly,
 validates it (fdt_check_full + fit_check_format), and copies it to an
 aligned LMB allocation. The ramdisk range is reserved in LMB first so the
 copy can never overlap its source. RAM only: no storage access.
+
+It also prints, read-only, the /reserved-memory/splash_region that the
+previous bootloader reports (Qualcomm ABL fills it from its UEFI memory
+map), as first-hand evidence for display bring-up.
 
 diff --git a/cmd/Kconfig b/cmd/Kconfig
 index ff90a870..f81d5ea5 100644
@@ -45,10 +49,10 @@ index ce772e55..655d7749 100644
  obj-$(CONFIG_CMD_W1) += w1.o
 diff --git a/cmd/abl_fit.c b/cmd/abl_fit.c
 new file mode 100644
-index 00000000..11ef0e78
+index 00000000..981ee859
 --- /dev/null
 +++ b/cmd/abl_fit.c
-@@ -0,0 +1,185 @@
+@@ -0,0 +1,221 @@
 +// SPDX-License-Identifier: GPL-2.0+
 +/*
 + * abl_fit - locate a FIT payload inside the ramdisk that a previous-stage
@@ -98,6 +102,40 @@ index 00000000..11ef0e78
 +	return 0;
 +}
 +
++/*
++ * Report, read-only, where the previous bootloader says its boot splash
++ * framebuffer is. Qualcomm ABL rewrites this node from its UEFI memory map,
++ * so it is first-hand evidence for a later simple-framebuffer node.
++ */
++static void abl_fit_report_splash(const void *fdt)
++{
++	const fdt32_t *reg;
++	u64 base, size;
++	int node, len;
++
++	node = fdt_path_offset(fdt, "/reserved-memory/splash_region");
++	if (node < 0) {
++		printf("abl_fit: previous-bootloader splash_region: none\n");
++		return;
++	}
++
++	reg = fdt_getprop(fdt, node, "reg", &len);
++	if (reg && len == 4 * sizeof(*reg)) {
++		base = ((u64)fdt32_to_cpu(reg[0]) << 32) | fdt32_to_cpu(reg[1]);
++		size = ((u64)fdt32_to_cpu(reg[2]) << 32) | fdt32_to_cpu(reg[3]);
++	} else if (reg && len == 2 * sizeof(*reg)) {
++		base = fdt32_to_cpu(reg[0]);
++		size = fdt32_to_cpu(reg[1]);
++	} else {
++		printf("abl_fit: previous-bootloader splash_region: unexpected reg (%d)\n",
++		       len);
++		return;
++	}
++
++	printf("abl_fit: previous-bootloader splash_region %#llx+%#llx\n",
++	       (unsigned long long)base, (unsigned long long)size);
++}
++
 +/* Read the initrd range that the previous bootloader put in its /chosen. */
 +static int abl_fit_initrd_range(ulong *start, ulong *end)
 +{
@@ -112,6 +150,8 @@ index 00000000..11ef0e78
 +	fdt = map_sysmem(fdt_addr, 0);
 +	if (fdt_check_header(fdt))
 +		return -ENODATA;
++
++	abl_fit_report_splash(fdt);
 +
 +	node = fdt_path_offset(fdt, "/chosen");
 +	if (node < 0)

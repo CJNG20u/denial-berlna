@@ -38,6 +38,7 @@ stock boot flow, because no partition, slot or environment store was changed.
 | Compiled-in environment | `configs/denial-berlna.env` |
 | `abl_fit` command | `patches/0001-cmd-add-abl_fit-to-find-a-FIT-payload-in-ABL-ramdisk.patch` |
 | Reserve ABL ramdisk + FDT in LMB | `patches/0002-mach-snapdragon-reserve-ABL-ramdisk-and-FDT-in-LMB.patch` |
+| Make the Image header `text_offset` base settable (used to match the stock kernel's 0x80000) | `patches/0003-arm-make-LNX_KRNL_IMG_TEXT_OFFSET_BASE-settable.patch` |
 | Emulation-only harness | `patches/emulation/`, `configs/qemu-chainload-test.config` (never in the berlna image) |
 | Build | `scripts/build-bootloader.sh` |
 | Package | `scripts/package-chainload.sh` |
@@ -74,6 +75,21 @@ The full built command list is checked against an allowlist:
 false fdt help iminfo imxtract itest log meminfo panic poweroff printenv reset rng
 run setenv setexpr showvar sleep source test true version`.
 
+## Image header (Phase 3.5)
+
+The stock berlna kernel (`boot.img` of `T1RMS33.1-110-17-8`) has an arm64
+Image header with `text_offset` 0x80000 and flags 0xa. U-Boot's upstream
+snapdragon defaults (`TEXT_BASE` 0, `LNX_KRNL_IMG_TEXT_OFFSET_BASE`
+0x80000000) produce `text_offset` 0xffffffff80000000. The fragment sets the
+base to 0xfffffffffff80000, so the header carries 0x80000, the only value
+known to boot through this ABL. U-Boot is position independent, so a loader
+that ignores `text_offset` sees no difference. `scripts/validate-chainload.sh`
+asserts the value and checks that `image_size` covers the whole file.
+
+`abl_fit` also prints, read-only, the `/reserved-memory/splash_region` that
+ABL reports. ABL rewrites that node from its UEFI memory map, so the first
+hardware run records the real splash buffer address.
+
 ## Memory placement
 
 - **U-Boot:** ABL loads it at its normal kernel address. It is
@@ -91,9 +107,9 @@ run setenv setexpr showvar sleep source test true version`.
 
 | Category | Result |
 |---|---|
-| Structural (host) | Config policy, command allowlist, compiled env, arm64 Image header, embedded DTB == kernel DTB, reserved-memory coverage, boot image v3 round trip, FIT contents == validated artifacts. All pass. |
+| Structural (host) | Config policy, command allowlist, compiled env, arm64 Image header (`text_offset` == stock 0x80000, `image_size` covers file), embedded DTB == kernel DTB, reserved-memory coverage, boot image v3 round trip, FIT contents == validated artifacts. All pass. |
 | Emulation (QEMU virt) | The same `abl_fit` and `berlna_boot` logic runs with an unaligned FIT behind a 3 MB fake vendor ramdisk. It locates the FIT, verifies hashes, extracts, `booti`s, and the payload kernel reaches userspace. Wrong-description and corrupted-hash payloads fail closed. |
-| **Hardware** | **UNTESTED.** Unknowns:<br>• Whether Motorola ABL accepts a non-Linux kernel in `fastboot boot`.<br>• Where ABL places kernel, ramdisk and FDT.<br>• Whether ABL's `/memory` is sane (U-Boot's docs warn that some ABLs give bogus entries).<br>• Whether ABL's FDT carries `linux,initrd-start/end`.<br>• Whether the snapdragon board code, RPMh, the clock driver and the USB PHY work on SM7325 under Motorola firmware.<br>• What happens on a hang (the APSS watchdog is firmware-owned). |
+| **Hardware** | **UNTESTED.** Unknowns:<br>• Whether Motorola ABL accepts a non-Linux kernel in `fastboot boot` (static ABL analysis: refused only when locked).<br>• Whether ABL uses `text_offset` (now equal to the stock kernel's).<br>• Where ABL places kernel, ramdisk and FDT.<br>• Whether ABL's `/memory` is sane (U-Boot's docs warn that some ABLs give bogus entries).<br>• Whether ABL's FDT carries `linux,initrd-start/end`.<br>• Whether the snapdragon board code, RPMh, the clock driver and the USB PHY work on SM7325 under Motorola firmware.<br>• What happens on a hang (the APSS watchdog is firmware-owned). |
 
 The emulation harness differs from the phone in its board glue. qemu-arm has
 no LMB reservation from ABL and uses fixed load addresses. Patch 0002 is

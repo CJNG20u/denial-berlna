@@ -80,9 +80,14 @@ print(h[56:60].hex(), hex(struct.unpack_from("<Q", h, 8)[0]), hex(struct.unpack_
 EOF
 )
 [[ "$magic" == 41524d64 ]] && ok "arm64 Image header (magic ARM\\x64), image_size=$isize" || bad "no arm64 Image header"
-# text_offset = CONFIG_TEXT_BASE - CONFIG_LNX_KRNL_IMG_TEXT_OFFSET_BASE (upstream
-# snapdragon defaults 0x0 - 0x80000000; not changed by our fragment).
-echo "INFO  Image header text_offset=$tofs (upstream qcom_defconfig value; ABL's use of it is unverified, boot-blockers P6)" | tee -a "$SUM"
+# text_offset = CONFIG_TEXT_BASE - CONFIG_LNX_KRNL_IMG_TEXT_OFFSET_BASE. Our
+# fragment (with patch 0003) makes it 0x80000, the value in the stock berlna
+# kernel header (docs/firmware-analysis.md). ABL's use of it is still unverified.
+[[ "$tofs" == 0x80000 ]] && ok "Image header text_offset=$tofs (same as stock berlna kernel)" \
+	|| bad "Image header text_offset=$tofs, expected 0x80000 (stock kernel value)"
+isz_dec=$((isize))
+(( isz_dec >= $(stat -c %s "$UBIN") )) && ok "Image header image_size covers the whole file (incl. appended DTB)" \
+	|| bad "image_size $isize smaller than u-boot-berlna.bin"
 DTB="$ART/$DTB_NAME.dtb"
 dtbsz=$(stat -c %s "$DTB")
 cmp -s <(tail -c "$dtbsz" "$UBIN") "$DTB" && ok "control DTB embedded in U-Boot == validated kernel DTB" || bad "embedded control DTB differs"

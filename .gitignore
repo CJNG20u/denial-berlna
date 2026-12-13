@@ -57,3 +57,13 @@ linux*/
 # Python bytecode (embeds absolute host paths)
 __pycache__/
 *.pyc
+
+# Stock firmware package metadata and extractions (Phase 3.5): keep outside Git
+flashfile.xml
+servicefile.xml
+signing-info.txt
+*_CFC.info.txt
+*.nvm
+cid_template.dat
+*.itb
+/firmware/

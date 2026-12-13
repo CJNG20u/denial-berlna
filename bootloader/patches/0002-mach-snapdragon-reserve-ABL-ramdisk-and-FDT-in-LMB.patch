@@ -1,5 +1,5 @@
 From: denial-berlna <denial-berlna@users.noreply.github.com>
-Subject: [PATCH 2/2] mach-snapdragon: reserve ABL ramdisk and FDT before
+Subject: [PATCH 2/3] mach-snapdragon: reserve ABL ramdisk and FDT before
  allocating load addresses
 
 board_late_init() allocates kernel/ramdisk/fdt load addresses from LMB, which

@@ -11,7 +11,13 @@ ok()  { echo "PASS  $*"; }
 bad() { echo "FAIL  $*"; fail=1; }
 
 [[ -x "$TMP/init" ]] && ok "/init present and executable" || bad "/init missing"
-file "$TMP/bin/busybox" | grep -q 'ARM aarch64.*statically linked' && ok "busybox static aarch64" || bad "busybox not static aarch64"
+if readelf -h "$TMP/bin/busybox" | grep -qE 'Machine:[[:space:]]+AArch64' \
+	&& ! readelf -lW "$TMP/bin/busybox" | grep -q INTERP \
+	&& ! readelf -dW "$TMP/bin/busybox" 2>/dev/null | grep -q '(NEEDED)'; then
+	ok "busybox static aarch64"
+else
+	bad "busybox not static aarch64"
+fi
 
 # Scripts we ship must not touch storage, flash, reboot, or install anything.
 for s in init bin/diag; do

@@ -21,6 +21,8 @@ scripts/build-bootloader.sh                U-Boot (berlna + QEMU emulation varia
 scripts/package-chainload.sh               FIT payload + header-v3 boot.img (UNSAFE) / QEMU payloads
 scripts/validate-chainload.sh              config policy, command allowlist, env, layout, memory, FIT, QEMU
 scripts/host-shims/xxd                     `xxd -i` stand-in, used only if the host lacks xxd
+scripts/analyze-firmware.sh                static stock-firmware analysis (AVB, DT vs ours, ABL); output outside Git
+scripts/firmware/                          parse-only helpers: avb_verify, moto_unpack, dt_compare, dtnodes
 tests/                                     check-dtb, check-reserved-memory, check-initramfs-safety,
                                            qemu-initramfs, qemu-chainload, privacy-scan
 .github/workflows/build.yml                CI: privacy → build → validate → U-Boot → package → chainload validation; logs only
@@ -50,12 +52,13 @@ scripts/build-bootloader.sh                    # needs the kernel DTB (embedded 
 scripts/package-chainload.sh --qemu-test
 scripts/package-chainload.sh --i-understand-this-is-unsafe   # inspection only
 scripts/validate-chainload.sh
+scripts/analyze-firmware.sh '<extracted firmware dir>' [<private getprop capture>]   # optional, needs firmware
 tests/privacy-scan.sh --staged                 # before every commit
 ```
 
 ## Handoff checklist for the next agent (e.g. Codex)
 
-1. Re-run the build above and compare the SHA-256 values with `reports/phase-3-build-report.md`.
+1. Re-run the build above and compare the SHA-256 values with `reports/phase-3.5-firmware-analysis.md`.
    The initramfs is reproducible bit-for-bit. The kernel Image should be too, given the same toolchain, `SOURCE_DATE_EPOCH`, and build user/host.
 2. Independently review `device/berlna/hardware-values.md` against the downstream sources (`scripts/fetch-sources.sh --all`).
 3. Triage `../denial-berlna-out/logs/dtbs-check-findings.txt`.

@@ -292,3 +292,15 @@
 &{/reboot-mode} {
 	status = "disabled";
 };
+
+/*
+ * Phase 3.5 (stock firmware T1RMS33.1-110-17-8): the stock berlna DT has no
+ * APPS-side LPASS clock controller; LPASS clocks belong to the ADSP firmware.
+ * kodiak enables the APPS-controlled sc7280 variant. Its only consumers here
+ * (soundwire, audio codec) are disabled, so disable it. A later audio stage
+ * should follow spacewar/taoyao/FP5: compatible "qcom,qcm6490-lpassaudiocc"
+ * (resets only) without power-domains.
+ */
+&lpass_audiocc {
+	status = "disabled";
+};

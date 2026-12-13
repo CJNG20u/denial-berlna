@@ -37,7 +37,7 @@ for n in ufshc@1d84000 gpu@3d00000 remoteproc@4080000 remoteproc@3700000 \
 	expect_status "$n" disabled
 done
 # Phase 3 audit: unverified display handoff and persistent-state paths stay OFF
-for n in framebuffer@e1000000 efuse@784000 reboot-mode; do
+for n in framebuffer@e1000000 efuse@784000 reboot-mode clock-controller@3300000; do
 	expect_status "$n" disabled
 done
 # The APSS watchdog is firmware-owned on this platform (kodiak.dtsi); Linux must not drive it.

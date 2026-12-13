@@ -3,14 +3,14 @@
 Status (Phase 3): **no device operation is authorized.** The chainload images are
 UNSAFE / UNREVIEWED and were built for host-side inspection only.
 
-| ID | Blocker | Phase 3 status |
+| ID | Blocker | Status (Phase 3.5) |
 |---|---|---|
 | P1 | DTB can't be delivered without writing `vendor_boot` | **Addressed by design, unproven on hardware:** RAM-only U-Boot chainload (`bootloader/`) |
 | P2 | ABL DTB/DTBO selection | **Avoided** by the chainload; still unknown for any vendor_boot route |
-| P3 | `fastboot boot` is not risk-free | Open. Stage-1 kernel and DT audited and narrowed (see `docs/stage1-audit.md`) |
-| P4 | Recovery readiness | **Open, blocking.** Official stock firmware not obtained (`docs/firmware-analysis.md`) |
-| P5 | Display handoff unverified | **Resolved conservatively:** framebuffer disabled; USB ACM is the interface |
-| P6 | Motorola ABL behaviour with a U-Boot "kernel" | **New, open:** only answerable on hardware |
+| P3 | `fastboot boot` is not risk-free | Open. Stage-1 audit narrowed it; Phase 3.5 checked it against the stock DT (carveouts identical, USB rails match, LPASS clock controller disabled) |
+| P4 | Recovery readiness | **Open, blocking.** Only an older third-party build was analysed; it does not match the phone's vbmeta digest (`docs/firmware-analysis.md`) |
+| P5 | Display handoff unverified | **Resolved conservatively:** address and resolution now verified from firmware, format/stride not; framebuffer stays disabled |
+| P6 | Motorola ABL behaviour with a U-Boot "kernel" | **Open, narrowed** by static ABL analysis; header `text_offset` aligned with stock |
 | P7 | Hang behaviour (watchdog is firmware-owned) | **New, open:** recovery needs a forced reset |
 
 ## P1: DTB in vendor_boot → RAM-only U-Boot chainload
@@ -47,25 +47,50 @@ A RAM-booted kernel has full hardware privileges. What Phase 3 changed:
 
 ## P4: Recovery readiness (blocking)
 
-- Official firmware for XT2141-2 RETUS `T1RM33.1-110-17-8-2` is **not obtained.** The only official channel is Motorola Software Fix (RSA), which needs the owner's account and a Windows host. The lolinet mirror has removed berlna under its 5-year retention policy. A third-party copy can be verified against the phone's own `ro.boot.vbmeta.digest` (method in `docs/firmware-analysis.md`), but none has been downloaded.
+- The exact build XT2141-2 RETUS `T1RM33.1-110-17-8-2` is **still not obtained.** The only official channel is Motorola Software Fix (RSA), which needs the owner's account and a Windows host.
+- Phase 3.5 analysed the owner-supplied older build `T1RMS33.1-110-17-8` (third-party mirror).
+  - Its signatures are valid, and model, region, CID 50 and security version 34 all match.
+  - Its vbmeta digest and size (6656 vs 6720) **don't match** the phone.
+  - Its bootloader is 41 days **older** than the phone's.
+  - It is analysis firmware, not recovery firmware (`docs/firmware-analysis.md`).
 - No berlna blankflash is available. Treat a hard brick as unrecoverable.
 
 ## P5: Display handoff
 
-The simple-framebuffer at `0xe1000000` is **disabled.** Its format and stride were
-assumed from dubai, and the stock DTB that would confirm berlna's splash config
-isn't available. With no display, you can't see anything on screen. The feedback channels are:
-USB ACM (`ttyGS0`, enumerates as 1d6b:0104 "berlna stage-1 diagnostics"), the
-`USB-OK` / `KERNEL-OK` markers in pstore (RAM), and, on failure, the U-Boot ACM
-console.
+The simple-framebuffer at `0xe1000000` stays **disabled.** Phase 3.5 verified
+from firmware:
+- The **address**: XBL `uefiplat.cfg` "Display Reserved" 0xE1000000+0x2400000 equals stock `splash_region` + `dfps_data`.
+- The **resolution**: 1080×2460, from both the stock panel node `mipi_mot_vid_tianma_1080p_dsc_678` and XBL's panel table.
+
+Still unknown:
+- The UEFI GOP **pixel format and stride**, which no DT or string table states.
+- Whether the panel stays lit after a U-Boot handover.
+- ABL rewrites `/reserved-memory/splash_region` at boot, so the runtime address could in principle differ.
+
+U-Boot's `abl_fit` now prints ABL's live `splash_region` (read-only), so a first
+hardware run yields that fact. Feedback channels meanwhile:
+- USB ACM (`ttyGS0`, enumerates as 1d6b:0104 "berlna stage-1 diagnostics").
+- The `USB-OK` / `KERNEL-OK` markers in pstore (RAM).
+- On failure, the U-Boot ACM console.
 
 ## P6: Motorola ABL and a U-Boot "kernel" (new)
 
 The chainload depends on ABL behaviour that can only be observed on the phone:
 1. `fastboot boot` is accepted at all on MBM-3.0-…-240529 with an unlocked bootloader.
-2. ABL starts the U-Boot image: it has an arm64 Image header and is uncompressed, 0.9 MiB. Its header `text_offset` is 0xffffffff80000000 and `image_size` 0x227b60, the values upstream `qcom_defconfig` produces (`TEXT_BASE` 0 minus `LNX_KRNL_IMG_TEXT_OFFSET_BASE` 0x80000000); flags bit 3 is set (place anywhere). How Motorola ABL uses `text_offset` is unknown.
+2. ABL starts the U-Boot image: it has an arm64 Image header and is uncompressed, 0.9 MiB.
+   - Phase 3.5 made the header match the stock kernel's: `text_offset` 0x80000 (was 0xffffffff80000000 from upstream defaults; patch 0003) and flags 0xa.
+   - `image_size` 0x227b60 is honest and covers the appended DTB.
+   - Whether ABL uses `text_offset` is still unknown, but the value is now the one this ABL boots every day.
 3. ABL's FDT has a sane `/memory` and `/chosen/linux,initrd-start/-end`. U-Boot upstream warns that some ABLs give bogus memory entries.
 4. ABL concatenates the stock vendor ramdisk and our ramdisk into one range. If it doesn't, `abl_fit` finds nothing and the boot fails closed.
+
+Static evidence from the stock ABL (`docs/firmware-analysis.md`):
+- `fastboot boot` is refused only on locked devices.
+- Header v3 reads vendor_boot from flash and combines it with the boot image.
+- Uncompressed Images are supported, with a space check.
+- Load failures fall back to fastboot.
+
+Item 4 matches ABL's v3 handling as far as strings show. Items 1–3 still need hardware.
 
 If 2 or 3 fails, U-Boot panics, and `PANIC_HANG` is off, so the phone resets. Or it
 hangs (see P7). It never touches storage either way.

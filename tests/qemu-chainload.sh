@@ -30,6 +30,7 @@ expect_not() {
 }
 
 run good "$PKG/initrd-combined.bin"
+expect good 'abl_fit: previous-bootloader splash_region: none' "previous-bootloader splash report runs (QEMU has none)"
 expect good 'abl_fit: found "denial-berlna chainload payload v1" at offset 0x[0-9a-f]+' "payload located inside combined ramdisk"
 expect good 'Hash\(es\) for Image 0 \(kernel-1\): sha256\+' "kernel hash verified"
 expect good 'Hash\(es\) for Image 1 \(fdt-1\): sha256\+' "fdt hash verified"

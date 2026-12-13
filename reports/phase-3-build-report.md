@@ -104,6 +104,11 @@ Explained as safe by mechanism: CPU OPPs (cpufreq-hw LUT) and PSCI idle states.
 
 ## 7. Artifacts (local only, never uploaded or committed)
 
+> **Superseded by Phase 3.5:** the DTB, U-Boot and chainload image changed
+> (`lpass_audiocc` disabled, `text_offset` 0x80000, splash report). Current
+> checksums are in `reports/phase-3.5-firmware-analysis.md`. The table below
+> records the Phase 3 build.
+
 Paths: `../denial-berlna-out/artifacts/` and `../denial-berlna-out/UNSAFE-chainload/`.
 
 | File | Bytes | SHA-256 |

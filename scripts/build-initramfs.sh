@@ -42,7 +42,11 @@ if [[ ! -x "$BB_BUILD/busybox" ]] || [[ "$(cat "$BB_BUILD/.denial-policy" 2>/dev
 		echo "$BB_POLICY" > "$BB_BUILD/.denial-policy"
 	} > "$LOGS/busybox-build.log" 2>&1 || { tail -40 "$LOGS/busybox-build.log"; die "BusyBox build failed"; }
 fi
-file "$BB_BUILD/busybox" | grep -q 'ARM aarch64.*statically linked' || die "busybox is not a static aarch64 binary"
+# Check ELF properties, not file(1) wording ("statically linked" vs "static-pie linked").
+bb_elf="$BB_BUILD/busybox"
+readelf -h "$bb_elf" | grep -qE 'Machine:[[:space:]]+AArch64' || die "busybox is not an aarch64 binary"
+! readelf -lW "$bb_elf" | grep -q 'INTERP' || die "busybox has a program interpreter (not static)"
+! readelf -dW "$bb_elf" 2>/dev/null | grep -q '(NEEDED)' || die "busybox needs shared libraries (not static)"
 
 # Destructive applets that must never be present
 for a in mkfs.ext2 mke2fs mkdosfs mkfs.vfat fdisk flash_eraseall flashcp nandwrite blkdiscard mkswap hwclock telnetd ftpd tftpd inetd rdate ntpd; do

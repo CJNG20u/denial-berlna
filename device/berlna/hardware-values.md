@@ -7,8 +7,8 @@ Mainline = `kodiak.dtsi` / `sm7325-motorola-dubai-common.dtsi` in linux-perpetua
 | Item | berlna DTS value | Downstream evidence | Mainline/dubai | Status |
 |---|---|---|---|---|
 | msm-id | vendor_boot packaging copy only (not used by the chainload): `<475 0x10000>` | `yupik.dtsi:31` (`<475 0x10000>, <515 0x10000>`); device `soc_id=475` | dubai: none | Verified value; ABL acceptance **unverified** |
-| board-id | vendor_boot packaging copy only (not used by the chainload): `<0 0>` | `yupik-moto-base.dts:18` | dubai: none | Verified value; ABL acceptance **unverified** |
-| Splash FB | `0xe1000000`, 1080×2460 | `cont_splash_region` `yupik.dtsi:510`; 1080×2460 from `dumpsys display` | dubai: same address, 1080×2400 | Address verified; **pixel format assumed** a8r8g8b8 → node **disabled** in Phase 3 (memory stays reserved) |
+| board-id | vendor_boot packaging copy only (not used by the chainload): `<0 0>` | `yupik-moto-base.dts:18`; **stock firmware: base DTB `<0 0>`, berlna DTBO entry 4 `<0x41 0x9100>`** | dubai: none | Verified value; ABL acceptance **unverified** |
+| Splash FB | `0xe1000000`, 1080×2460 | `cont_splash_region` `yupik.dtsi:510`; 1080×2460 from `dumpsys display` | dubai: same address, 1080×2400 | Address **verified from firmware** (uefiplat.cfg "Display Reserved" 0xE1000000+0x2400000; stock `splash_region`), 1080×2460 **verified** (stock panel `mipi_mot_vid_tianma_1080p_dsc_678`, XBL panel table); **pixel format/stride still assumed** a8r8g8b8 → node **disabled** |
 | ramoops | `0xae000000`/`0xc0000` | `yupik-moto-extra-overlay.dtsi:28-35` | dubai: identical | Verified (2 sources) |
 | MMI debug | `0xadf90000`/`0x70000` | wdog_cpuctx `0xadf90000+0x2e000`, mmi_annotate `0xadfcf800+0x800`, tzlog `0xadfd0000+0x30000` | — | Verified (merged span) |
 | cdsp secure heap | `0x81800000`/`0x1e00000` no-map | `yupik.dtsi` | absent in kodiak | Verified, added |
@@ -49,4 +49,20 @@ camera PMICs, PM7325B (no mainline dtsi), PMR735A and PM8350C regulators other t
 | `/reboot-mode` (PMK8350 SDAM) | disabled | Moto `pmk8350_sdam_2` `extra_restart_reason@a0` (`yupik-moto-extra-overlay.dtsi`) | Disabled: persistent boot-mode byte, encodings unverified |
 | APSS watchdog `watchdog@17c10000` | `reserved` (from kodiak) | downstream `qcom,msm-watchdog` driven by the Android kernel | Linux doesn't drive it |
 | Fixed carveouts | 25 enabled regions | 26 downstream carveouts | All covered (`tests/check-reserved-memory.py`) |
+
+## Phase 3.5: checked against stock firmware `T1RMS33.1-110-17-8`
+
+Source: vendor_boot Yupik DTB + `dtbo.img` entry 4 (`qcom,yupik-Berlna`),
+analysed with `scripts/analyze-firmware.sh`. One build older than the phone.
+
+| Item | Stock firmware | Ours | Status |
+|---|---|---|---|
+| Fixed carveouts | 26 | table of 26 (+ 1 mainline extra) | **Identical**, all covered |
+| USB PHY rails | L10C 0.88 V, L1C 1.8 V, L2B 3.072 V (init) | same, pinned | **Match** |
+| Volume keys / power | PM7325 GPIO6 active-low; PON KPDPWR/RESIN | same | **Match** |
+| LPASS audio clock controller | absent (ADSP-owned) | was enabled from kodiak | **Disabled** in Phase 3.5 |
+| UFS reset | TLMM 175 active-low; VCC L7B 2.4–3.544 V, VCCQ L9B 1.2–1.304 V | UFS disabled | Verified for a later stage |
+| Touchscreen | Novatek `NVT-ts-spi` @ `spi@a94000`, IRQ 81, reset 105, 9.6 MHz | — | Recorded |
+| GPU | Adreno 642L, chipid 0x06030500 | disabled | Recorded |
+| Panel | NT36672E Tianma 6.78", 1080×2460, video mode, DSC, 24 bpp | — | Recorded |
 
