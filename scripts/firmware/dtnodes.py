@@ -1,7 +1,12 @@
-# Parse dtc -O dts output into {path: {prop: raw}} and phandle -> path.
+"""Parse dtc -O dts output into {path: {prop: raw}} and phandle -> path."""
 import re, subprocess
 def load(dtb):
-    src = subprocess.run(["dtc","-q","-I","dtb","-O","dts",dtb],check=True,capture_output=True,text=True).stdout
+    # -f: Motorola ABL's live FDT has /chosen property names dtc rejects
+    # (e.g. under mmi,bl_sigs); libfdt and the kernel accept them.
+    r = subprocess.run(["dtc", "-q", "-f", "-I", "dtb", "-O", "dts", dtb], capture_output=True, text=True)
+    src = r.stdout
+    if not src.startswith("/dts-v1/"):
+        raise RuntimeError(f"dtc could not decompile {dtb}: {r.stderr[:200]}")
     nodes = {}; stack = []; ph = {}
     for line in src.splitlines():
         s = line.strip()

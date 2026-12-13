@@ -1,4 +1,8 @@
-# Stock firmware analysis (Phase 3.5)
+# Stock firmware analysis (Phases 3.5 and 3.6)
+
+> **Phase 3.6 update:** the installed firmware was extracted read-only from the
+> phone over ADB root (owner-approved). See [Installed firmware](#installed-firmware-phase-36-read-only-extraction)
+> below. It supersedes the package as the reference for this phone.
 
 Installed on the phone (Phase 1, read-only getprop): **`T1RM33.1-110-17-8-2`**
 (`bc18e6-311a5`), bootloader `MBM-3.0-berlna_global-f3f80e80a08-240529`.
@@ -67,7 +71,7 @@ checked. They are irrelevant to the RAM-boot plan and would mean unpacking
 ## Devicetree
 
 - **Base:** vendor_boot DTB #2, "Qualcomm Technologies, Inc. Yupik", `qcom,msm-id = <475 0x10000>, <515 0x10000>`, `board-id <0 0>`.
-- **berlna overlay:** `dtbo.img` entry **4** of 17 (the only `qcom,yupik-Berlna`), `qcom,board-id = <0x41 0x9100>`, `qcom,msm-id = <475 0x10000>`. The other entries cover other Motorola boards: Banks, Xpeng, Tundra, Jordan, Dubai, Berlin.
+- **berlna overlay:** `dtbo.img` entry **4** of 17 in this package (the only `qcom,yupik-Berlna`; **the index is build-specific**: 5 on the installed slot A, 14 on slot B), `qcom,board-id = <0x41 0x9100>`, `qcom,msm-id = <475 0x10000>`. The other entries cover other Motorola boards: Banks, Xpeng, Tundra, Jordan, Dubai, Berlin.
 - **Effective tree:** base + overlay via `fdtoverlay` (`../denial-berlna-out/firmware/effective/`). The overlay's root properties (model, board-id) are handled by ABL, not `fdtoverlay`.
 
 Comparison with our DTB (`scripts/firmware/dt_compare.py`):
@@ -131,3 +135,64 @@ report in U-Boot.
 - Not the installed build, so not "known good" for this phone.
 
 **Conclusion:** analysis firmware, not verified recovery firmware. Recovery checklist item 2 stays open.
+
+## Installed firmware (Phase 3.6, read-only extraction)
+
+How:
+- `scripts/device-readonly-backup.sh --owner-approved-read-only` streamed 38 partitions and `/sys/firmware/fdt` with `adb exec-out su -c cat`.
+- Each copy was verified against the phone's own `blockdev --getsize64` and `sha256sum`: **39/39 PASS**.
+- A second, independent extraction was byte-identical.
+- Nothing was written on the phone.
+- `scripts/verify-device-backup.sh` repeats every check below on the host.
+- Private copies live in `../denial-berlna-out/device-backup/` (mode 0700).
+
+Partitions extracted:
+- Both slots of boot, vendor_boot, dtbo, vbmeta and vbmeta_system.
+- Both slots of abl, xbl, xbl_config, aop, tz, hyp, devcfg, keymaster, cpucp, qupfw, shrm, storsec, uefisecapp and prov.
+
+Deliberately **not** read: persist, prodpersist, modemst1/2, fsg, fsc,
+devinfo, frp, utags*, cid, hw, carrier, ddr, uefivarstore, rtice, connsec,
+tzsc, ssd, apdp, metadata, misc and userdata (device-unique or security-sensitive).
+super, modem, dsp, bluetooth and logo were out of scope.
+
+### Slots
+
+| | Slot A (active) | Slot B |
+|---|---|---|
+| Build | **T1RM33.1-110-17-8-2** (`bc18e6`), patch 2024-05-01 | T1RM33.1-110-17 (`9c458`), patch 2023-11-01 |
+| AVB rollback index | 34 | 28 |
+| vbmeta chain | RSA OK; size 4288 + 2432 = **6720**; **digest == phone's `ro.boot.vbmeta.digest`** | RSA OK; 6656 B; not the booted chain |
+| vendor_boot, dtbo | match slot-A descriptors: **exact stock images of the installed build** | match slot-B descriptors |
+| boot | **Magisk-patched** (Magisk 31.1); fails its descriptor | stock, matches slot-B descriptor |
+| Bootloader chain | ABL `f3f80e80a08-240529` (== `ro.boot.bootloader`), XBL `daf8cbfd1-240529` | ABL `…-231104`, XBL `daf8cbfd-231104` (older) |
+
+### Magisk and the original boot image
+
+- `boot_a`'s ramdisk `.backup/.magisk` records the SHA-1 of the image Magisk patched: `df015fc3…005c`.
+- That is **exactly the whole `boot_b` partition**: slot B's stock T1RM33.1-110-17 boot. Magisk's kernel is byte-identical to `boot_b`'s.
+- So the phone runs slot A with a **slot-B (2023-11) kernel and ramdisk** plus Magisk, on top of slot-A (2024-05) vendor_boot, dtbo and system.
+- There is no `/data/magisk_backup_*`. **The stock slot-A boot image (T1RM33.1-110-17-8-2) is not on the phone.**
+- The downloaded package's boot.img does not match the slot-A descriptor either. A verified copy can only come from Motorola (Software Fix) or the matching OTA, checked against the descriptor in the extracted `vbmeta_a`.
+
+### Installed vs package vs ours
+
+- The installed Yupik base DTB and berlna DTBO (slot A **and** slot B) are **byte-identical** to the package's. So the effective DT is identical, and every Phase 3.5 DT conclusion holds for the installed firmware.
+- `dt_compare.py` against the installed DT: **13/13 PASS**. The 26 carveouts equal our table, and rails, keys, PON, splash address and panel match.
+- Installed XBL `uefiplat.cfg` memory map == package's. Installed ABL strings == package ABL apart from the build timestamp.
+- No partition is byte-identical to the package, which is a third build (240418).
+- The running kernel's Image header: `text_offset` **0x80000**, flags 0xa. This is the header the installed ABL boots today, and the one U-Boot now carries.
+
+### Live ABL FDT (`/sys/firmware/fdt`): first-hand P5/P6 evidence
+
+| | Value |
+|---|---|
+| `/memory` | 3 banks, 2-cell addresses, **unsorted**: 0x80000000+0x39700000, 0x180000000+0x100000000, 0xC0000000+0xC0000000 (7.90 GiB). U-Boot's snapdragon code sorts banks and allows 24 |
+| `/chosen` initrd | 0xAF2A9000..0xAFFFEF56, 64-bit cells, **= vendor ramdisk (1,766,813) + boot ramdisk (12,216,761) bytes exactly**: header-v3 concatenation confirmed |
+| `splash_region` after ABL's rewrite | 0xE1000000+0x2300000 (unchanged from the static value) |
+| reserved-memory | same 26 fixed carveouts |
+| Quirk | `/chosen/mmi,bl_sigs` has property names with `=`, `<`, `;`, `:`. `dtc` rejects the tree, libfdt doesn't. U-Boot reads ABL's FDT only via `fdt_check_header`/`fdt_path_offset`/`fdt_getprop`. A QEMU case now reproduces this quirk |
+| `/chosen` also has | serial number, `mmi,*` hardware IDs, `kaslr-seed` (**private, never committed**). Root `qcom,msm-id <475 0x10000>`, `board-id <0x41 0x9100>` |
+
+The live kernel command line has `console=null`: ABL overrides the vendor
+`console=ttyMSM0`, so production builds have no UART console.
+

@@ -107,6 +107,32 @@ case "$MODE" in
 	# Re-serialise: fdtput -d leaves the deleted bytes in the blob's free space.
 	dtc -q -I dtb -O dtb -o "$PKG/virt.norm.dtb" "$PKG/virt.dtb" && mv "$PKG/virt.norm.dtb" "$PKG/virt.dtb"
 	make_fit "$PKG/virt.dtb" "$PKG/payload.itb"
+	# Previous-bootloader FDT mimicking quirks of Motorola ABL's live FDT
+	# (Phase 3.6, /sys/firmware/fdt): /chosen/mmi,bl_sigs property names that
+	# dtc rejects, and a /reserved-memory/splash_region rewritten by ABL. QEMU
+	# adds the 64-bit linux,initrd-start/end cells itself. Used with -dtb.
+	{
+		dtc -q -I dtb -O dts "$PKG/virt.dtb"
+		cat <<-'DTS'
+		/ {
+			reserved-memory {
+				#address-cells = <2>;
+				#size-cells = <2>;
+				ranges;
+				splash_region {
+					reg = <0x0 0xb0000000 0x0 0x100000>;
+				};
+			};
+			chosen {
+				mmi,bl_sigs {
+				};
+			};
+		};
+		DTS
+	} | dtc -q -I dts -O dtb -o "$PKG/prevbl-abl-like.dtb" -
+	fdtput -t s "$PKG/prevbl-abl-like.dtb" /chosen/mmi,bl_sigs 'sig=<abl;quirk:1>' x
+	! dtc -q -I dtb -O dts -o /dev/null "$PKG/prevbl-abl-like.dtb" 2>/dev/null \
+		|| die "prevbl-abl-like.dtb lost its dtc-invalid property name"
 	# Emulate ABL's header-v3 ramdisk concatenation: vendor ramdisk first
 	# (here an odd-sized deterministic filler, so the FIT is unaligned), then
 	# the boot image ramdisk (our FIT).

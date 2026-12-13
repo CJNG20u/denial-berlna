@@ -15,11 +15,13 @@ UB=${1:?u-boot-qemu-chainload-test.bin}; PKG=${2:?chainload-qemu dir}
 TMP=$(mktemp -d); trap 'rm -rf "$TMP"' EXIT
 fail=0
 
-run() { # name initrd
+run() { # name initrd [extra qemu args...]
+	local name=$1 rd=$2; shift 2
 	LD_LIBRARY_PATH="${DENIAL_TOOLS_LIBDIR:-}${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}" \
 		timeout 240 qemu-system-aarch64 -M virt -cpu max -smp 2 -m 2048 \
-		-nographic -no-reboot -nic none -kernel "$UB" -initrd "$2" \
-		> "$TMP/$1.log" 2>&1 || true
+		-nographic -no-reboot -nic none -kernel "$UB" -initrd "$rd" "$@" \
+		> "$TMP/$name.log" 2>&1 || true
+	set -- "$name"
 	cp "$TMP/$1.log" "${QEMU_CHAINLOAD_LOGDIR:-$TMP}/qemu-chainload-$1.log" 2>/dev/null || true
 }
 expect() { # name pattern description
@@ -41,6 +43,14 @@ expect good 'BERLNA-DIAG: KERNEL-OK' "payload kernel reached userspace (KERNEL-O
 expect good 'Freeing initrd memory: 1[01][0-9][0-9]K' "kernel got the FIT initramfs, not the whole ABL ramdisk"
 expect good 'BERLNA-DIAG: qemu-test-complete' "diagnostics completed"
 expect_not good 'Kernel panic|chainload failed' "no panic, no chainload failure"
+
+# Previous-bootloader FDT with the quirks of Motorola ABL's live FDT
+# (dtc-invalid /chosen property names, ABL-rewritten splash_region).
+run ablfdt "$PKG/initrd-combined.bin" -dtb "$PKG/prevbl-abl-like.dtb"
+expect ablfdt 'abl_fit: previous-bootloader splash_region 0xb0000000\+0x100000' "splash_region read from an ABL-like FDT"
+expect ablfdt 'abl_fit: found "denial-berlna chainload payload v1"' "payload located despite dtc-invalid /chosen property names"
+expect ablfdt 'BERLNA-DIAG: KERNEL-OK' "payload kernel reached userspace"
+expect_not ablfdt 'Kernel panic|chainload failed' "no panic, no chainload failure"
 
 run wrongdesc "$PKG/initrd-wrongdesc.bin"
 expect wrongdesc 'abl_fit: no FIT with description' "payload with another description rejected"

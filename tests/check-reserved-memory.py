@@ -6,7 +6,9 @@ The same DTB is U-Boot's control devicetree (LMB honours it) and the DTB
 Linux boots with, so this protects both stages.
 
 Downstream values: LineageOS android_kernel_motorola_sm7325 @ 78ec2cb07da6,
-arch/arm64/boot/dts/vendor/qcom/ (file:line given per entry).
+arch/arm64/boot/dts/vendor/qcom/ (file:line given per entry). Phase 3.6: the
+table equals, entry for entry, the fixed carveouts of the INSTALLED firmware
+(T1RM33.1-110-17-8-2 vendor_boot + dtbo, and the live ABL FDT).
 Usage: tests/check-reserved-memory.py <dtb> [--quiet]
 """
 import re

@@ -7,6 +7,7 @@
 | Resource | Status | Notes |
 |---|---|---|
 | Exact stock firmware `T1RM33.1-110-17-8-2` RETUS (XT2141-2) | **Not obtained.** Official: Motorola Software Fix/RSA only (owner account + Windows). lolinet removed berlna (5-year retention, README checked 2026-12-13) | A copy from any source can be verified against the phone's `ro.boot.vbmeta.digest` (`docs/firmware-analysis.md`) |
+| **Installed firmware, read-only extraction (Phase 3.6)** | 38 partitions (both slots: boot chain + bootloader chain) and the live ABL FDT, each verified against the phone's size + SHA-256; private, mode 0700 | Slot A vbmeta/vbmeta_system/vendor_boot/dtbo are **verified exact stock** (digest == phone). `boot_a` is Magisk-patched; **stock slot-A boot is missing** (see §8) |
 | Older RETUS package `T1RMS33.1-110-17-8` (owner-supplied, third-party mirror) | **Analysis firmware only (Phase 3.5).** Correctly signed and internally consistent, but its vbmeta digest does **not** match the phone, and its bootloader (2024-04-18) is **older** than the phone's (2024-05-29) | Used for DT, ABL and memory-map analysis. **Not verified for recovery.** Never flash its `bootloader.img` or `gpt.bin` |
 | Motorola Software Fix / Rescue and Smart Assistant (RSA) | Official Windows tool that downloads matching firmware by device | Availability for this SKU **unverified**. Needs a Windows host or VM |
 | LineageOS for berlna (official) | Maintained, lineage-24.0 | Alternative recovery path, but it overwrites partitions |
@@ -79,16 +80,16 @@ fault):
 | # | Item | Status |
 |---|---|---|
 | 1 | Independent review (Codex CLI + one human) of `bootloader/`, `device/berlna/`, `kernel/configs/`, `initramfs/` recorded in `reports/` | ❌ pending |
-| 2 | Exact stock firmware XT2141-2 RETUS `T1RM33.1-110-17-8-2` obtained, **official source preferred**; vbmeta digest matched against the phone's `ro.boot.vbmeta.digest`; checksums recorded privately | ❌ **open.** Phase 3.5 analysed `T1RMS33.1-110-17-8` (third-party): signatures valid, model/region/CID/security version match, **digest does not match** → analysis firmware only |
-| 3 | Firmware inspected on the host: boot, vendor_boot, dtbo, vbmeta, stock DTB/DTBO, cmdline, msm/board IDs, carveouts compared with `tests/check-reserved-memory.py` | 🟡 **done for `T1RMS33.1-110-17-8`** (`scripts/analyze-firmware.sh`, `docs/firmware-analysis.md`): carveouts identical, USB rails/keys match, one discrepancy fixed (`lpass_audiocc`). Re-run on the exact build when obtained |
-| 4 | Bootloader compatibility: firmware's bootloader version == installed `MBM-3.0-berlna_global-…-240529`; no older bootloader-chain image ever flashed (anti-rollback) | ❌ analysed package is `…-240418` (**older**); exact-build package still needed |
+| 2 | Exact stock firmware XT2141-2 RETUS `T1RM33.1-110-17-8-2` obtained, **official source preferred**; vbmeta digest matched against the phone's `ro.boot.vbmeta.digest`; checksums recorded privately | 🟡 **partial (Phase 3.6).** Extracted slot-A vbmeta chain matches the phone's digest; vendor_boot_a/dtbo_a verified. **Missing:** stock `boot_a`, super (system/vendor/product), radio/dsp/bluetooth/logo |
+| 3 | Firmware inspected on the host: boot, vendor_boot, dtbo, vbmeta, stock DTB/DTBO, cmdline, msm/board IDs, carveouts compared with `tests/check-reserved-memory.py` | ✅ **done on the installed firmware (Phase 3.6, `scripts/verify-device-backup.sh`)**; earlier on `T1RMS33.1-110-17-8` (`scripts/analyze-firmware.sh`, `docs/firmware-analysis.md`): carveouts identical, USB rails/keys match, one discrepancy fixed (`lpass_audiocc`). Re-run on the exact build when obtained |
+| 4 | Bootloader compatibility: firmware's bootloader version == installed `MBM-3.0-berlna_global-…-240529`; no older bootloader-chain image ever flashed (anti-rollback) | 🟡 slot-A bootloader chain (240529, == `ro.boot.bootloader`) backed up and verified against the device; signatures not independently checkable. Slot B holds an **older** chain (231104): **never switch to slot B** |
 | 5 | Motorola Software Fix/RSA confirmed to offer this SKU and build for the phone (owner action on Windows) | ❌ owner action |
 | 6 | Fastboot mode entered manually by the owner (Power + Volume Down) and seen in `fastboot devices` on the host | ❌ needs an approved reboot |
 | 7 | `fastboot getvar all` reviewed privately (serial redacted): slot, unlocked, anti-rollback | ❌ needs 6 |
 | 8 | Forced-reset key combination and timing confirmed on this unit | ❌ owner action |
 | 9 | Battery > 60 %, known-good USB cable, host `android-tools` version recorded | ❌ |
 | 10 | Owner data backed up (spare device, but confirm) | ❌ owner |
-| 11 | Written plan: the exact single command (`fastboot boot chainload-boot-UNSAFE.img`), the image's SHA-256, the expected outputs, the abort and recovery steps (§5) | ✅ drafted (`reports/phase-3.5-firmware-analysis.md` §9, image SHA updated for Phase 3.5); needs review |
+| 11 | Written plan: the exact single command (`fastboot boot chainload-boot-UNSAFE.img`), the image's SHA-256, the expected outputs, the abort and recovery steps (§5) | ✅ drafted (`reports/phase-3.5-firmware-analysis.md` §9); needs review |
 | 12 | Explicit approval of that single command by the human owner | ❌ |
 
 Until every item is ✅, the status remains **NOT READY** for device experiments.
@@ -98,3 +99,20 @@ analysis* if it is the right model and board generation; `T1RMS33.1-110-17-8`
 is. It is *verified as suitable for recovery* only if its vbmeta digest equals
 the phone's `ro.boot.vbmeta.digest` **and** its bootloader is not older than the
 installed one. A model and region match is never enough on its own.
+
+## 8. Recovery inventory after Phase 3.6
+
+Have (private, verified against the phone):
+- Slot A, exact stock T1RM33.1-110-17-8-2: vbmeta, vbmeta_system, vendor_boot, dtbo, and the bootloader chain (abl, xbl, xbl_config, aop, tz, hyp, devcfg, keymaster, cpucp, qupfw, shrm, storsec, uefisecapp, prov).
+- Slot A `boot`, current state: Magisk-patched slot-B kernel. This restores the current working state, **not** stock.
+- Slot B, complete older stock boot chain (T1RM33.1-110-17, rollback 28) and its bootloader chain (231104).
+
+Missing for a complete recovery:
+1. **Stock `boot` for T1RM33.1-110-17-8-2.** Magisk kept no backup. It must come from Motorola Software Fix or the matching OTA, and be verified against the boot descriptor in the extracted `vbmeta_a`.
+2. **super** (system, system_ext, product, vendor): not extracted (15 GiB). Verifiable against the vbmeta hashtree root digests.
+3. **radio/modem, dsp, bluetooth, logo** firmware partitions: not extracted.
+4. **Device-unique data** (persist, prodpersist, modemst1/2, fsg, fsc, utags, hw, cid, devinfo, frp): not extracted by design. A backup needs a separate owner decision, and it must never leave the host.
+5. **A berlna blankflash/EDL programmer**: none available.
+
+Rules: never switch to slot B (older bootloader chain); never flash any image older than the installed 240529 bootloader chain.
+
