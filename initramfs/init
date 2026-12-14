@@ -21,8 +21,25 @@ PATH=/bin:/sbin:/usr/bin:/usr/sbin
 export PATH
 
 marker() {
-	echo "BERLNA-DIAG: $*" > /dev/kmsg 2>/dev/null || echo "BERLNA-DIAG: $*"
-	[ -c /dev/pmsg0 ] && echo "BERLNA-DIAG: $*" > /dev/pmsg0 2>/dev/null
+	line="BERLNA-DIAG: $*"
+	echo "$line" > /dev/kmsg 2>/dev/null || echo "$line"
+	[ -c /dev/pmsg0 ] && echo "$line" > /dev/pmsg0 2>/dev/null
+	[ -d /run ] && echo "$line" >> /run/markers 2>/dev/null
+	# Before the host opens the ACM port, writes can be dropped. Once the
+	# watcher has seen the host enumerate, mirror every marker to ttyGS0.
+	[ -e /run/usb-ready ] && [ -c /dev/ttyGS0 ] && echo "$line" > /dev/ttyGS0 2>/dev/null
+}
+
+# Replay the marker history on the ACM tty. Called when the host enumerates,
+# so the operator sees the stages that happened before USB was available.
+flush_markers() {
+	[ -c /dev/ttyGS0 ] || return 0
+	{
+		echo
+		echo "=== BERLNA-DIAG marker history ==="
+		cat /run/markers 2>/dev/null
+		echo "=== live output follows ==="
+	} > /dev/ttyGS0 2>/dev/null
 }
 
 fail() {
@@ -39,15 +56,17 @@ cmdline_has() {
 }
 
 mount -t devtmpfs devtmpfs /dev 2>/dev/null
+mkdir -p /run
+mount -t tmpfs -o mode=0755,size=16m tmpfs /run || fail "mount run"
+: > /run/markers 2>/dev/null
+: > /run/diag-errors 2>/dev/null
 marker "init-start"
 
 mount -t proc proc /proc || fail "mount proc"
 mount -t sysfs sysfs /sys || fail "mount sysfs"
-mkdir -p /dev/pts /run /tmp
+mkdir -p /dev/pts /tmp
 mount -t devpts devpts /dev/pts || fail "mount devpts"
-mount -t tmpfs -o mode=0755,size=16m tmpfs /run || fail "mount run"
 mount -t tmpfs -o size=16m tmpfs /tmp || fail "mount tmp"
-: > /run/diag-errors
 mount -t debugfs -o mode=0700 debugfs /sys/kernel/debug 2>/dev/null
 marker "pseudo-fs-mounted"
 
@@ -125,15 +144,31 @@ EOF
 		marker "usbnet-up $ifname 172.16.42.1 (host .2): http://172.16.42.1/diag.txt (read-only, no shell)"
 }
 
+start_shell() {
+	# Interactive diagnostic shell on the ACM function, restarted if it exits.
+	( while true; do setsid -c /bin/sh -l </dev/ttyGS0 >/dev/ttyGS0 2>&1; sleep 1; done ) &
+}
+
 watch_usb_state() {
-	# Background: report when a host actually enumerates the gadget.
+	# Background: report when a host actually enumerates the gadget, then
+	# replay the marker history and start the shell. Starting the shell only
+	# after enumeration keeps its prompt from being written before the host
+	# can read it.
 	udc=$1; i=0
 	while [ $i -lt 120 ]; do
 		st=$(cat /sys/class/udc/$udc/state 2>/dev/null)
-		if [ "$st" = configured ]; then marker "USB-CONFIGURED host enumerated the gadget"; return 0; fi
+		if [ "$st" = configured ]; then
+			marker "USB-CONFIGURED host enumerated the gadget"
+			flush_markers
+			: > /run/usb-ready
+			marker "SHELL-READY ttyGS0 (USB ACM)"
+			start_shell
+			return 0
+		fi
 		sleep 1; i=$((i + 1))
 	done
 	marker "USB-WAITING no host enumeration after 120s (state=${st:-unknown})"
+	return 1
 }
 
 cmdline_has berlna.usbnet=1 && USBNET=1
@@ -142,11 +177,10 @@ if [ -n "$QEMU_TEST" ]; then
 	marker "USB-SKIPPED qemu-test-mode has no USB device controller"
 elif out=$(setup_gadget 2>&1); then
 	marker "USB-OK acm on ttyGS0 ($out)"
+	# The watcher replays the markers and starts the shell once the host
+	# actually enumerates; until then writes to ttyGS0 can be dropped.
 	watch_usb_state "$(cat $G/UDC)" &
 	if [ -n "$USBNET" ]; then setup_usbnet; else marker "usbnet-off (enable with berlna.usbnet=1)"; fi
-	# Serial shell on the ACM function: the primary interface.
-	( while true; do setsid -c /bin/sh -l </dev/ttyGS0 >/dev/ttyGS0 2>&1; sleep 1; done ) &
-	marker "SHELL-READY ttyGS0 (USB ACM)"
 else
 	fail "USB $out"
 	marker "USB-FAIL $out"

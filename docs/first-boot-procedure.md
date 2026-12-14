@@ -36,7 +36,7 @@ phone.
 | 2 | up to 300 s after a U-Boot failure | **Automatic reset.** With no console input, U-Boot resets (`bootretry=300`, `CONFIG_RESET_TO_RETRY`) and Android boots | No reset by ~6 min: forced restart |
 | 3 | 0–30 s after handover | **Linux stage.** USB re-enumerates as the Linux gadget, not the U-Boot gadget; `KERNEL-OK` appears on the ACM console | No gadget: the kernel may be up without USB, or handover failed |
 | 4 | up to 120 s | `USB-OK`, then `USB-CONFIGURED` when the host enumerates | `USB-WAITING` after 120 s means Linux is up but the host never enumerated |
-| 5 | after enumeration | `SHELL-READY`; `diag` output; `DIAG-SUMMARY errors=<n>` | A shell without markers means init did not run as expected |
+| 5 | after enumeration | The init replays the marker history, then `SHELL-READY`; the shell prompt appears; `cat /run/markers` and `cat /run/diag.txt` show the stages and report | A blank terminal after enumeration: press Enter once, then `cat /run/markers` |
 | 6 | steady state | The device stays in the diagnostic shell; it never reboots on its own | — |
 
 Distinguish the two USB appearances: U-Boot's gadget and Linux's gadget use

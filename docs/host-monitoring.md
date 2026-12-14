@@ -56,6 +56,11 @@ Expected order (from `initramfs/init`):
 5. `SHELL-READY ttyGS0 (USB ACM)`
 6. `DIAG-SUMMARY errors=<n>` and any `error:` lines
 
+The shell starts only after the host enumerates, and the init replays the
+marker history to the tty at that point. If the terminal looks blank, press
+Enter once to get a prompt, then `cat /run/markers` (or
+`dmesg | grep BERLNA-DIAG`) shows the stages that ran before USB was ready.
+
 Record for each: wall-clock time, which stage's USB ID was present, and the
 exact marker text. A missing marker localizes the failure; a wrong USB ID means
 the wrong stage.

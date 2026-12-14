@@ -59,6 +59,13 @@ Artifacts from the reviewed commit, built with `SOURCE_DATE_EPOCH=1765584000`:
 | `sm7325-motorola-berlna.dtb` | — | `8a69701caaf788024df12efc0574e23ab25c858d4ae450daf1773d99f535c3cf` |
 | `initramfs-berlna-stage1.cpio.gz` | 1,112,676 | `b0633f481e8bb1e92029f7e8f5393689545f957254d43aaaeae973606adaf233` |
 
+**Superseded by Phase 5C.** The independent review found that the diagnostic
+markers never reached the ACM tty on hardware (no kernel console). The init was
+fixed to replay them on enumeration and the image was rebuilt; the current hash
+is `ed6300fd…bbba` in
+[the Phase 5C report](phase-5c-final-review.md). The hashes above are the
+artifacts this phase verified.
+
 U-Boot `v2026.10` @ `5508406582f6f7120dce0c4b3059819a41788db2`; kernel
 `7.3.7-berlna-stage1` from `linux-perpetua` @
 `0c4e7e76fc3d54fdea38b6994f89443a24aa73b8`; BusyBox 1.37.0. The earlier local
