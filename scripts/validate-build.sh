@@ -41,6 +41,9 @@ cmp -s "$KO/arch/arm64/boot/dts/qcom/$DTB_NAME.dtb" "$ART/$DTB_NAME.dtb" \
 	|| die "built DTB differs from the artifact"
 if "$REPO_ROOT/tests/check-dtb.sh" "$ART/$DTB_NAME.dtb" > "$LOGS/check-dtb.log" 2>&1; then
 	result "DTB content assertions" "PASS"
+	"$REPO_ROOT/tests/check-dtb-regressions.sh" "$ART/$DTB_NAME.dtb" > "$LOGS/check-dtb-regressions.log" 2>&1 \
+		|| { cat "$LOGS/check-dtb-regressions.log" >&2; die "DTB negative regressions failed"; }
+	result "DTB negative regressions" "PASS"
 else
 	result "DTB content assertions" "FAIL (see $LOGS/check-dtb.log)"; cat "$LOGS/check-dtb.log" >&2; exit 1
 fi

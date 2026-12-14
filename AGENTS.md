@@ -26,9 +26,14 @@ Approval rules:
 3. Before any modifying operation, the recovery readiness checklist in `docs/recovery-plan.md` must be
    fully satisfied and recorded.
 
-Allowed without approval: read-only `adb shell` commands such as `getprop`, `cat` of world-readable
-sysfs/procfs, `ls`, `dumpsys`, `getevent -p`, and `adb exec-out cat /proc/config.gz`. If a read-only command
-fails with "Permission denied", record it as *inaccessible without root*. Don't work around it.
+**Phase 4 is host-only.** The project requires a review gate before any device
+operation, including read-only access. Stop at the [first-boot checklist](docs/first-boot-checklist.md).
+No device command, reboot, flash, slot change, or hardware trial is authorized by this phase.
+Before leaving the gate, verify [recovery readiness](docs/recovery-readiness.md) and obtain
+fresh written approval from the human owner for the exact operation and artifact.
+
+Keep [the progress checkpoint](reports/phase-4-progress.md) current after each
+meaningful milestone. Record failures, tested commits and actual CI outcomes.
 
 ## 2. Privacy
 

@@ -16,6 +16,7 @@ The device digest is compared but never printed.
 """
 import hashlib
 import os
+import re
 import struct
 import sys
 
@@ -27,11 +28,19 @@ HDR_FMT = ">4sLLQQL" + "Q" * 10 + "QLL"
 
 
 def parse_vbmeta(blob):
-    if blob[:4] != b"AVB0":
-        raise ValueError("no AVB0 magic")
+    if len(blob) < 256 or blob[:4] != b"AVB0":
+        raise ValueError("missing or truncated AVB0 header")
     (_, _maj, _min, auth_sz, aux_sz, alg, hash_off, hash_sz, sig_off, sig_sz,
      pk_off, pk_sz, _pkm_off, _pkm_sz, desc_off, desc_sz, rb_idx, flags,
      rb_loc) = struct.unpack(HDR_FMT, blob[:struct.calcsize(HDR_FMT)])
+    if 256 + auth_sz + aux_sz > len(blob):
+        raise ValueError("truncated vbmeta auth or auxiliary block")
+    for offset, size, extent in (
+        (hash_off, hash_sz, auth_sz), (sig_off, sig_sz, auth_sz),
+        (pk_off, pk_sz, aux_sz), (desc_off, desc_sz, aux_sz),
+    ):
+        if offset + size > extent:
+            raise ValueError("vbmeta field extends beyond its block")
     auth = blob[256:256 + auth_sz]
     aux = blob[256 + auth_sz:256 + auth_sz + aux_sz]
     return {
@@ -47,9 +56,15 @@ def parse_vbmeta(blob):
 
 def check_signature(v):
     """Return (hash_ok, sig_ok, pubkey_sha1). Only SHA256_RSA* is handled."""
-    if not v["pk"]:
-        return (None, None, None)
+    key_bits = {1: 2048, 2: 4096, 3: 8192}.get(v["alg"])
+    if key_bits is None:
+        raise ValueError("unsupported vbmeta signature algorithm")
+    if (len(v["pk"]) != 8 + key_bits // 4 or len(v["sig"]) != key_bits // 8
+            or len(v["hash"]) != 32):
+        raise ValueError("unexpected vbmeta key, signature, or digest size")
     nbits, = struct.unpack(">L", v["pk"][:4])
+    if nbits != key_bits:
+        raise ValueError("vbmeta key size does not match signature algorithm")
     n = int.from_bytes(v["pk"][8:8 + nbits // 8], "big")
     key = rsa.RSAPublicNumbers(65537, n).public_key()
     signed = v["header"] + v["aux"]
@@ -62,22 +77,43 @@ def check_signature(v):
     return (hash_ok, sig_ok, hashlib.sha1(v["pk"]).hexdigest())
 
 
+def partition_name(value):
+    name = value.decode("ascii")
+    if not re.fullmatch(r"[a-z0-9_]+", name):
+        raise ValueError("invalid AVB partition name")
+    return name
+
+
 def descriptors(d):
-    o = 0
-    while o + 16 <= len(d):
-        tag, nb = struct.unpack(">QQ", d[o:o + 16])
-        body = d[o + 16:o + 16 + nb]
+    offset = 0
+    while offset < len(d):
+        if len(d) - offset < 16:
+            raise ValueError("truncated AVB descriptor header")
+        tag, size = struct.unpack_from(">QQ", d, offset)
+        end = offset + 16 + size
+        if end > len(d) or size % 8:
+            raise ValueError("invalid AVB descriptor extent")
+        body = d[offset + 16:end]
         if tag == 2:  # hash
-            isz, _alg, plen, slen, dlen, _fl = struct.unpack(">Q32sLLLL", body[:56])
-            p = 56 + 60
-            yield ("hash", body[p:p + plen].decode(), isz,
-                   body[p + plen:p + plen + slen],
-                   body[p + plen + slen:p + plen + slen + dlen])
+            if len(body) < 116:
+                raise ValueError("short AVB hash descriptor")
+            image_size, algorithm, plen, slen, dlen, _flags = struct.unpack_from(">Q32sLLLL", body)
+            if algorithm.rstrip(b"\0") != b"sha256" or dlen != 32 or not image_size:
+                raise ValueError("unsupported AVB hash descriptor")
+            start = 116 + plen
+            if start + slen + dlen > len(body):
+                raise ValueError("truncated AVB hash descriptor data")
+            yield ("hash", partition_name(body[116:start]), image_size,
+                   body[start:start + slen], body[start + slen:start + slen + dlen])
         elif tag == 4:  # chain partition
-            _loc, plen, klen, _fl = struct.unpack(">LLLL", body[:16])
-            p = 16 + 60
-            yield ("chain", body[p:p + plen].decode(), None, None, None)
-        o += 16 + nb
+            if len(body) < 76:
+                raise ValueError("short AVB chain descriptor")
+            location, plen, klen, _flags = struct.unpack_from(">LLLL", body)
+            start = 76 + plen
+            if start + klen > len(body) or not klen or not location:
+                raise ValueError("invalid AVB chained key or rollback location")
+            yield ("chain", partition_name(body[76:start]), location, None, body[start:start + klen])
+        offset = end
 
 
 def footer(path):
@@ -118,10 +154,19 @@ def main():
     top = parse_vbmeta(open(os.path.join(fw, "vbmeta.img"), "rb").read())
     chain = [top]
     order = ["vbmeta"]
-    for kind, name, *_ in descriptors(top["desc"]):
+    locations = {top["rollback_location"]}
+    for kind, name, location, _, delegated_key in descriptors(top["desc"]):
         if kind == "chain":
-            chain.append(parse_vbmeta(open(os.path.join(fw, f"{name}.img"), "rb").read()))
+            if name in order or location in locations:
+                raise ValueError("duplicate AVB partition name or rollback location")
+            child = parse_vbmeta(open(os.path.join(fw, f"{name}.img"), "rb").read())
+            if child["pk"] != delegated_key:
+                raise ValueError("child vbmeta key does not match the parent chain descriptor")
+            if any(desc[0] == "chain" for desc in descriptors(child["desc"])):
+                raise ValueError("nested AVB chains are unsupported by this verifier")
+            chain.append(child)
             order.append(name)
+            locations.add(location)
     for name, v in zip(order, chain):
         hok, sok, sha1 = check_signature(v)
         ok = bool(hok and sok)
@@ -152,4 +197,7 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    try:
+        main()
+    except (OSError, ValueError, struct.error) as error:
+        sys.exit(f"AVB verification error: {error}")

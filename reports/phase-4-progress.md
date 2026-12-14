@@ -18,3 +18,16 @@
 - **Scratch.** The local symlink-free pointer `/tmp/berlna-audit-current` stores the scratch directory if it survives. Within it, `kernel` has the rebuilt kernel/kbuild and `phase4` has the combined packaging and U-Boot artifacts. `phase4-*.log` files at the scratch root contain details. Reusable private Phase 3.6 backup remains in the sibling output tree.
 - **Commands.** Run `python3 -I -B tests/phase4-regressions.py`, then use `scripts/build-kernel.sh`, `scripts/validate-build.sh`, `scripts/build-bootloader.sh`, the two host-only packagers, and `scripts/validate-chainload.sh` with the selected scratch `SRC_DIR` and `OUT_DIR`. Online verification is pending for Phase 4.
 - **Next.** Finish recovery-readiness and first-boot gate documents, rerun the final DTB tests, stage privacy checks, and monitor the pushed CI. Recovery still lacks exact stock active boot, a complete trusted restore set, rollback evidence, and verified recovery without a reachable ABL.
+
+## Checkpoint 3
+
+- **Latest verified host change:** b3c26af1080f7e4ab32f133d54fa8ae4a0a5808b pushed directly to main. [Phase 4 code CI](https://github.com/CJNG20u/denial-berlna/actions/runs/49197829348) started. Prior passing hosted baseline is b933545; the Phase 4 run is not yet verified.
+- **Completed:** The severity audit, cross-referenced recovery inventory, review-only first-boot procedure and owner checklist are under reports and docs. README, AGENTS and CLAUDE point to the active gate. Official Motorola documentation describes Software Fix Rescue. No verified exact-build download, trusted newer substitute, or supported blankflash path was obtained.
+- **Handoff:** Review current CI. For failures read the job logs, then retry the corresponding host command on the scratch artifacts. Retain the inherited DSI warning and all guards. Review early Snapdragon relocation ordering and previous-FDT provenance next. Do not touch the device.
+
+
+## Checkpoint 4
+
+- **Verified AVB hardening.** The offline parser checks declared vbmeta and descriptor bounds and parent-delegated keys. The real private backup still passed with zero unexpected failures. The synthetic mismatched delegation and truncation cases passed. The trusted OEM root, hashtree coverage and rollback evidence remain open.
+- **Failed local invocation and correction.** Running the regression suite outside the host tool environment produced the exact error `FileNotFoundError: [Errno 2] No such file or directory: 'dtc'`. Sourcing `scripts/lib.sh` selects the installed Arch tools; all five groups then passed. Ubuntu CI installs its tools and the Python cryptography dependency before running the tests.
+- **Added final DTB mutation tests.** The tests run after positive DTB validation and require reason-specific failures for a voltage change, wrong USB supply phandle and an enabled UFS controller.

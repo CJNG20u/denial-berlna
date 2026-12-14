@@ -23,6 +23,7 @@ def load(path):
 memory = load(ROOT / "tests/check-reserved-memory.py")
 backup = load(ROOT / "scripts/firmware/check_backup.py")
 boot = load(ROOT / "tests/check-bootimg-v3.py")
+avb = load(ROOT / "scripts/firmware/avb_verify.py")
 
 
 class RegressionTests(unittest.TestCase):
@@ -94,6 +95,29 @@ class RegressionTests(unittest.TestCase):
         disk.write_bytes(b"x" * disk.stat().st_size)
         with self.assertRaisesRegex(ValueError, "file hash mismatch"):
             backup.check_backup(self.root)
+
+    def test_avb_extents_and_delegation(self):
+        def vbmeta(key, descriptors):
+            fields = (0, len(key + descriptors), 0, 0, 0, 0, 0, 0, len(key),
+                      0, 0, len(key), len(descriptors), 0, 0, 0)
+            header = struct.pack(avb.HDR_FMT, b"AVB0", 1, 0, *fields)
+            return header.ljust(256, b"\0") + key + descriptors
+
+        name, key = b"vbmeta_system", b"synthetic delegate"
+        body = struct.pack(">4I", 1, len(name), len(key), 0) + bytes(60) + name + key
+        body += bytes(-len(body) % 8)
+        chain = struct.pack(">QQ", 4, len(body)) + body
+        root = vbmeta(b"synthetic root", chain)
+        self.assertEqual(list(avb.descriptors(avb.parse_vbmeta(root)["desc"]))[0][-1], key)
+        with self.assertRaisesRegex(ValueError, "truncated vbmeta"):
+            avb.parse_vbmeta(root[:-1])
+        with self.assertRaisesRegex(ValueError, "descriptor extent"):
+            list(avb.descriptors(chain[:-1]))
+        (self.root / "vbmeta.img").write_bytes(root)
+        (self.root / "vbmeta_system.img").write_bytes(vbmeta(b"different key", b""))
+        result = self.command(sys.executable, ROOT / "scripts/firmware/avb_verify.py", self.root)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("child vbmeta key does not match", result.stderr)
 
     def test_built_in_and_module_storage_rejected(self):
         config = self.root / "config"

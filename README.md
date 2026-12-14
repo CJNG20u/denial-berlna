@@ -59,3 +59,14 @@ approves its own risky operations, no personal identifiers or proprietary firmwa
 
 The documentation in this repository is provided for research. Referenced upstream projects keep their own
 licenses (Linux: GPL-2.0; Denial: see upstream).
+
+
+## Phase 4 independent review
+
+Host development and QEMU testing may continue. Hardware boot remains **UNTESTED**.
+Recovery, a temporary trial, persistent installation and Denial Mobile deployment
+remain **NO-GO**. The [audit](reports/phase-4-independent-audit.md) and
+[agent checkpoint](reports/phase-4-progress.md) distinguish verified host evidence
+from open hardware issues. See the [review gate](docs/first-boot-checklist.md),
+[proposed first-boot procedure](docs/first-boot-procedure.md), and
+[recovery readiness assessment](docs/recovery-readiness.md).

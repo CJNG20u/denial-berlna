@@ -52,15 +52,11 @@ much later, `userdata`. **RAM boot (`fastboot boot`) is preferred because it wri
 
 ## 5. Recovery from a failed temporary (RAM) boot
 
-Nothing in the chainload path writes storage, slots, the bootloader environment,
-eFuses or PMIC SDAM (`docs/stage1-audit.md`, `bootloader/README.md`). After **any**
-failure, the phone's next boot is therefore the unchanged stock boot:
-
-1. **USB ACM shows up** (`/dev/ttyACM*`, 1d6b:0104): Linux is up. Collect `/run/diag.txt`, then hold Power to reset.
-2. **U-Boot ACM console shows up:** the payload wasn't found or verified. It resets on its own after 300 s idle.
-3. **Nothing on USB, black screen:** wait 60 s. A kernel panic reboots after 30 s. Then force a reset with a long Power (+ Volume Down) press.
-4. **Stock Android boots afterwards:** recovery is complete. Logs from the failed boot may be in ramoops. Android's `/sys/fs/pstore` needs root to read, so they will usually be read on the next Linux boot instead.
-5. **Fastboot mode** stays reachable with Power + Volume Down from power-off, as long as ABL is intact. Nothing here modifies ABL.
+Historical expectations for a temporary trial are superseded by the Phase 4
+[review-only procedure](first-boot-procedure.md). The current path is designed
+to avoid partition changes, but ABL behavior, persistent firmware interfaces,
+and return to the current Android installation remain unverified. Recovery is
+**NO-GO**. No physical operation is authorized by this document.
 
 **Not guaranteed:** none of this has been observed on this unit. Key timings,
 the watchdog and dump-mode behaviour, and ABL's reaction to a U-Boot "kernel" are all
@@ -89,7 +85,7 @@ fault):
 | 8 | Forced-reset key combination and timing confirmed on this unit | ❌ owner action |
 | 9 | Battery > 60 %, known-good USB cable, host `android-tools` version recorded | ❌ |
 | 10 | Owner data backed up (spare device, but confirm) | ❌ owner |
-| 11 | Written plan: the exact single command (`fastboot boot chainload-boot-UNSAFE.img`), the image's SHA-256, the expected outputs, the abort and recovery steps (§5) | ✅ drafted (`reports/phase-3.5-firmware-analysis.md` §9); needs review |
+| 11 | Written plan: operation, image SHA-256, expected outputs, abort and recovery | 🟡 review-only [Phase 4 draft](first-boot-procedure.md); no command approved |
 | 12 | Explicit approval of that single command by the human owner | ❌ |
 
 Until every item is ✅, the status remains **NOT READY** for device experiments.
