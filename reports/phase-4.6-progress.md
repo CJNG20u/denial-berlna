@@ -42,7 +42,7 @@ is not interpreted here.
 | AVB hashtrees over `super` | **4/4 verify**: `product`, `vendor`, `system`, `system_ext` (dm-verity roots recomputed from the sparse chunks) |
 | Super sparse set | 15 chunks, all declare the GPT `super` size 15,854,469,120 B; chunk numbers contiguous; no overlapping extents |
 | Logical partition metadata | geometry and both table checksums valid; A/B virtual partitions as expected |
-| GPT container | 6 LUN tables, 75 partitions; the sizes of every partition that is also in the device backup match it (`boot` 96 MiB, `vendor_boot` 96 MiB, `dtbo` 24 MiB, `abl` 1 MiB, `xbl` 5 MiB, …) |
+| GPT container | 6 LUN tables, 75 partitions; **all 38 captured partition dumps match their GPT size exactly** (`boot` 96 MiB, `vendor_boot` 96 MiB, `dtbo` 24 MiB, `abl` 1 MiB, `xbl` 5 MiB, …), so the layout is unchanged |
 | Bootloader container | `SINGLE_N_LONELY` with recipe and 14 boot-chain payloads (`tz`, `hyp`, `devcfg`, `keymaster`, `storsec`, `uefisecapp`, `prov`, `abl`, `aop`, `qupfw`, `cpucp`, `shrm`, `xbl_config`, `xbl`), every payload inside its GPT slot |
 | Image sizes | `boot`, `vendor_boot`, `dtbo`, both vbmeta images, `radio`, DSP, Bluetooth and logo all fit their GPT partitions |
 
@@ -129,7 +129,8 @@ All host suites pass on the same commit: `tests/phase4-regressions.py` (9),
 
 | Decision | Status | Basis |
 |---|---|---|
-| Proceeding toward Phase 5 (host work) | **GO** | The official package confirms the DT did not change, and every host check passes. |
+| Phase 5 host preparation (DTS/driver work) | **GO** | The official package confirms the DT did not change, and every host check passes. |
+| Phase 5 hardware bring-up | **NO-GO** | Phase 5 is a device phase. It requires the Phase 4 first-boot gate, a bootloader whose behaviour is characterized on the device, and a recovery path. None of those exist yet. |
 | Recovery readiness | **NO-GO to execute**, artifact gap narrowed | A complete official 17-12 set is verified, but executing it needs owner approval, accepts a one-way upgrade, and still has no blankflash. |
 | Temporary hardware boot | **NO-GO** | ABL changed; the captured map/acceptance evidence no longer describes the bootloader that would run after an update. Re-capture and re-review first. |
 | Permanent installation / Denial Mobile | **NO-GO** | Follows from the above. |
