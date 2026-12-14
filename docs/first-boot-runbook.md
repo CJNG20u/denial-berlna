@@ -63,9 +63,10 @@ Either:
   screen appears; or
 - with USB debugging already authorized: `adb reboot bootloader`.
 
-On the host:
+In a **second terminal** (the logger owns the first), set the same variables:
 
 ```sh
+cd <repo> && source scripts/lib.sh
 fastboot devices
 ```
 
