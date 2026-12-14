@@ -583,6 +583,10 @@ def align_down(value: int, alignment: int) -> int:
     return value & ~(alignment - 1)
 
 
+def align_up(value: int, alignment: int) -> int:
+    return align_down(value + alignment - 1, alignment)
+
+
 def lmb_alloc(free: list[tuple[int, int]], size: int,
               align: int) -> tuple[int, list[tuple[int, int]]]:
     """Model U-Boot's LMB top-down LMB_MEM_ALLOC_ANY search."""
@@ -596,6 +600,30 @@ def lmb_alloc(free: list[tuple[int, int]], size: int,
             continue
         return base, subtract(free, base, size)
     raise ContractError(f"insufficient contiguous memory for {size:#x} bytes")
+
+
+def lmb_alloc_max(free: list[tuple[int, int]], addr: int,
+                  size: int) -> int | None:
+    """Model lmb_alloc_mem(LMB_MEM_ALLOC_MAX, PAGE, &addr, size).
+
+    U-Boot clamps the search to @addr and returns the highest address below
+    it, or fails. This is what boot_relocate_fdt() uses.
+    """
+    if size <= 0:
+        raise ContractError("zero-size allocation")
+    candidates = []
+    for begin, length in free:
+        stop = min(begin + length, addr)
+        if stop > begin:
+            candidates.append((begin, stop - begin))
+    for begin, length in sorted(candidates, reverse=True):
+        if length < size:
+            continue
+        base = align_down(begin + length - size, PAGE_SIZE)
+        if base < begin:
+            continue
+        return base
+    return None
 
 
 @dataclass
@@ -622,6 +650,7 @@ class Plan:
     reloc: Region
     allocations: list[Allocation]
     free: list[tuple[int, int]]
+    fdt_final: Region | None = None
 
 
 def plan_placement(banks: list[Region], reservations: list[Region],
@@ -630,7 +659,8 @@ def plan_placement(banks: list[Region], reservations: list[Region],
                    kernel: Arm64Image, fdt_size: int,
                    ramdisk_size: int,
                    abl_fdt: Region | None = None,
-                   ximg_limit: int | None = None) -> Plan:
+                   ximg_limit: int | None = None,
+                   fdt_pad: int = 0x3000) -> Plan:
     """Reproduce the chainload's allocator sequence and check every range."""
     ordered = validate_banks(banks)
     enabled = validate_reservations(ordered, reservations, "reserved-memory")
@@ -694,11 +724,13 @@ def plan_placement(banks: list[Region], reservations: list[Region],
             continue
         allocation.base, free = lmb_alloc(free, allocation.size, allocation.align)
         allocation.final_base = allocation.base
+        allocation.final_size = allocation.size
 
     # board_late_init() publishes ${loadaddr} and ${kernel_addr_r} as the same
     # address. Treating it as a second allocation overstates free memory.
     sequence[1].base = sequence[0].base
     sequence[1].final_base = sequence[0].base
+    sequence[1].final_size = sequence[0].size
 
     kernel_buf = sequence[1]
     fdt_buf = sequence[6]
@@ -747,7 +779,37 @@ def plan_placement(banks: list[Region], reservations: list[Region],
                 and region.overlaps(initrd)):
             raise ContractError(f"{allocation.name} {region} overlaps ABL initrd {initrd}")
 
-    return Plan(ordered, enabled, reloc, sequence, free)
+    # boot_prep_linux() -> boot_relocate_fdt() moves the DTB out of fdt_addr_r
+    # into the highest free block below bootm_low + bootm_mapsize, padded by
+    # CONFIG_SYS_FDT_PAD. The address handed to Linux is that copy, so it is
+    # the placement that actually matters.
+    bootm_low = ordered[0].base
+    mapsize = ram_top - bootm_low
+    of_len = align_up(fdt_size + fdt_pad, PAGE_SIZE)
+    fdt_final: Region | None = None
+    for bank in ordered:
+        usable = min(bank.end, bootm_low + mapsize)
+        base = lmb_alloc_max(free, usable, of_len)
+        if base is not None:
+            fdt_final = Region("linux-dtb", base, of_len)
+            break
+        # U-Boot reduces the remaining map size after a failed bank.
+        mapsize -= usable - max(bank.base, bootm_low)
+        if mapsize <= 0:
+            break
+    if fdt_final is None:
+        raise ContractError(
+            f"boot_relocate_fdt cannot place {of_len:#x} bytes for the DTB")
+    check_contained(fdt_final, ordered, "relocated DTB")
+    check_no_overlap(fdt_final, enabled, "relocated DTB")
+    if initrd is not None and fdt_final.overlaps(initrd):
+        raise ContractError(f"relocated DTB {fdt_final} overlaps ABL initrd {initrd}")
+    if abl_fdt is not None and fdt_final.overlaps(abl_fdt):
+        raise ContractError(f"relocated DTB {fdt_final} overlaps ABL FDT {abl_fdt}")
+    if fdt_final.overlaps(reloc):
+        raise ContractError(f"relocated DTB {fdt_final} overlaps U-Boot relocation")
+
+    return Plan(ordered, enabled, reloc, sequence, free, fdt_final)
 
 
 # ---------------------------------------------------------------------------
@@ -756,7 +818,7 @@ def plan_placement(banks: list[Region], reservations: list[Region],
 
 def parse_uboot_config(path: Path) -> dict[str, int]:
     desired = ("CONFIG_SYS_MALLOC_LEN", "CONFIG_STACK_SIZE")
-    optional = ("CONFIG_SYS_XIMG_LEN",)
+    optional = ("CONFIG_SYS_XIMG_LEN", "CONFIG_SYS_FDT_PAD")
     values: dict[str, int] = {}
     for line in read_regular_file(path).decode("utf-8", "replace").splitlines():
         for key in desired + optional:
@@ -1023,6 +1085,7 @@ def main(argv: list[str] | None = None) -> int:
         if uboot_image is None or kernel_image is None:
             raise InputError("cannot plan without Image headers")
         ximg_limit = None
+        fdt_pad = 0x3000
         if args.uboot_reserve is not None:
             reserve = args.uboot_reserve
         elif args.uboot_config is not None:
@@ -1030,6 +1093,7 @@ def main(argv: list[str] | None = None) -> int:
             reserve = (uboot_image.image_size + config["CONFIG_SYS_MALLOC_LEN"]
                        + config["CONFIG_STACK_SIZE"] + (8 << 20))
             ximg_limit = config.get("CONFIG_SYS_XIMG_LEN")
+            fdt_pad = config.get("CONFIG_SYS_FDT_PAD", fdt_pad)
         else:
             raise InputError("pass --uboot-config or --uboot-reserve")
         abl_fdt_region = None
@@ -1042,9 +1106,11 @@ def main(argv: list[str] | None = None) -> int:
             ordered, reservations, initrd, splash, reserve,
             len(inputs["fit"]), kernel_image,
             len(inputs["payload_dtb"]), len(inputs["initramfs"]),
-            abl_fdt=abl_fdt_region, ximg_limit=ximg_limit)
+            abl_fdt=abl_fdt_region, ximg_limit=ximg_limit, fdt_pad=fdt_pad)
         detail = (f"reloc {plan.reloc}; " +
                   ", ".join(f"{a.name}={a.region.base:#x}" for a in plan.allocations))
+        if plan.fdt_final is not None:
+            detail += f"; DTB handed to Linux at {plan.fdt_final.base:#x}"
         if abl_fdt_region is None:
             if not args.runtime_reloc_guard:
                 raise InputError(

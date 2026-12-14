@@ -230,6 +230,26 @@ class AllocationTests(unittest.TestCase):
         with self.assertRaisesRegex(mc.ContractError, "SYS_XIMG_LEN"):
             self.plan(ximg_limit=0x800)
 
+    def test_dtb_is_relocated_to_the_top_of_the_bootm_map(self):
+        plan = self.plan()
+        # The extracted payload DTB is only the source; boot_relocate_fdt()
+        # hands Linux a padded, 4K-aligned copy from the highest free block.
+        self.assertNotEqual(plan.fdt_final.base, plan.allocations[6].base,
+                            "the extracted DTB is only the relocation source")
+        self.assertEqual(plan.fdt_final.size, 0x4000,
+                         "fdt_size + CONFIG_SYS_FDT_PAD, 4K aligned")
+        self.assertLess(plan.fdt_final.base, plan.reloc.base)
+        for allocation in plan.allocations:
+            self.assertFalse(plan.fdt_final.overlaps(allocation.region))
+
+    def test_dtb_relocation_searches_below_carveouts(self):
+        # A 1 MiB free gap at the top of the bank, with a carveout above it.
+        free = [(0x0, 0xF0000)]
+        self.assertEqual(mc.lmb_alloc_max(free, 0x100000, 0x1000), 0xEF000)
+        self.assertEqual(mc.lmb_alloc_max([(0x0, 0x100000)], 0x100000,
+                                          0x1000), 0xFF000)
+        self.assertIsNone(mc.lmb_alloc_max([(0x0, 0x1000)], 0x100000, 0x2000))
+
 
 class ImageTests(Base):
     @staticmethod

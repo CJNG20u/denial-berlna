@@ -36,8 +36,9 @@ ABL's load address for the U-Boot image and the FDT it passes in `x0`; the
 ABL initrd `0xaf2a9000` and splash `0xe1000000`. The model is not an observed
 address; see the runtime guard below.
 
-**Corrections the model forced on earlier reasoning** (both **Verified** by
-source reading of the pinned tree):
+**Corrections the model forced on earlier reasoning** (**Verified** by source
+reading of the pinned tree, except the relocation one which the QEMU log also
+shows):
 
 - `board_late_init()` publishes `loadaddr` and `kernel_addr_r` as the *same*
   address (the `CONFIG_FASTBOOT` override branch reuses `addr`, and fastboot is
@@ -46,14 +47,25 @@ source reading of the pinned tree):
 - `imxtract kernel-1` gunzips to `kernel_comp_addr_r` with
   `CONFIG_SYS_XIMG_LEN` as the output limit, so the uncompressed
   `image_size`, not the compressed FIT data, is what must fit.
+- The DTB handed to Linux is not the `fdt_addr_r` copy. `boot_prep_linux()`
+  calls `boot_relocate_fdt()`, which pads the blob by `CONFIG_SYS_FDT_PAD`
+  and moves it to the highest free block below `bootm_low + bootm_mapsize`.
+  The QEMU log confirms the second copy (`Loading Device Tree to 0xbd488000`
+  after extracting to `0x5c000000`). On the captured map the model puts it at
+  `0xb96dd000`, at the top of bank 0 and below the ABL initrd. The contract
+  now checks that final region, not just the extraction buffer.
+- A model bug of its own: `Allocation.region` used `final_size or 0`, so every
+  allocated region had size 0 and the containment checks were vacuous. Sizes
+  are now carried through, which is what makes the DTB-relocation and overlap
+  assertions meaningful.
 
-**Added `tests/test-memory-contract.py`** — 24 tests: malformed FDT,
+**Added `tests/test-memory-contract.py`** — 26 tests: malformed FDT,
 unsorted banks, overlapping/zero/overflowing/misaligned banks, more than 24
 banks, sub-page carveouts, missing initrd endpoints, coverage gaps, insufficient
 contiguous memory, `kernel_addr_r` aliasing, kernel escaping its buffer,
 relocation overlap with the initrd, reservation overlap with the initrd, FIT
-hash corruption, truncation and out-of-blob extents, arm64 header rejection,
-symlink/FIFO//dev/null refusal, and an artifact integration class that builds a
+hash corruption, truncation and out-of-blob extents, DTB relocation, arm64
+header rejection, symlink/FIFO//dev/null refusal, and an artifact integration class that builds a
 synthetic ABL FDT from the reviewed carveout table and runs the CLI against the
 real built images (`OUT_DIR`).
 

@@ -54,8 +54,10 @@ From the live ABL FDT (banks are stored unsorted; U-Boot sorts them):
 U-Boot relocates below `ram_top = 0x280000000`. With
 `CONFIG_SYS_MALLOC_LEN=0x10000000`, `CONFIG_STACK_SIZE=0x1000000`, the U-Boot
 `image_size` and 8 MiB of slack, the model places the window at
-`0x26e5d84a0+0x11a27b60`. This is a **model**, not an observed address; the
-runtime guard below is what protects hardware.
+`0x26e5d84a0+0x11a27b60`, the payload buffers at `0x258800000`-`0x266400000`,
+and the relocated DTB handed to Linux at `0xb96dd000` (top of bank 0, below the
+ABL initrd). These are **model** addresses, not observed ones; the runtime
+guard below is what protects hardware.
 
 ## Contract rules
 
@@ -80,6 +82,11 @@ of these is false:
    uncompressed kernel `image_size` stays under `CONFIG_SYS_XIMG_LEN` (the
    `imxtract` gunzip limit), and `booti`'s `text_offset`/flags placement cannot
    move the kernel outside `kernel_addr_r` or over a live buffer.
+7. The DTB handed to Linux is not the extracted copy: `boot_prep_linux()` calls
+   `boot_relocate_fdt()`, which pads the blob by `CONFIG_SYS_FDT_PAD` and moves
+   it to the highest free block below `bootm_low + bootm_mapsize`. That final
+   region must stay in a bank and avoid every carveout, ABL's region and the
+   U-Boot relocation window.
 7. The U-Boot control DTB has an empty `/memory` (so the ABL map wins) and
    reserves every ABL carveout; the payload DTB reserves them too and its
    `/memory` is empty or exactly matches the ABL map.
@@ -143,10 +150,11 @@ The command above returns `GUARDED` on the captured layout. Supplying
 `--abl-fdt-address` turns the unknown into a static check; an address inside the
 modeled window returns `FAIL`.
 
-The regression suite is `tests/test-memory-contract.py` (22 tests: parser,
-banks, carveouts, LMB allocation, kernel placement, FIT hashes/extents, input
-safety, and an integration run against built artifacts with a synthetic ABL map
-derived from the reviewed carveout table). `scripts/validate-chainload.sh` runs
+The regression suite is `tests/test-memory-contract.py` (26 tests: parser,
+banks, carveouts, LMB allocation, `loadaddr`/`kernel_addr_r` aliasing, kernel
+placement, DTB relocation, FIT hashes/extents, input safety, and an integration
+run against built artifacts with a synthetic ABL map derived from the reviewed
+carveout table). `scripts/validate-chainload.sh` runs
 it with `OUT_DIR` after packaging.
 
 ## What is still not proven
