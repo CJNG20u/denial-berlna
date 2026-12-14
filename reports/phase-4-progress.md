@@ -38,3 +38,14 @@
 - **Verified against the pre-existing host capture.** Three ABL memory banks do not overlap. The captured initrd lies entirely within one bank and outside all 26 recorded fixed carveouts. The captured splash range is in RAM and disjoint from that initrd. This describes the captured Android boot only.
 - **Review gate.** Host development is GO. Recovery, temporary hardware boot, persistent install and Denial Mobile deployment are NO-GO. Bootloader relocation and realistic allocation failure recovery remain unverified. Exact stock active boot, a trusted restore set and current device rollback evidence are missing.
 - **Resume without rebuilding.** Inspect the linked workflow and the private scratch artifacts before scheduling another build. The next useful work is a host-testable ABL placement contract, ABL failure-mode review, and trustworthy recovery artifact provenance. Obtain human review and explicit written owner approval before leaving the gate.
+
+## Phase 4.5 handoff
+
+Phase 4.5 continues in [`phase-4.5-progress.md`](phase-4.5-progress.md): a
+fail-closed placement contract (`scripts/firmware/memory_contract.py`), the
+relocation/memory-map hardening in bootloader patch `0004`, 24 new contract
+tests, and a re-check of official recovery channels. Host development remains
+**GO**. ABL placement verification is **GUARDED host-side** (the ABL load
+address is runtime-guarded, not statically known). Recovery, temporary hardware
+boot, persistent install and Denial Mobile integration remain **NO-GO**; the
+first-boot review gate is unchanged and no device operation is authorized.
