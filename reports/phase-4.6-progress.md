@@ -43,7 +43,8 @@ is not interpreted here.
 | Super sparse set | 15 chunks, all declare the GPT `super` size 15,854,469,120 B; chunk numbers contiguous; no overlapping extents |
 | Logical partition metadata | geometry and both table checksums valid; A/B virtual partitions as expected |
 | GPT container | 6 LUN tables, 75 partitions; the sizes of every partition that is also in the device backup match it (`boot` 96 MiB, `vendor_boot` 96 MiB, `dtbo` 24 MiB, `abl` 1 MiB, `xbl` 5 MiB, …) |
-| Bootloader container | `SINGLE_N_LONELY` with recipe and 14 boot-chain payloads (`tz`, `hyp`, `devcfg`, `keymaster`, `storsec`, `uefisecapp`, `prov`, `abl`, `aop`, `qupfw`, `cpucp`, `shrm`, `xbl_config`, `xbl`) |
+| Bootloader container | `SINGLE_N_LONELY` with recipe and 14 boot-chain payloads (`tz`, `hyp`, `devcfg`, `keymaster`, `storsec`, `uefisecapp`, `prov`, `abl`, `aop`, `qupfw`, `cpucp`, `shrm`, `xbl_config`, `xbl`), every payload inside its GPT slot |
+| Image sizes | `boot`, `vendor_boot`, `dtbo`, both vbmeta images, `radio`, DSP, Bluetooth and logo all fit their GPT partitions |
 
 **Not verified:** the Qualcomm/Motorola HAB signature over the boot-chain images.
 That needs the OEM root CA, which is not available offline. The package's

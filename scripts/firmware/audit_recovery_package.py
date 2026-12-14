@@ -708,9 +708,37 @@ def audit(pkg: Path, verify_super: bool, device: Path | None) -> Report:
         missing = [f["filename"] for f in info["flashes"] if f["size"] is None]
         if missing:
             raise AuditError("bootloader payloads missing: " + ", ".join(missing))
-        return f"{len(info['flashes'])} boot-chain partitions"
+        table = parse_gpt_container(pkg / "gpt.bin")["sizes"]
+        for flash in info["flashes"]:
+            partition = f"{flash['partition']}_a"
+            if partition in table and flash["size"] > table[partition]:
+                raise AuditError(
+                    f"{flash['filename']} ({flash['size']:,}) exceeds {partition} "
+                    f"({table[partition]:,})")
+        return f"{len(info['flashes'])} boot-chain partitions fit their GPT slots"
 
     report.check("bootloader container", bootloader)
+
+    def image_sizes():
+        table = parse_gpt_container(pkg / "gpt.bin")["sizes"]
+        mapping = {
+            "boot.img": "boot_a", "vendor_boot.img": "vendor_boot_a",
+            "dtbo.img": "dtbo_a", "vbmeta.img": "vbmeta_a",
+            "vbmeta_system.img": "vbmeta_system_a", "radio.img": "modem_a",
+            "dspso.bin": "dsp_a", "BTFM.bin": "bluetooth_a",
+            "logo.bin": "logo_a",
+        }
+        for filename, partition in mapping.items():
+            path = pkg / filename
+            size = path.stat().st_size
+            if partition not in table:
+                raise AuditError(f"{partition}: not in the GPT")
+            if size > table[partition]:
+                raise AuditError(f"{filename} ({size:,}) exceeds {partition} "
+                                 f"({table[partition]:,})")
+        return f"{len(mapping)} images fit their partitions"
+
+    report.check("image sizes", image_sizes)
 
     def super_chunks():
         files = sparse_files(pkg)
