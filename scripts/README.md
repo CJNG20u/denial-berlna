@@ -16,7 +16,8 @@ device operations.
 
 Tests live in `tests/`; `tests/test-memory-contract.py` covers the placement
 contract, `tests/test-recovery-audit.py` the package audit parsers,
-`tests/test-stock-image.py` the stock-image matcher and
+`tests/test-stock-image.py` the stock-image matcher,
+`tests/test-berlna-diag.py` the Phase 5F beacon state/band geometry and
 `tests/phase4-regressions.py` the other release gates.
 
 Read-only data collection commands are listed in `docs/hardware-audit.md` §8. Store output outside the repo.

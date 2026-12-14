@@ -138,7 +138,8 @@ class RegressionTests(unittest.TestCase):
     def test_bootloader_patches_have_portable_headers(self):
         """git apply rejects the i/ w/ prefixes some diff tools emit."""
         patches = sorted((ROOT / "bootloader/patches").glob("[0-9]*.patch"))
-        self.assertGreaterEqual(len(patches), 4, "expected patch series 0001-0004")
+        patches += sorted((ROOT / "bootloader/patches/diag").glob("[0-9]*.patch"))
+        self.assertGreaterEqual(len(patches), 5, "expected patch series 0001-0005 plus diag patch 0006")
         for patch in patches:
             text = patch.read_text()
             for number, line in enumerate(text.splitlines(), 1):
@@ -174,6 +175,23 @@ class RegressionTests(unittest.TestCase):
         patch = (ROOT / "bootloader/patches/"
                  "0004-mach-snapdragon-fail-closed-memory-map-and-relocation.patch")
         self.assertNotIn("qcom_reserve_abl_carveouts", patch.read_text())
+
+    def test_phase5f_diag_patch_is_separate_from_production(self):
+        """Phase 5F beacons stay in a diag-only patch and keep state codes valid."""
+        diag = sorted((ROOT / "bootloader/patches/diag").glob("[0-9]*.patch"))
+        self.assertTrue(diag, "missing diag-only patch series")
+        text = "\n".join(p.read_text() for p in diag)
+        for fragment in ("berlna_diag_state", "berlna_diag_fatal",
+                         "BERLNA_DIAG_FATAL_GUARD_OVERLAP_INITRD",
+                         "BERLNA_DIAG_STATE_MAIN_LOOP",
+                         "lists_bind_fdt", "cmd_db_bind"):
+            with self.subTest(fragment=fragment):
+                self.assertIn(fragment, text)
+        build = (ROOT / "scripts/build-bootloader.sh").read_text()
+        self.assertIn('apply_diag_patches', build)
+        self.assertIn('revert_diag_patches', build)
+        self.assertNotIn('bootloader/patches/diag', "\n".join(
+            p.read_text() for p in (ROOT / "bootloader/patches").glob("[0-9]*.patch")))
 
     def test_chainload_config_never_enables_storage(self):
         """The repo-owned fragment must not add storage or an env store.

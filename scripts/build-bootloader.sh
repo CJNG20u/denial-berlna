@@ -42,10 +42,46 @@ for p in "$REPO_ROOT"/bootloader/patches/*.patch; do
 	git -C "$UB_SRC" apply --check "$p" || die "patch does not apply: $p"
 	git -C "$UB_SRC" apply "$p"
 done
-# Repo-owned board helper (host-tested; copied next to board.c like the env).
+# Repo-owned helpers (host-tested; copied into the U-Boot tree like the env).
 cp "$REPO_ROOT/bootloader/include/berlna_fb.h" "$UB_SRC/arch/arm/mach-snapdragon/berlna_fb.h"
+cp "$REPO_ROOT/bootloader/include/berlna_diag.h" "$UB_SRC/include/berlna_diag.h"
 # No SCM suffix in the version string, so the build is reproducible.
 : > "$UB_SRC/.scmversion"
+
+diag_patches_applied=0
+apply_diag_patches() {
+	shopt -s nullglob
+	local p
+	for p in "$REPO_ROOT"/bootloader/patches/diag/*.patch; do
+		log "  diag patch $(basename "$p")"
+		git -C "$UB_SRC" apply --check "$p" || die "diag patch does not apply: $p"
+		git -C "$UB_SRC" apply "$p"
+	done
+	for p in "$REPO_ROOT"/bootloader/patches/diag/*.patch; do
+		git -C "$UB_SRC" apply --reverse --check "$p" \
+			|| die "diag patch did not apply cleanly: $p"
+	done
+	diag_patches_applied=1
+}
+revert_diag_patches() {
+	shopt -s nullglob
+	local p
+	for p in $(printf '%s\n' "$REPO_ROOT"/bootloader/patches/diag/*.patch | sort -r); do
+		log "  revert diag patch $(basename "$p")"
+		git -C "$UB_SRC" apply -R "$p" || die "diag patch does not revert: $p"
+	done
+	diag_patches_applied=0
+	for p in "$REPO_ROOT"/bootloader/patches/diag/*.patch; do
+		git -C "$UB_SRC" apply --check "$p" \
+			|| die "diag patches left changes behind: $p"
+	done
+}
+cleanup_diag_patches() {
+	if [[ "${diag_patches_applied:-0}" == 1 ]]; then
+		revert_diag_patches || true
+	fi
+}
+trap cleanup_diag_patches EXIT
 
 UMAKE=(make -C "$UB_SRC" CROSS_COMPILE=aarch64-linux-gnu- -j"$JOBS")
 
@@ -129,9 +165,11 @@ for t in "${targets[@]}"; do
 		finish_berlna_variant berlna
 		;;
 	berlna-diag)
+		apply_diag_patches
 		build_variant berlna-diag qcom_defconfig "$REPO_ROOT/bootloader/configs/berlna.config" \
 			"$REPO_ROOT/bootloader/configs/denial-berlna-diag.env" "$DTB" \
 			"$REPO_ROOT/bootloader/configs/berlna-diag.config"
+		revert_diag_patches
 		finish_berlna_variant berlna-diag
 		;;
 	qemu)
@@ -178,6 +216,10 @@ done
 	printf 'cross_gcc=%s\n' "${version%%$'\n'*}"
 	echo "control_dtb=$DTB_NAME.dtb sha256=$(sha256sum "$DTB" | cut -d' ' -f1)"
 	echo "berlna_fb_header=$(sha256sum "$REPO_ROOT/bootloader/include/berlna_fb.h" | cut -d' ' -f1)"
+	echo "berlna_diag_header=$(sha256sum "$REPO_ROOT/bootloader/include/berlna_diag.h" | cut -d' ' -f1)"
+	if compgen -G "$REPO_ROOT/bootloader/patches/diag/*.patch" >/dev/null; then
+		echo "diag_patches=$(cd "$REPO_ROOT/bootloader/patches/diag" && sha256sum *.patch | sha256sum | cut -d' ' -f1)"
+	fi
 	echo "SOURCE_DATE_EPOCH=$SOURCE_DATE_EPOCH"
 	if [[ -f "$OUT_DIR/uboot-berlna/u-boot.bin" ]]; then
 		version=$(strings "$OUT_DIR/uboot-berlna/u-boot.bin" | awk '/^U-Boot 20/ && !found {print; found=1}')

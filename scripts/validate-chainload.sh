@@ -185,8 +185,16 @@ hdr "STRUCTURAL: diagnostic beacon variant (UNSAFE, inspection only)"
 DIAG_CFG="$ART/config-u-boot-berlna-diag"
 DIAG_UBO="$OUT_DIR/uboot-berlna-diag"
 DIAG_UBIN="$ART/u-boot-berlna-diag.bin"
-DIAG_PKG="$OUT_DIR/UNSAFE-chainload-diag"
-if [[ -f "$DIAG_CFG" && -f "$DIAG_UBIN" && -f "$DIAG_UBO/u-boot" && -f "$DIAG_PKG/chainload-diag-UNSAFE.img" ]]; then
+DIAG_PKG="$OUT_DIR/UNSAFE-chainload-diag-5f"
+LEGACY5E_IMG="$OUT_DIR/UNSAFE-chainload-diag/chainload-diag-UNSAFE.img"
+if [[ -f "$LEGACY5E_IMG" ]]; then
+	[[ "$(sha256sum "$LEGACY5E_IMG" | cut -d' ' -f1)" == 9bf87b079063f9aea9290a6adb7ca147ed69fb3121a7b526b29920d15a27005e ]] \
+		&& ok "preserved Phase 5E diagnostic image hash unchanged" \
+		|| bad "preserved Phase 5E diagnostic image was modified"
+else
+	echo "note  preserved Phase 5E image not present in this workspace" >> "$SUM"
+fi
+if [[ -f "$DIAG_CFG" && -f "$DIAG_UBIN" && -f "$DIAG_UBO/u-boot" && -f "$DIAG_PKG/chainload-diag-5f-UNSAFE.img" ]]; then
 	for want in CONFIG_BERLNA_DIAG=y CONFIG_CLK_STUB=y CONFIG_USB_FUNCTION_ACM=y \
 	            CONFIG_USB_GADGET=y CONFIG_CLK_QCOM_SC7280=y CONFIG_ENV_IS_NOWHERE=y \
 	            CONFIG_POSITION_INDEPENDENT=y CONFIG_LINUX_KERNEL_IMAGE_HEADER=y; do
@@ -213,8 +221,20 @@ if [[ -f "$DIAG_CFG" && -f "$DIAG_UBIN" && -f "$DIAG_UBO/u-boot" && -f "$DIAG_PK
 		ok "production command table does not contain berlna_stage"
 	fi
 	grep -aqF 'BERLNA-DIAG: stage 1 rc=' "$DIAG_UBIN" && grep -aqF 'berlna_stage' "$DIAG_UBIN" \
-		&& ok "diagnostic U-Boot contains the beacon command and early-stage result" \
+		&& grep -aqF 'BERLNA-DIAG: fatal %u' "$DIAG_UBIN" \
+		&& grep -aqF 'BERLNA-DIAG: state %u' "$DIAG_UBIN" \
+		&& ok "diagnostic U-Boot contains the stage command, early-stage result and Phase 5F state/fatal beacons" \
 		|| bad "diagnostic U-Boot is missing beacon code"
+	if aarch64-linux-gnu-nm "$DIAG_UBO/u-boot" | awk '/_u_boot_list_2_evspy_info_2_EVT_MAIN_LOOP_3_berlna_diag_evt_main_loop$/ { found = 1 } END { exit !found }'; then
+		ok "diagnostic U-Boot registers the Phase 5F main-loop event beacon"
+	else
+		bad "diagnostic U-Boot is missing the Phase 5F main-loop event beacon"
+	fi
+	if aarch64-linux-gnu-nm "$DIAG_UBO/u-boot" | awk '/ [Tt] berlna_diag_fatal$/ { found = 1 } END { exit !found }'; then
+		ok "diagnostic U-Boot contains the fatal-beacon writer"
+	else
+		bad "diagnostic U-Boot is missing the fatal-beacon writer"
+	fi
 	grep -aqF 'BERLNA-DIAG: stage 1 rc=' "$UBIN" \
 		&& bad "production U-Boot unexpectedly contains beacon code" \
 		|| ok "production U-Boot does not contain diagnostic beacon code"
@@ -258,10 +278,10 @@ EOF
 	cmp -s "$OUT_DIR/chainload-validate/u-boot-berlna-diag-control.dtb" "$DTB" \
 		&& ok "diag control DTB embedded in U-Boot == validated kernel DTB" \
 		|| bad "diag embedded control DTB differs"
-	python3 -I -S "$REPO_ROOT/tests/check-bootimg-v3.py" boot "$DIAG_PKG/chainload-diag-UNSAFE.img" \
+	python3 -I -S "$REPO_ROOT/tests/check-bootimg-v3.py" boot "$DIAG_PKG/chainload-diag-5f-UNSAFE.img" \
 		"$DIAG_UBIN" "$DIAG_PKG/payload.itb" | tee -a "$SUM"
 	DU=$(mktemp -d)
-	run_bootimg_tool unpack_bootimg --boot_img "$DIAG_PKG/chainload-diag-UNSAFE.img" --out "$DU" > "$DU/info.txt"
+	run_bootimg_tool unpack_bootimg --boot_img "$DIAG_PKG/chainload-diag-5f-UNSAFE.img" --out "$DU" > "$DU/info.txt"
 	grep -q 'boot image header version: 3' "$DU/info.txt" && ok "diag boot image header v3" || bad "diag header not v3"
 	cmp -s "$DU/kernel" "$DIAG_UBIN" && ok "diag kernel slot == u-boot-berlna-diag.bin" || bad "diag kernel slot mismatch"
 	cmp -s "$DU/ramdisk" "$DIAG_PKG/payload.itb" && ok "diag ramdisk slot == payload.itb (FIT)" || bad "diag ramdisk slot mismatch"
@@ -273,7 +293,21 @@ EOF
 	else
 		bad "framebuffer range helper host tests failed (see $LOGS/berlna-fb-test.txt)"
 	fi
-	echo "diag image sha256: $(sha256sum "$DIAG_PKG/chainload-diag-UNSAFE.img" | cut -d' ' -f1)" >> "$SUM"
+	if python3 -I -B "$REPO_ROOT/tests/test-berlna-diag.py" > "$LOGS/berlna-diag-test.txt" 2>&1; then
+		ok "diagnostic state code and framebuffer geometry host tests passed"
+	else
+		bad "diagnostic state code and framebuffer geometry host tests failed (see $LOGS/berlna-diag-test.txt)"
+	fi
+	fbnode="/chosen/framebuffer@e1000000"
+	if [[ "$(fdtget -t s "$DTB" "$fbnode" format 2>/dev/null)" == a8r8g8b8 && \
+	      "$(fdtget -t u "$DTB" "$fbnode" width 2>/dev/null)" == 1080 && \
+	      "$(fdtget -t u "$DTB" "$fbnode" height 2>/dev/null)" == 2460 && \
+	      "$(fdtget -t u "$DTB" "$fbnode" stride 2>/dev/null)" == 4320 ]]; then
+		ok "control DTB framebuffer geometry matches the Phase 5F six-band beacon (a8r8g8b8 1080x2460 stride 4320)"
+	else
+		bad "control DTB framebuffer geometry no longer matches the Phase 5F beacon constants"
+	fi
+	echo "diag image sha256: $(sha256sum "$DIAG_PKG/chainload-diag-5f-UNSAFE.img" | cut -d' ' -f1)" >> "$SUM"
 else
 	bad "diagnostic variant artifacts or image missing"
 fi

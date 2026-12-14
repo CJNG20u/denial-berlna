@@ -13,8 +13,11 @@
 #   scripts/package-chainload.sh --i-understand-this-is-unsafe
 #       berlna boot image. UNREVIEWED; NOT approved for fastboot boot.
 #   scripts/package-chainload.sh --i-understand-this-is-unsafe-diag
-#       Diagnostic-beacon variant in UNSAFE-chainload-diag/. Also UNREVIEWED
-#       and NOT approved for fastboot boot.
+#       Legacy Phase 5E diagnostic image path in UNSAFE-chainload-diag/.
+#       Also UNREVIEWED and NOT approved for fastboot boot.
+#   scripts/package-chainload.sh --i-understand-this-is-unsafe-diag-5f
+#       Phase 5F granular state-beacon variant in UNSAFE-chainload-diag-5f/.
+#       Keeps the pinned Phase 5E image untouched. UNREVIEWED; NOT approved.
 #
 # ┌──────────────────────────────────────────────────────────────────────────┐
 # │ The berlna output is for HOST-SIDE INSPECTION ONLY. Running it on the    │
@@ -29,6 +32,9 @@ need sha256sum fdtput fdtget cmp dtc python3 gzip realpath
 
 MODE="${1:-}"
 OUT_DIR=$(realpath -m "$OUT_DIR")
+if [[ "$MODE" == "--i-understand-this-is-unsafe-diag" ]]; then
+	die "the Phase 5E diagnostic image path is preserved; use --i-understand-this-is-unsafe-diag-5f"
+fi
 ART="$OUT_DIR/artifacts"
 MKIMAGE="$OUT_DIR/uboot-berlna/tools/mkimage"
 [[ -x "$MKIMAGE" ]] || MKIMAGE="$OUT_DIR/uboot-qemu/tools/mkimage"
@@ -38,7 +44,7 @@ MKIMAGE="$OUT_DIR/uboot-berlna/tools/mkimage"
 FIT_DESC="denial-berlna chainload payload v1"
 grep -qxF "berlna_desc=$FIT_DESC" "$REPO_ROOT/bootloader/configs/denial-berlna.env" \
 	|| die "FIT description out of sync with bootloader/configs/denial-berlna.env"
-if [[ "$MODE" == "--i-understand-this-is-unsafe-diag" ]]; then
+if [[ "$MODE" == "--i-understand-this-is-unsafe-diag" || "$MODE" == "--i-understand-this-is-unsafe-diag-5f" ]]; then
 	grep -qxF "berlna_desc=$FIT_DESC" "$REPO_ROOT/bootloader/configs/denial-berlna-diag.env" \
 		|| die "FIT description out of sync with bootloader/configs/denial-berlna-diag.env"
 fi
@@ -120,8 +126,8 @@ done
 case "$MODE" in
 	--qemu-test) cfg="$OUT_DIR/uboot-qemu/.config" ;;
 	--i-understand-this-is-unsafe) cfg="$ART/config-u-boot-berlna" ;;
-	--i-understand-this-is-unsafe-diag) cfg="$ART/config-u-boot-berlna-diag" ;;
-	*) die "usage: $0 --qemu-test | --i-understand-this-is-unsafe | --i-understand-this-is-unsafe-diag" ;;
+	--i-understand-this-is-unsafe-diag|--i-understand-this-is-unsafe-diag-5f) cfg="$ART/config-u-boot-berlna-diag" ;;
+	*) die "usage: $0 --qemu-test | --i-understand-this-is-unsafe | --i-understand-this-is-unsafe-diag | --i-understand-this-is-unsafe-diag-5f" ;;
 esac
 ximg_limit=$(sed -n 's/^CONFIG_SYS_XIMG_LEN=//p' "$cfg")
 [[ "$ximg_limit" =~ ^0x[0-9a-fA-F]+$ ]] || die "invalid U-Boot extraction limit"
@@ -210,8 +216,14 @@ for offset in range(0, size, 32):
 	log "emulation payload ready in $PKG"
 	;;
 
---i-understand-this-is-unsafe|--i-understand-this-is-unsafe-diag)
-	if [[ "$MODE" == *-diag ]]; then
+--i-understand-this-is-unsafe|--i-understand-this-is-unsafe-diag|--i-understand-this-is-unsafe-diag-5f)
+	if [[ "$MODE" == *-diag-5f ]]; then
+		UBIN="$ART/u-boot-berlna-diag.bin"
+		PKG="$OUT_DIR/UNSAFE-chainload-diag-5f"
+		IMG_NAME="chainload-diag-5f-UNSAFE.img"
+		BUILD_TARGET="berlna-diag"
+		VARIANT="Phase 5F granular diagnostic state beacons"
+	elif [[ "$MODE" == *-diag ]]; then
 		UBIN="$ART/u-boot-berlna-diag.bin"
 		PKG="$OUT_DIR/UNSAFE-chainload-diag"
 		IMG_NAME="chainload-diag-UNSAFE.img"

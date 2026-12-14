@@ -8,6 +8,11 @@ Strategy A: retain the installed Android and Magisk. One RAM-only boot. No
 flash, partition write, firmware upgrade, slot change, bootloader relock and no
 automatic retry.
 
+The Phase 5E diagnostic image (white Stage 1 only) was attempted by the owner
+and stopped before `bootcmd` (white screen, no green/gray stage, no USB
+enumeration). The Phase 5F image adds granular six-band state/fatal beacons so
+one further RAM-only boot can localize the stop.
+
 ## 0. Artifact identity
 
 The Phase 5C/5D production artifact is preserved unchanged:
@@ -19,22 +24,35 @@ The Phase 5C/5D production artifact is preserved unchanged:
 | SHA-256 | `ed6300fdf6d54926b5d6c650e121c9ec2ce69b6d146f4ed570978b215116bbba` |
 | Reviewed in | Phase 5C (`reports/phase-5c-final-review.md`) |
 
-The next attempt, if independently reviewed and explicitly approved, uses the
-**Phase 5E diagnostic image**. It is **UNREVIEWED and NOT AUTHORIZED**:
+The Phase 5E diagnostic image is preserved unchanged for the record:
 
 | Item | Value |
 |---|---|
-| Phase 5E diagnostic image | `$OUT_DIR/UNSAFE-chainload-diag/chainload-diag-UNSAFE.img` (private, outside the repo) |
+| Phase 5E diagnostic image (preserved) | `$OUT_DIR/UNSAFE-chainload-diag/chainload-diag-UNSAFE.img` (private, outside the repo) |
 | Size | 19,456,000 bytes |
 | SHA-256 | `9bf87b079063f9aea9290a6adb7ca147ed69fb3121a7b526b29920d15a27005e` |
+| Phase 5E diagnostic U-Boot (private copy) | `$OUT_DIR/preserved-phase5e/u-boot-berlna-diag-5e.bin`, SHA-256 `289dc0f8767e6d1950d93ae83f370c1a8d6bf741e5d60b7b940ac335ae385026` |
+| Status | Attempted by the owner; white Stage 1, stopped before `bootcmd`; root cause not yet proven |
+
+The next attempt, if independently reviewed and explicitly approved, uses the
+**Phase 5F diagnostic image**. It is **UNREVIEWED and NOT AUTHORIZED**:
+
+| Item | Value |
+|---|---|
+| Phase 5F diagnostic image | `$OUT_DIR/UNSAFE-chainload-diag-5f/chainload-diag-5f-UNSAFE.img` (private, outside the repo) |
+| Size | 19,456,000 bytes |
+| SHA-256 | `ac60974ddef0314bd3bb844526e6391bb2897a203162e2c96c2bc949adc82457` |
 | Payload FIT | identical to the Phase 5C payload FIT (`6d10bfa1…f498`) |
-| U-Boot diagnostic binary | `$OUT_DIR/artifacts/u-boot-berlna-diag.bin`, SHA-256 `289dc0f8767e6d1950d93ae83f370c1a8d6bf741e5d60b7b940ac335ae385026` |
+| U-Boot diagnostic binary | `$OUT_DIR/artifacts/u-boot-berlna-diag.bin`, SHA-256 `21c2a638014735a63d1b727a2cf31185f5fa21556375ac493f59d009d2e5b459` |
 | Status | Host-side validation passed; independent review and explicit owner approval still required |
 
-The diagnostic image keeps the same kernel, DTB, initramfs and storage/memory
-safety gates. It changes only the U-Boot kernel slot: it adds framebuffer stage
-beacons, early USB ACM output, and a 10 s bounded USB-console wait so a USB
-failure cannot prevent the rest of the diagnostics.
+The Phase 5F diagnostic image keeps the same kernel, DTB, initramfs and
+storage/memory safety gates. It changes only the U-Boot kernel slot: the
+diagnostic-only build adds six-band black/white state/fatal beacons around the
+relocation guards, MMU setup, driver-model bind/probe, board init and LMB
+reservations, plus fatal beacons on specific guard, reservation, bind and
+`cmd-db` failures. Production U-Boot and the production image are unchanged.
+See [Phase 5F progress](../reports/phase-5f-progress.md) for the complete map.
 
 ## 1. Preconditions (all must hold before OP-1)
 
@@ -71,8 +89,9 @@ it, run the logger with `sudo` (the log file will be root-owned; `sudo chown
 ```fish
 cd <repo>
 set -gx OUT_DIR (dirname (git rev-parse --show-toplevel))/denial-berlna-out
-sha256sum $OUT_DIR/UNSAFE-chainload-diag/chainload-diag-UNSAFE.img
+sha256sum $OUT_DIR/UNSAFE-chainload-diag-5f/chainload-diag-5f-UNSAFE.img
 sha256sum $OUT_DIR/UNSAFE-chainload/chainload-boot-UNSAFE.img
+sha256sum $OUT_DIR/UNSAFE-chainload-diag/chainload-diag-UNSAFE.img
 systemctl is-active ModemManager
 id -nG | grep -w uucp
 mkdir -p "$HOME/denial-berlna-logs"
@@ -87,8 +106,9 @@ python3 -I -B scripts/host/acm-log.py --log $LOG --reconnect --forward-stdin
 ```bash
 cd <repo>
 export OUT_DIR="$(dirname "$(git rev-parse --show-toplevel)")/denial-berlna-out"
-sha256sum "$OUT_DIR/UNSAFE-chainload-diag/chainload-diag-UNSAFE.img"
+sha256sum "$OUT_DIR/UNSAFE-chainload-diag-5f/chainload-diag-5f-UNSAFE.img"
 sha256sum "$OUT_DIR/UNSAFE-chainload/chainload-boot-UNSAFE.img"
+sha256sum "$OUT_DIR/UNSAFE-chainload-diag/chainload-diag-UNSAFE.img"
 systemctl is-active ModemManager
 id -nG | grep -qw uucp
 mkdir -p "$HOME/denial-berlna-logs"
@@ -98,8 +118,9 @@ python3 -I -B scripts/host/acm-log.py --log "$LOG" --reconnect --forward-stdin
 # sudo python3 -I -B scripts/host/acm-log.py --log "$LOG" --reconnect --forward-stdin
 ```
 
-Expected: the two hash lines (`9bf87b07…005e` for the diagnostic image,
-`ed6300fd…bbba` for the preserved production image), `inactive`, a `uucp`
+Expected: the three hash lines (`ac60974d…2457` for the Phase 5F diagnostic
+image, `ed6300fd…bbba` for the preserved production image, `9bf87b07…005e`
+for the preserved Phase 5E image), `inactive`, a `uucp`
 line, then the logger waits for a `/dev/ttyACM*`. It timestamps every line,
 records the USB identity of each stage, follows the gadget across the
 U-Boot → Linux handover, and logs typed input as `>>>` lines. It occupies this
@@ -161,13 +182,13 @@ nothing appears within 30 s, check the cable/driver and stop.
 **fish**
 
 ```fish
-fastboot boot $OUT_DIR/UNSAFE-chainload-diag/chainload-diag-UNSAFE.img
+fastboot boot $OUT_DIR/UNSAFE-chainload-diag-5f/chainload-diag-5f-UNSAFE.img
 ```
 
 **bash**
 
 ```bash
-fastboot boot "$OUT_DIR/UNSAFE-chainload-diag/chainload-diag-UNSAFE.img"
+fastboot boot "$OUT_DIR/UNSAFE-chainload-diag-5f/chainload-diag-5f-UNSAFE.img"
 ```
 
 Expected output, in order:
@@ -183,23 +204,73 @@ then runs U-Boot and, if it succeeds, Linux. **No other fastboot command is
 part of this experiment.** If the command hangs for more than 60 s, press
 Ctrl-C, do not retry, and return to Android (§7).
 
-**Phone screen (diagnostic beacon).** The diagnostic U-Boot fills the whole
-reserved splash region with a solid stage pattern; the patterns stay solid in
-RGB565, RGB888 and BGRA:
+**Phone screen (diagnostic beacons).**
+
+Legacy solid stages (still used by `berlna_stage`):
 
 | Stage | Screen | Meaning |
 |---|---|---|
-| 1 | white | U-Boot reached `board_check_relocation`, before the relocation guards |
-| 2 | green | diagnostic `bootcmd` started, before the USB console wait |
+| 1 | solid white | U-Boot reached `board_check_relocation`, before the relocation guards |
+| 2 | solid green | diagnostic `bootcmd` started, before the USB console wait |
 | 3 | light gray | `abl_fit` located the FIT |
 | 4 | dark gray | FIT verified and extracted, immediately before `booti` |
 
-If the screen never changes, U-Boot did not reach the first beacon (or the
-splash range validation failed; the serial console prints `BERLNA-DIAG: stage 1
-beacon skipped: <errno>` and, once the USB console is up, the replay prints
-`BERLNA-DIAG: stage 1 rc=<errno>` / `stage 2 beacon skipped: <errno>`). If USB
-does not enumerate, U-Boot drops `usbacm` after 10 s and continues; USB failure
-must not stop the beacon or the chainload.
+Phase 5F state/fatal beacons use **six horizontal bands** of the first display
+frame: 410 rows each, top-to-bottom bits 5..0, **white = 1, black = 0**.
+Record the exact six-band pattern (for example `001010`) or take a photo; do
+not guess a code. A coded band pattern means U-Boot stopped **before**
+`bootcmd`; solid green means `bootcmd` started. Codes are in
+[Phase 5F progress](../reports/phase-5f-progress.md) §4; the key localizing
+codes are:
+
+| Code | Bands | Meaning |
+|---:|---|---|
+| 1 | `000001` | relocation guards passed |
+| 2 | `000010` | `setup_bdinfo()` reached |
+| 3 | `000011` | end of `board_init_f` (`clear_bss` initcall) |
+| 4 | `000100` | `enable_caches()` entry (after relocation) |
+| 5 | `000101` | `enable_caches()` done (MMU/page tables/dcache on) |
+| 6 | `000110` | `MMU_PGPROT` done |
+| 7 | `000111` | `mem_malloc_init()` / heap clear done |
+| 8 | `001000` | entering `initr_of_live()` |
+| 9 | `001001` | `initr_of_live()` done |
+| 10 | `001010` | `dm_init_and_scan(false)` done |
+| 11 | `001011` | `initr_dm()` done (`dm_autoprobe` done) |
+| 12–13 | `001100`/`001101` | `board_init()` entry/done |
+| 14 | `001110` | `initr_lmb()` done |
+| 15 | `001111` | `serial_initialize()` done |
+| 16 | `010000` | env/cpu-secondary/settings event done |
+| 17 | `010001` | `stdio_add_devices()` done |
+| 18 | `010010` | `console_init_r()` done |
+| 19 | `010011` | boardinfo/console announce done |
+| 20 | `010100` | `board_late_init()` entry |
+| 21 | `010101` | ABL FDT/initrd reservations done |
+| 22–26 | `010110`–`011010` | loadaddr/kernel, ramdisk, kernel_comp, script, pxefile steps done |
+| 28–30 | `011100`, `011101`, `011110` | fdt_addr, overlay block, late init done |
+| 31 | `011111` | `EVT_LAST_STAGE_INIT` fired |
+| 32 | `100000` | `EVT_MAIN_LOOP` fired (before `main_loop`) |
+| 50 | `110010` | fatal: guard 1 — ABL FDT missing/invalid |
+| 51 | `110011` | fatal: guard 2 — empty relocation window |
+| 52 | `110100` | fatal: guard 3 — relocation window not in one DRAM bank |
+| 53 | `110101` | fatal: guard 4 — relocation window overlaps ABL FDT |
+| 54 | `110110` | fatal: guard 5 — relocation window overlaps ABL initrd |
+| 55 | `110111` | fatal: prevbl FDT invalid |
+| 56 | `111000` | fatal: reserve ABL FDT failed |
+| 57 | `111001` | fatal: reserve ABL initrd failed |
+| 58 | `111010` | fatal: `of_live_build()` failed |
+| 59 | `111011` | fatal: driver bind failed (generic) |
+| 60 | `111100` | fatal: cmd-db base read failed |
+| 61 | `111101` | fatal: cmd-db magic invalid |
+| 62 | `111110` | fatal: generic `dm_init_and_scan()`/`dm_autoprobe()` failure |
+
+If the screen never changes from the logo, U-Boot did not reach the first
+white beacon (or the splash validation failed). If it stays solid white, the
+white beacon was written but the Phase 5F post-guard/state beacon was not
+reached (or the band geometry did not render as bands on the panel; record the
+raw screen). If USB does not enumerate, remember U-Boot's ACM console is only
+selected once `bootcmd` starts; its absence is expected while a pre-bootcmd
+state is shown. U-Boot drops `usbacm` after 10 s if it does start and no host
+connects; USB failure must not stop the beacon or the chainload.
 
 ## 5. Observation
 
@@ -207,7 +278,7 @@ What the logger and host kernel monitor should show:
 
 | Stage | USB identity | Evidence |
 |---|---|---|
-| U-Boot diagnostic console | `18d1:4ee0` | selected at the start of `berlna_diag_boot`; `BERLNA-UBOOT: stage=...` and `BERLNA-DIAG: ...` lines. If it does not connect within 10 s, U-Boot drops it and continues |
+| U-Boot diagnostic console | `18d1:4ee0` | selected at the start of `berlna_diag_boot`, so it appears only after solid green Stage 2; `BERLNA-UBOOT: stage=...` and `BERLNA-DIAG: ...` lines. If it does not connect within 10 s, U-Boot drops it and continues |
 | Linux diagnostic gadget | `1d6b:0104` | manufacturer `denial-berlna`, product `berlna stage-1 diagnostics` |
 | Linux markers | — | history replayed on enumeration, then `SHELL-READY` |
 
@@ -347,9 +418,9 @@ survived; cross-check it with the beacon stage and the host kernel USB log.
 
 | Gate | Status |
 |---|---|
-| Image identity | Phase 5C production image preserved (`ed6300fd…bbba`); Phase 5E diagnostic image pinned (`9bf87b07…005e`), **UNREVIEWED / NOT AUTHORIZED** until independent review and owner approval |
-| Storage isolation | unchanged: no storage drivers, no mass storage, no `/dev/mem`, no `dd`; diagnostic variant keeps the same forbidden-option policy and adds only `berlna_stage` (validated splash writes) |
-| Memory safety | contract `GUARDED`; relocation guard compiled in; beacon range checks require page alignment, one DRAM bank, and disjointness from ABL FDT, initrd, control DTB and U-Boot window |
+| Image identity | Phase 5C production image preserved (`ed6300fd…bbba`); Phase 5E diagnostic image preserved (`9bf87b07…005e`); Phase 5F diagnostic image pinned (`ac60974d…2457`), **UNREVIEWED / NOT AUTHORIZED** until independent review and owner approval |
+| Storage isolation | unchanged: no storage drivers, no mass storage, no `/dev/mem`, no `dd`; diagnostic variants keep the same forbidden-option policy and add only `berlna_stage` and validated framebuffer beacon writes |
+| Memory safety | contract `GUARDED`; relocation guards compiled in; every beacon write re-validates the splash intersection (alignment, one DRAM bank, disjointness from ABL FDT, initrd, control DTB and U-Boot window) before writing |
 | Recovery readiness | **NO-GO** (unchanged) |
 | Owner authority | required per operation; the agent performs none |
 
@@ -361,7 +432,7 @@ choose to approve, one at a time.
 | Operation | Description | Approved (owner, date) |
 |---|---|---|
 | OP-1 | Reboot the phone into the bootloader | |
-| OP-2 | One `fastboot boot` of the Phase 5E diagnostic image (after independent review) | |
+| OP-2 | One `fastboot boot` of the Phase 5F diagnostic image (after independent review) | |
 | OP-3 | Return to Android (reset / reboot / forced restart) | |
 | OP-4 | Read-only ADB verification after the experiment | |
 | OP-5 | Read-only root inspection of `/sys/fs/pstore` (and `/data/vendor/dontpanic` if present) | |

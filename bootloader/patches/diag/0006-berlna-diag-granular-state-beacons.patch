@@ -1,0 +1,578 @@
+diff --git a/arch/arm/mach-snapdragon/board.c b/arch/arm/mach-snapdragon/board.c
+index a7f6f771..5d6cb399 100644
+--- a/arch/arm/mach-snapdragon/board.c
++++ b/arch/arm/mach-snapdragon/board.c
+@@ -342,8 +342,10 @@ void __weak qcom_board_init(void)
+ 
+ int board_init(void)
+ {
++	berlna_diag_state(BERLNA_DIAG_STATE_BOARD_INIT_ENTRY);
+ 	show_psci_version();
+ 	qcom_board_init();
++	berlna_diag_state(BERLNA_DIAG_STATE_BOARD_INIT_DONE);
+ 	return 0;
+ }
+ 
+@@ -596,15 +598,18 @@ int board_check_relocation(void)
+ 	phys_addr_t window;
+ 	int node, len;
+ 
+-	if (qcom_boot_source != QCOM_BOOT_SOURCE_ANDROID) {
+-		return 0; } berlna_diag_early();
++	if (qcom_boot_source != QCOM_BOOT_SOURCE_ANDROID)
++		return 0;
++	berlna_diag_early();
+ 
+ 	if (!fdt || fdt_check_header(fdt)) {
++		berlna_diag_fatal(BERLNA_DIAG_FATAL_GUARD_ABL_FDT);
+ 		log_err("ABL FDT is missing or invalid before relocation\n");
+ 		return -EINVAL;
+ 	}
+ 
+ 	if (gd->ram_top <= bottom) {
++		berlna_diag_fatal(BERLNA_DIAG_FATAL_GUARD_EMPTY_WINDOW);
+ 		log_err("U-Boot relocation window is empty (%#llx..%#llx)\n",
+ 			(unsigned long long)bottom,
+ 			(unsigned long long)gd->ram_top);
+@@ -613,6 +618,7 @@ int board_check_relocation(void)
+ 	window = gd->ram_top - bottom;
+ 
+ 	if (!window || !qcom_range_in_dram(bottom, window)) {
++		berlna_diag_fatal(BERLNA_DIAG_FATAL_GUARD_OUTSIDE_BANK);
+ 		log_err("U-Boot relocation window %#llx..%#llx is not inside one DRAM bank\n",
+ 			(unsigned long long)bottom,
+ 			(unsigned long long)gd->ram_top);
+@@ -621,6 +627,7 @@ int board_check_relocation(void)
+ 
+ 	if (qcom_ranges_overlap((phys_addr_t)fdt, fdt_totalsize(fdt),
+ 				bottom, window)) {
++		berlna_diag_fatal(BERLNA_DIAG_FATAL_GUARD_OVERLAP_FDT);
+ 		log_err("U-Boot relocation window %#llx..%#llx overlaps ABL FDT at %#llx\n",
+ 			(unsigned long long)bottom,
+ 			(unsigned long long)gd->ram_top,
+@@ -641,6 +648,7 @@ int board_check_relocation(void)
+ 	}
+ 
+ 	if (s && e > s && qcom_ranges_overlap(s, e - s, bottom, window)) {
++		berlna_diag_fatal(BERLNA_DIAG_FATAL_GUARD_OVERLAP_INITRD);
+ 		log_err("U-Boot relocation window %#llx..%#llx overlaps ABL ramdisk %#llx..%#llx\n",
+ 			(unsigned long long)bottom,
+ 			(unsigned long long)gd->ram_top,
+@@ -648,6 +656,7 @@ int board_check_relocation(void)
+ 		return -EINVAL;
+ 	}
+ 
++	berlna_diag_state(BERLNA_DIAG_STATE_GUARDS_OK);
+ 	return 0;
+ }
+ 
+@@ -670,6 +679,7 @@ static int qcom_reserve_prevbl_regions(void)
+ 		return 0;
+ 
+ 	if (!fdt || fdt_check_header(fdt)) {
++		berlna_diag_fatal(BERLNA_DIAG_FATAL_PREVBL_FDT_INVALID);
+ 		log_err("ABL FDT is missing or invalid; cannot reserve it\n");
+ 		return -EINVAL;
+ 	}
+@@ -677,6 +687,7 @@ static int qcom_reserve_prevbl_regions(void)
+ 	addr = (phys_addr_t)fdt;
+ 	if (lmb_alloc_mem(LMB_MEM_ALLOC_ADDR, 0, &addr, fdt_totalsize(fdt),
+ 			  LMB_NONE)) {
++		berlna_diag_fatal(BERLNA_DIAG_FATAL_PREVBL_RESERVE_FDT);
+ 		log_err("Could not reserve ABL FDT %#llx..%#llx\n",
+ 			(unsigned long long)(phys_addr_t)fdt,
+ 			(unsigned long long)((phys_addr_t)fdt +
+@@ -700,6 +711,7 @@ static int qcom_reserve_prevbl_regions(void)
+ 
+ 	addr = s;
+ 	if (lmb_alloc_mem(LMB_MEM_ALLOC_ADDR, 0, &addr, e - s, LMB_NONE)) {
++		berlna_diag_fatal(BERLNA_DIAG_FATAL_PREVBL_RESERVE_INITRD);
+ 		log_err("Could not reserve ABL ramdisk %#llx..%#llx\n",
+ 			(unsigned long long)s, (unsigned long long)e);
+ 		return -ENOMEM;
+@@ -715,8 +727,10 @@ int board_late_init(void)
+ 	phys_addr_t fdt_addr;
+ 	struct fdt_header *fdt_blob = (struct fdt_header *)gd->fdt_blob;
+ 
++	berlna_diag_state(BERLNA_DIAG_STATE_LATE_ENTRY);
+ 	if (qcom_reserve_prevbl_regions())
+ 		return -ENOMEM;
++	berlna_diag_state(BERLNA_DIAG_STATE_PREVBL_RESERVED);
+ 
+ 	/*
+ 	 * Every address below is consumed by the boot flow. On failure there is
+@@ -728,18 +742,23 @@ int board_late_init(void)
+ 		return -ENOMEM;
+ 	if (env_set_hex("kernel_addr_r", addr))
+ 		return -ENOMEM;
++	berlna_diag_state(BERLNA_DIAG_STATE_LOADADDR_DONE);
+ 	if (!lmb_alloc(SZ_128M, &addr) ||
+ 	    env_set_hex("ramdisk_addr_r", addr))
+ 		return -ENOMEM;
++	berlna_diag_state(BERLNA_DIAG_STATE_RAMDISK_DONE);
+ 	if (!lmb_alloc(KERNEL_COMP_SIZE, &addr) ||
+ 	    env_set_hex("kernel_comp_addr_r", addr))
+ 		return -ENOMEM;
+ 	if (env_set_hex("kernel_comp_size", KERNEL_COMP_SIZE))
+ 		return -ENOMEM;
++	berlna_diag_state(BERLNA_DIAG_STATE_KERNEL_COMP_DONE);
+ 	if (!lmb_alloc(SZ_4M, &addr) || env_set_hex("scriptaddr", addr))
+ 		return -ENOMEM;
++	berlna_diag_state(BERLNA_DIAG_STATE_SCRIPTADDR_DONE);
+ 	if (!lmb_alloc(SZ_4M, &addr) || env_set_hex("pxefile_addr_r", addr))
+ 		return -ENOMEM;
++	berlna_diag_state(BERLNA_DIAG_STATE_PXEFILE_DONE);
+ 
+ 	if (IS_ENABLED(CONFIG_FASTBOOT)) {
+ 		if (!lmb_alloc(FASTBOOT_BUF_SIZE, &addr) ||
+@@ -753,17 +772,20 @@ int board_late_init(void)
+ 		 */
+ 		if (env_set_hex("loadaddr", addr))
+ 			return -ENOMEM;
++		berlna_diag_state(BERLNA_DIAG_STATE_FASTBOOT_DONE);
+ 	}
+ 
+ 	if (!lmb_alloc(SZ_2M, &fdt_addr) ||
+ 	    env_set_hex("fdt_addr_r", fdt_addr))
+ 		return -ENOMEM;
++	berlna_diag_state(BERLNA_DIAG_STATE_FDT_ADDR_DONE);
+ 
+ 	if (IS_ENABLED(CONFIG_OF_LIBFDT_OVERLAY)) {
+ 		if (!lmb_alloc(SZ_1M, &addr) ||
+ 		    env_set_hex("fdtoverlay_addr_r", addr))
+ 			return -ENOMEM;
+ 	}
++	berlna_diag_state(BERLNA_DIAG_STATE_OVERLAY_DONE);
+ 
+ 	/* By default copy U-Boots FDT, it will be used as a fallback */
+ 	memcpy((void *)fdt_addr, (void *)gd->fdt_blob,
+@@ -775,6 +797,7 @@ int board_late_init(void)
+ 	qcom_show_boot_source();
+ 	/* Configure the dfu_string for capsule updates */
+ 	qcom_configure_capsule_updates();
++	berlna_diag_state(BERLNA_DIAG_STATE_LATE_DONE);
+ 
+ 	return 0;
+ }
+@@ -922,6 +945,7 @@ void enable_caches(void)
+ 	u64 pt_size;
+ 	ulong carveout_start;
+ 
++	berlna_diag_state(BERLNA_DIAG_STATE_MMU_ENTRY);
+ 	gd->arch.tlb_fillptr = tlb_addr;
+ 
+ 	build_mem_map();
+@@ -951,17 +975,20 @@ void enable_caches(void)
+ 		debug("carveout time: %lums\n", get_timer(carveout_start));
+ 	}
+ 	dcache_enable();
++	berlna_diag_state(BERLNA_DIAG_STATE_MMU_DONE);
+ }
+ 
+ #if IS_ENABLED(CONFIG_BERLNA_DIAG)
+ #include <command.h>
+ #include <cpu_func.h>
++#include <event.h>
+ #include <linux/string.h>
+ #include <stdio.h>
+ #include <vsprintf.h>
+ #include "berlna_fb.h"
+ 
+ static int berlna_diag_early_rc = -EAGAIN;
++static unsigned int berlna_diag_fatal_code;
+ 
+ /*
+  * Locate the unique enabled "splash*" node under /reserved-memory. Both our
+@@ -1036,39 +1063,21 @@ static int berlna_fdt_initrd(const void *fdt, u64 *start, u64 *end)
+ }
+ 
+ /*
+- * Write one solid stage pattern into the intersection of ABL's live
+- * splash_region and our control DTB's splash carveout, after proving it is
+- * page-aligned, wholly inside one DRAM bank, and disjoint from ABL's FDT,
+- * the ABL initrd, our control DTB and U-Boot's relocation window.
++ * Validate the intersection of ABL's live splash_region and our control
++ * DTB's splash carveout. It must be page-aligned, 4-byte aligned, wholly
++ * inside one DRAM bank, and disjoint from ABL's FDT, the ABL initrd, our
++ * control DTB and U-Boot's relocation window. Every beacon write goes
++ * through this check first.
+  */
+-static int berlna_diag_beacon(unsigned int stage)
++static int berlna_diag_prepare(u64 *out_base, u64 *out_size)
+ {
+ 	const void *abl = (const void *)get_prev_bl_fdt_addr();
+ 	const void *ctrl = (const void *)gd->fdt_blob;
+ 	struct berlna_fb_range banks[CONFIG_NR_DRAM_BANKS];
+ 	struct berlna_fb_range avoid[4];
+-	u64 ab, as, cb, cs, base, size, ib, ie, i, words;
+-	u32 pattern;
+-	u32 *p;
++	u64 ab, as, cb, cs, base, size, ib, ie, i;
+ 	int bank_count = 0, avoid_count = 0;
+ 
+-	switch (stage) {
+-	case 1:
+-		pattern = 0xffffffff;	/* white */
+-		break;
+-	case 2:
+-		pattern = 0xff00ff00;	/* solid in RGB565/RGB888/BGRA */
+-		break;
+-	case 3:
+-		pattern = 0xaaaaaaaa;	/* light gray */
+-		break;
+-	case 4:
+-		pattern = 0x55555555;	/* dark gray */
+-		break;
+-	default:
+-		return -EINVAL;
+-	}
+-
+ 	if (qcom_boot_source != QCOM_BOOT_SOURCE_ANDROID)
+ 		return -ENODEV;
+ 	if (!abl || fdt_check_header(abl) || !ctrl || fdt_check_header(ctrl))
+@@ -1103,16 +1112,117 @@ static int berlna_diag_beacon(unsigned int stage)
+ 				avoid_count))
+ 		return -EPERM;
+ 
+-	p = (u32 *)(uintptr_t)base;
+-	words = size / sizeof(*p);
++	*out_base = base;
++	*out_size = size;
++	return 0;
++}
++
++static void berlna_diag_write_solid(u64 base, u64 size, u32 pattern)
++{
++	u64 i, words = size / sizeof(u32);
++	u32 *p = (u32 *)(uintptr_t)base;
++
+ 	for (i = 0; i < words; i++)
+ 		p[i] = pattern;
+ 	flush_dcache_range((unsigned long)base,
+ 			   (unsigned long)(base + size));
++}
+ 
++static int berlna_diag_beacon(unsigned int stage)
++{
++	u64 base, size;
++	u32 pattern;
++	int ret;
++
++	switch (stage) {
++	case 1:
++		pattern = 0xffffffff;	/* white */
++		break;
++	case 2:
++		pattern = 0xff00ff00;	/* solid in RGB565/RGB888/BGRA */
++		break;
++	case 3:
++		pattern = 0xaaaaaaaa;	/* light gray */
++		break;
++	case 4:
++		pattern = 0x55555555;	/* dark gray */
++		break;
++	default:
++		return -EINVAL;
++	}
++
++	ret = berlna_diag_prepare(&base, &size);
++	if (ret)
++		return ret;
++	berlna_diag_write_solid(base, size, pattern);
+ 	return 0;
+ }
+ 
++/*
++ * Write a six-band black/white code into the first display frame (the
++ * geometry comes from the control DTB framebuffer node and is pinned by the
++ * host tests). The frame is a subset of the already-validated intersection.
++ */
++static int berlna_diag_bands(unsigned int code)
++{
++	u64 base, size, band_words, i;
++	u32 *p;
++	unsigned int band;
++	int ret;
++
++	if (!berlna_diag_code_ok(code))
++		return -EINVAL;
++	ret = berlna_diag_prepare(&base, &size);
++	if (ret)
++		return ret;
++	if (size < BERLNA_DIAG_FRAME_BYTES)
++		return -ERANGE;
++	if ((BERLNA_DIAG_FRAME_BYTES % sizeof(u32)) ||
++	    (BERLNA_DIAG_FRAME_BYTES % BERLNA_DIAG_BANDS))
++		return -EINVAL;
++	band_words = (BERLNA_DIAG_FRAME_BYTES / sizeof(u32)) /
++		     BERLNA_DIAG_BANDS;
++	if (band_words * BERLNA_DIAG_BANDS * sizeof(u32) !=
++	    BERLNA_DIAG_FRAME_BYTES)
++		return -EINVAL;
++
++	p = (u32 *)(uintptr_t)base;
++	for (band = 0; band < BERLNA_DIAG_BANDS; band++) {
++		u32 word = berlna_diag_band_word(code, band);
++		u64 first = band * band_words;
++
++		for (i = 0; i < band_words; i++)
++			p[first + i] = word;
++	}
++	flush_dcache_range((unsigned long)base,
++			   (unsigned long)(base + BERLNA_DIAG_FRAME_BYTES));
++	return 0;
++}
++
++void berlna_diag_state(unsigned int code)
++{
++	int ret = berlna_diag_bands(code);
++
++	if (ret)
++		log_err("BERLNA-DIAG: state %u beacon skipped: %d\n",
++			code, ret);
++}
++
++void berlna_diag_fatal(unsigned int code)
++{
++	int ret;
++
++	if (berlna_diag_fatal_code)
++		return;
++	berlna_diag_fatal_code = code;
++	ret = berlna_diag_bands(code);
++	if (ret)
++		log_err("BERLNA-DIAG: fatal %u beacon skipped: %d\n",
++			code, ret);
++	else
++		log_err("BERLNA-DIAG: fatal %u\n", code);
++}
++
+ int berlna_diag_early(void)
+ {
+ 	int ret = berlna_diag_beacon(1);
+@@ -1123,6 +1233,21 @@ int berlna_diag_early(void)
+ 	return ret;
+ }
+ 
++static int berlna_diag_evt_last_stage(void)
++{
++	berlna_diag_state(BERLNA_DIAG_STATE_LAST_STAGE_INIT);
++	return 0;
++}
++
++static int berlna_diag_evt_main_loop(void)
++{
++	berlna_diag_state(BERLNA_DIAG_STATE_MAIN_LOOP);
++	return 0;
++}
++
++EVENT_SPY_SIMPLE(EVT_LAST_STAGE_INIT, berlna_diag_evt_last_stage);
++EVENT_SPY_SIMPLE(EVT_MAIN_LOOP, berlna_diag_evt_main_loop);
++
+ static int do_berlna_stage(struct cmd_tbl *cmdtp, int flag, int argc,
+ 			   char *const argv[])
+ {
+diff --git a/common/board_f.c b/common/board_f.c
+index a9349b32..965c9239 100644
+--- a/common/board_f.c
++++ b/common/board_f.c
+@@ -680,7 +680,11 @@ __weak int arch_setup_bdinfo(void)
+ 
+ int setup_bdinfo(void)
+ {
+-	return arch_setup_bdinfo();
++	int ret = arch_setup_bdinfo();
++
++	if (!ret)
++		berlna_diag_state(BERLNA_DIAG_STATE_BDINFO);
++	return ret;
+ }
+ 
+ #ifdef CONFIG_POST
+@@ -896,6 +900,7 @@ __weak int checkcpu(void)
+ 
+ __weak int clear_bss(void)
+ {
++	berlna_diag_state(BERLNA_DIAG_STATE_PRERELOC_END);
+ 	return 0;
+ }
+ 
+diff --git a/common/board_r.c b/common/board_r.c
+index a397e209..77c4dba3 100644
+--- a/common/board_r.c
++++ b/common/board_r.c
+@@ -191,6 +191,7 @@ static int initr_reloc_global_data(void)
+ 				 MMU_ATTR_RX);
+ 	}
+ 
++	berlna_diag_state(BERLNA_DIAG_STATE_PGPROT_DONE);
+ 	return 0;
+ }
+ 
+@@ -232,11 +233,13 @@ static int initr_malloc(void)
+ 	start = gd->relocaddr - TOTAL_MALLOC_LEN;
+ 	gd_set_malloc_start(start);
+ 	mem_malloc_init(start, TOTAL_MALLOC_LEN);
++	berlna_diag_state(BERLNA_DIAG_STATE_MALLOC_DONE);
+ 	return 0;
+ }
+ 
+ static int initr_of_live(void)
+ {
++	berlna_diag_state(BERLNA_DIAG_STATE_OF_LIVE_PRE);
+ 	if (CONFIG_IS_ENABLED(OF_LIVE)) {
+ 		int ret;
+ 
+@@ -244,10 +247,13 @@ static int initr_of_live(void)
+ 		ret = of_live_build(gd->fdt_blob,
+ 				    (struct device_node **)gd_of_root_ptr());
+ 		bootstage_accum(BOOTSTAGE_ID_ACCUM_OF_LIVE);
+-		if (ret)
++		if (ret) {
++			berlna_diag_fatal(BERLNA_DIAG_FATAL_OF_LIVE);
+ 			return ret;
++		}
+ 	}
+ 
++	berlna_diag_state(BERLNA_DIAG_STATE_OF_LIVE_DONE);
+ 	return 0;
+ }
+ 
+@@ -266,10 +272,19 @@ static int initr_dm(void)
+ 	bootstage_start(BOOTSTAGE_ID_ACCUM_DM_R, "dm_r");
+ 	ret = dm_init_and_scan(false);
+ 	bootstage_accum(BOOTSTAGE_ID_ACCUM_DM_R);
+-	if (ret)
++	if (ret) {
++		berlna_diag_fatal(BERLNA_DIAG_FATAL_DM_INIT);
+ 		return ret;
++	}
++	berlna_diag_state(BERLNA_DIAG_STATE_DM_SCAN_DONE);
+ 
+-	return dm_autoprobe();
++	ret = dm_autoprobe();
++	if (ret) {
++		berlna_diag_fatal(BERLNA_DIAG_FATAL_DM_INIT);
++		return ret;
++	}
++	berlna_diag_state(BERLNA_DIAG_STATE_DM_DONE);
++	return 0;
+ }
+ #endif
+ 
+@@ -536,10 +551,11 @@ int initr_mem(void)
+ 
+ static int initr_lmb(void)
+ {
+-	if (CONFIG_IS_ENABLED(LMB))
+-		return lmb_init();
+-	else
+-		return 0;
++	int ret = CONFIG_IS_ENABLED(LMB) ? lmb_init() : 0;
++
++	if (!ret)
++		berlna_diag_state(BERLNA_DIAG_STATE_LMB_DONE);
++	return ret;
+ }
+ 
+ static int dm_announce(void)
+@@ -657,6 +673,7 @@ static void initcall_run_r(void)
+ 	INITCALL(initr_dm_devices);
+ 	INITCALL(stdio_init_tables);
+ 	INITCALL(serial_initialize);
++	berlna_diag_state(BERLNA_DIAG_STATE_SERIAL_DONE);
+ 	INITCALL(initr_announce);
+ 	INITCALL(dm_announce);
+ #if CONFIG_IS_ENABLED(WDT)
+@@ -720,6 +737,7 @@ static void initcall_run_r(void)
+ #endif
+ 	INITCALL_EVT(EVT_SETTINGS_R);
+ 	WATCHDOG_RESET();
++	berlna_diag_state(BERLNA_DIAG_STATE_ENV_DONE);
+ #if CONFIG_IS_ENABLED(PCI_INIT_R) && !CONFIG_IS_ENABLED(SYS_EARLY_PCI_INIT)
+ 	/*
+ 	 * Do pci configuration
+@@ -727,15 +745,18 @@ static void initcall_run_r(void)
+ 	INITCALL(pci_init);
+ #endif
+ 	INITCALL(stdio_add_devices);
++	berlna_diag_state(BERLNA_DIAG_STATE_STDIO_DONE);
+ 	INITCALL(jumptable_init);
+ #if CONFIG_IS_ENABLED(API)
+ 	INITCALL(api_init);
+ #endif
+ 	INITCALL(console_init_r);	/* fully init console as a device */
++	berlna_diag_state(BERLNA_DIAG_STATE_CONSOLE_DONE);
+ #if CONFIG_IS_ENABLED(DISPLAY_BOARDINFO_LATE)
+ 	INITCALL(console_announce_r);
+ 	INITCALL(show_board_info);
+ #endif
++	berlna_diag_state(BERLNA_DIAG_STATE_BOARDINFO_DONE);
+ 	/* miscellaneous arch-dependent init */
+ #if CONFIG_IS_ENABLED(ARCH_MISC_INIT)
+ 	INITCALL(arch_misc_init);
+diff --git a/drivers/core/lists.c b/drivers/core/lists.c
+index 2545dc14..63112a8b 100644
+--- a/drivers/core/lists.c
++++ b/drivers/core/lists.c
+@@ -18,6 +18,7 @@
+ #include <dm/uclass.h>
+ #include <dm/util.h>
+ #include <fdtdec.h>
++#include <init.h>
+ #include <linux/compiler.h>
+ 
+ struct driver *lists_driver_lookup_name(const char *name)
+@@ -270,6 +271,7 @@ int lists_bind_fdt(struct udevice *parent, ofnode node, struct udevice **devp,
+ 				continue;
+ 			}
+ 			if (ret) {
++				berlna_diag_fatal(BERLNA_DIAG_FATAL_DM_BIND);
+ 				dm_warn("Error binding driver '%s': %d\n", entry->name,
+ 					ret);
+ 				return log_msg_ret("bind", ret);
+diff --git a/drivers/soc/qcom/cmd-db.c b/drivers/soc/qcom/cmd-db.c
+index d0a6047b..64390ae9 100644
+--- a/drivers/soc/qcom/cmd-db.c
++++ b/drivers/soc/qcom/cmd-db.c
+@@ -8,6 +8,7 @@
+ 
+ #include <asm/system.h>
+ #include <dm.h>
++#include <init.h>
+ #include <dm/ofnode.h>
+ #include <dm/device_compat.h>
+ #include <linux/kernel.h>
+@@ -243,6 +244,7 @@ static int cmd_db_bind(struct udevice *dev)
+ 
+ 	base = (void __iomem *)ofnode_get_addr_size(node, "reg", &size);
+ 	if ((fdt_addr_t)base == FDT_ADDR_T_NONE) {
++		berlna_diag_fatal(BERLNA_DIAG_FATAL_CMD_DB_BASE);
+ 		log_err("%s: Failed to read base address\n", __func__);
+ 		return -ENOENT;
+ 	}
+@@ -252,6 +254,7 @@ static int cmd_db_bind(struct udevice *dev)
+ 
+ 	cmd_db_header = base;
+ 	if (!cmd_db_magic_matches(cmd_db_header)) {
++		berlna_diag_fatal(BERLNA_DIAG_FATAL_CMD_DB_MAGIC);
+ 		log_err("%s: Invalid Command DB Magic\n", __func__);
+ 		return -EINVAL;
+ 	}
+diff --git a/include/init.h b/include/init.h
+index 2bca9a6c..483308ee 100644
+--- a/include/init.h
++++ b/include/init.h
+@@ -425,9 +425,11 @@ struct cmd_tbl;
+ int do_bdinfo(struct cmd_tbl *cmdtp, int flag, int argc, char *const argv[]);
+ 
+ #ifdef CONFIG_BERLNA_DIAG
+-int berlna_diag_early(void);
++#include <berlna_diag.h>
+ #else
+ static inline int berlna_diag_early(void) { return 0; }
++static inline void berlna_diag_state(unsigned int code) { }
++static inline void berlna_diag_fatal(unsigned int code) { }
+ #endif
+ 
+ #endif	/* __ASSEMBLY__ */
