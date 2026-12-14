@@ -25,3 +25,12 @@ reject 'FAIL  vdda33-supply must point to'
 cp "$original" "$copy"
 fdtput -t s "$copy" /soc@0/ufshc@1d84000 status okay
 reject 'FAIL  ufshc@1d84000 status=okay (expected disabled)'
+cp "$original" "$copy"
+fdtput -t u "$copy" /reserved-memory/ramoops@ae000000 record-size 0x20000
+reject 'FAIL  ramoops record-size'
+cp "$original" "$copy"
+fdtput -t u "$copy" /reserved-memory/ramoops@ae000000 ecc-size 16
+reject 'FAIL  ramoops must not set ecc-size'
+cp "$original" "$copy"
+fdtput -d "$copy" /reserved-memory/ramoops@ae000000 no-map
+reject 'FAIL  ramoops must be no-map'

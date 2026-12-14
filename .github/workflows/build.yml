@@ -52,6 +52,7 @@ jobs:
           tests/check-bootimg-tools.sh
           python3 -I -B tests/phase4-regressions.py
           python3 -I -B tests/test-memory-contract.py
+          python3 -I -B tests/test-ramoops.py
           python3 -I -B tests/test-recovery-audit.py
           python3 -I -B tests/test-stock-image.py
           python3 -I -B tests/test-acm-log.py

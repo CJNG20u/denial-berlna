@@ -74,6 +74,73 @@ def covered(b, s):
 miss = [hex(b) for b, s in stock if not covered(b, s)]
 res(not miss, "every stock fixed carveout covered by an enabled region of our DTB" + (f": missing {miss}" if miss else ""))
 
+# --- ramoops / pstore --------------------------------------------------------
+import ramoops_layout as rl  # noqa: E402
+
+
+def ramoops_info(nodes):
+    hits = [p for p in nodes if nodes[p].get("compatible") == '"ramoops"']
+    if len(hits) != 1:
+        return None
+    path = hits[0]
+    node = nodes[path]
+    if "reg" not in node:
+        return None
+    reg = t.cells(node["reg"])
+    if len(reg) < 4:
+        return None
+
+    def u32(name):
+        return t.cells(node[name])[0] if node.get(name) else 0
+
+    return {
+        "path": path,
+        "base": (reg[0] << 32) | reg[1],
+        "size": (reg[2] << 32) | reg[3],
+        "no-map": "no-map" in node,
+        "record-size": u32("record-size"),
+        "console-size": u32("console-size"),
+        "ftrace-size": u32("ftrace-size"),
+        "pmsg-size": u32("pmsg-size"),
+        "ecc-size": u32("ecc-size"),
+        "mem-type": u32("mem-type"),
+        "flags": u32("flags"),
+        "max-reason": u32("max-reason"),
+        "raw": node,
+    }
+
+
+sramoops = ramoops_info(S)
+oramoops = ramoops_info(O)
+res(sramoops is not None, "stock effective DT has one ramoops node"
+    + ("" if sramoops else ' (compatible = "ramoops")'))
+res(oramoops is not None, "our DTB has one ramoops node"
+    + ("" if oramoops else ' (compatible = "ramoops")'))
+if sramoops and oramoops:
+    for key in ("base", "size", "record-size", "console-size", "ftrace-size",
+                "pmsg-size", "ecc-size", "mem-type", "flags", "max-reason"):
+        res(sramoops[key] == oramoops[key],
+            f"ramoops {key}: stock {sramoops[key]:#x}, ours {oramoops[key]:#x}")
+    res(sramoops["no-map"] and oramoops["no-map"],
+        f"ramoops no-map: stock {sramoops['no-map']}, ours {oramoops['no-map']}")
+    for key in ("unbuffered", "no-dump-oops"):
+        res((key in sramoops["raw"]) == (key in oramoops["raw"]),
+            f"ramoops {key}: stock {key in sramoops['raw']}, ours {key in oramoops['raw']}")
+    try:
+        szones = rl.layout(
+            sramoops["base"], sramoops["size"], sramoops["record-size"],
+            sramoops["console-size"], sramoops["ftrace-size"],
+            sramoops["pmsg-size"])
+        ozones = rl.layout(
+            oramoops["base"], oramoops["size"], oramoops["record-size"],
+            oramoops["console-size"], oramoops["ftrace-size"],
+            oramoops["pmsg-size"])
+        res(szones == ozones, "ramoops kernel-effective zone layout matches")
+        info("ramoops zones: " + ", ".join(
+            f"{label}=0x{addr:x}+0x{zsize:x}" for label, addr, zsize in szones))
+    except ValueError as err:
+        res(False, f"ramoops layout is invalid: {err}")
+
 # --- PMICs -------------------------------------------------------------------
 def pmic_sids(nodes):
     return sorted({t.cells(nodes[p]["reg"])[0] for p in nodes

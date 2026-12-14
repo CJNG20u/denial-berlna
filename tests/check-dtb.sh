@@ -66,6 +66,33 @@ for r in cdsp-secure-heap@81800000 cvp@86200000 camera@8ad00000 ipa-gsi@8b710000
 	p=$(node "$r"); [[ -n "$p" ]] && ok "reserved $r" || bad "reserved $r missing"
 done
 
+# ramoops must match the stock berlna DT (yupik-moto-extra-overlay.dtsi):
+# record 0x3f800 rounds down to 0x20000 in the kernel, giving two 0x20000 dmesg
+# zones plus 0x40000 console and 0x40000 pmsg; ECC/mem-type stay off/default.
+rr=$(node ramoops@ae000000)
+if [[ -n "$rr" ]]; then
+	[[ "$(fdtget -t s "$DTB" "$rr" compatible 2>/dev/null)" == "ramoops" ]] \
+		&& ok "ramoops compatible" || bad "ramoops compatible"
+	[[ "$(fdtget -t x "$DTB" "$rr" reg 2>/dev/null)" == "0 ae000000 0 c0000" ]] \
+		&& ok "ramoops reg = 0xae000000+0xc0000" || bad "ramoops reg mismatch"
+	grep -qxF no-map <<<"$(fdtget -p "$DTB" "$rr")" \
+		&& ok "ramoops no-map" || bad "ramoops must be no-map"
+	for pair in console-size:40000 pmsg-size:40000 record-size:3f800; do
+		k=${pair%%:*}; want=${pair#*:}
+		got=$(fdtget -t x "$DTB" "$rr" "$k" 2>/dev/null || true)
+		[[ "$got" == "$want" ]] && ok "ramoops $k = 0x$want" \
+			|| bad "ramoops $k = '$got' (expected 0x$want)"
+	done
+	rr_props=$(fdtget -p "$DTB" "$rr")
+	for k in ecc-size mem-type flags max-reason ftrace-size; do
+		if grep -qxF "$k" <<<"$rr_props"; then
+			bad "ramoops must not set $k"
+		else
+			ok "ramoops $k unset"
+		fi
+	done
+fi
+
 # Regulators: exactly three, each pinned (min == max) to the downstream boot voltage
 declare -A WANT=([vreg_l2b_3p07]=3072000 [vreg_l1c_1p8]=1800000 [vreg_l10c_0p88]=880000)
 reg_list=$(awk -F'\t' '$2=="regulator-name" {gsub(/"/,"",$3); print $1"\t"$3}' "$INFO")
