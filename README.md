@@ -49,6 +49,8 @@ Key findings:
 | [docs/stage1-audit.md](docs/stage1-audit.md) | Stage-1 kernel/DT audit against downstream |
 | [docs/firmware-analysis.md](docs/firmware-analysis.md) | Stock firmware status and verification method |
 | [docs/boot-blockers.md](docs/boot-blockers.md) | Open boot blockers |
+| [docs/abl-memory-contract.md](docs/abl-memory-contract.md) | Host-verified ABL/U-Boot/Linux memory placement contract and its runtime guards |
+| [reports/phase-4.5-progress.md](reports/phase-4.5-progress.md) | Phase 4.5 placement verification, hardening and recovery re-check |
 
 ## Rules for contributors and AI agents
 
