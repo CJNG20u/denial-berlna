@@ -21,6 +21,23 @@ evidence](../reports/phase-3.6-installed-firmware.md)
 | Loss of ABL or its host transport | **Inaccessible.** No Motorola-verified berlna blankflash programmer, authorization, or working recovery path was found. The official package does not include one; `bootloader.img` and `gpt.bin` are flashed through fastboot and a failure there has no verified recovery. A third-party mirror `blankflash` directory exists but was not downloaded or executed. Escalation is Motorola support or authorized repair; service recovery remains unverified. |
 | Device-specific data | **Verified omission by design.** User data, FRP, calibration and identity partitions such as persist/prodpersist, modemst1/2, fsg/fsc, cid, hw, utags and devinfo were excluded. Decide separately which additional evidence is necessary. Any extraction requires approval and private encrypted storage. Device-bound data can be unrecoverable from an ordinary image backup. |
 
+## Strategy recommendation (Phase 5A)
+
+Two strategies were compared in [recovery-strategy.md](recovery-strategy.md):
+retain the installed `T1RM33.1-110-17-8-2` with the 17-12 package as an
+emergency upgrade, or upgrade to 17-12 before the first Linux boot. The
+recommendation is **retain**: it avoids an irreversible bootloader/GPT flash
+before the RAM-only test, keeps the exact current boot image (the Magisk-patched
+slot A is backed up), keeps the captured ABL evidence valid, and still leaves
+the verified 17-12 package as a last-resort recovery. Upgrading first front-loads
+the highest-risk operation, loses the return path to 17-8-2 and invalidates the
+ABL memory-map evidence until it is re-captured.
+
+**Exact installed-build boot.** `scripts/firmware/match_stock_image.py` tested
+every available candidate against `vbmeta_a`. None matches; the stock
+`T1RM33.1-110-17-8-2` boot is not recoverable from the material in hand. Slot
+B's stock boot does match `vbmeta_b`, which validates the method.
+
 ## Owner actions that unblock the assessment
 
 These are the only steps that can move items marked **Inaccessible**. None of

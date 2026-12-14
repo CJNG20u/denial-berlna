@@ -39,7 +39,7 @@ much later, `userdata`. **RAM boot (`fastboot boot`) is preferred because it wri
 
 | Scenario | Cause | Recoverable? |
 |---|---|---|
-| Kernel panic on RAM boot | Bad DT/kernel | Yes: `panic=30` reboots into the untouched stock slot after 30 s. The panic log survives in ramoops (RAM) for the next boot |
+| Kernel panic on RAM boot | Bad DT/kernel | Yes: `panic=30 panic_on_oops=1` reboots into the untouched stock slot after 30 s. The panic log survives in ramoops (RAM) for the next boot |
 | U-Boot can't find or verify the payload | Packaging error, ABL ramdisk layout differs | Yes: fail-closed, USB ACM console, reset after 300 s idle → stock boot |
 | U-Boot panic (e.g. bogus ABL memory map) | ABL behaviour (boot-blockers P6) | Yes: `PANIC_HANG` is off, so U-Boot resets → stock boot |
 | Hang with black screen (U-Boot or Linux) | Driver fault, NoC error, secure fault | Probably: the watchdog is firmware-owned (P7). Force a reset with a long Power (+ Volume Down) press. Unverified on this unit |
