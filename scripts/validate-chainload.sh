@@ -11,7 +11,7 @@
 source "$(dirname "$0")/lib.sh"
 assert_no_device_ops
 source "$REPO_ROOT/scripts/mkbootimg-toolchain.sh"
-need python3 dtc fdtget cmp sha256sum fdtput aarch64-linux-gnu-nm
+need python3 dtc fdtget cmp sha256sum fdtput aarch64-linux-gnu-nm aarch64-linux-gnu-readelf
 
 check_bootimg_tools
 ART="$OUT_DIR/artifacts"
@@ -234,6 +234,38 @@ if [[ -f "$DIAG_CFG" && -f "$DIAG_UBIN" && -f "$DIAG_UBO/u-boot" && -f "$DIAG_PK
 		ok "diagnostic U-Boot contains the fatal-beacon writer"
 	else
 		bad "diagnostic U-Boot is missing the fatal-beacon writer"
+	fi
+	if python3 -I - "$DIAG_UBO/u-boot" <<'PYDIAG'
+import re
+import subprocess
+import sys
+
+elf = sys.argv[1]
+secs = subprocess.run(["aarch64-linux-gnu-readelf", "-SW", elf],
+                      check=True, capture_output=True, text=True).stdout
+syms = subprocess.run(["aarch64-linux-gnu-readelf", "-sW", elf],
+                      check=True, capture_output=True, text=True).stdout
+sections = {}
+for m in re.finditer(r"^\s*\[\s*(\d+)\]\s+(\S+)\s+", secs, re.M):
+    sections[int(m.group(1))] = m.group(2)
+for line in syms.splitlines():
+    parts = line.split()
+    if len(parts) >= 8 and parts[-1] == "berlna_diag_fatal_code":
+        try:
+            ndx = int(parts[6])
+        except ValueError:
+            sys.exit("berlna_diag_fatal_code has no section index")
+        if parts[3] != "OBJECT" or sections.get(ndx) != ".data":
+            sys.exit("berlna_diag_fatal_code must be .data, got %s" %
+                     sections.get(ndx))
+        break
+else:
+    sys.exit("berlna_diag_fatal_code symbol missing")
+PYDIAG
+	then
+		ok "diagnostic pre-relocation fatal state is in .data, not pre-BSS"
+	else
+		bad "diagnostic fatal state is not safely in .data"
 	fi
 	grep -aqF 'BERLNA-DIAG: stage 1 rc=' "$UBIN" \
 		&& bad "production U-Boot unexpectedly contains beacon code" \

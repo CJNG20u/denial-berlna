@@ -1,5 +1,5 @@
 diff --git a/arch/arm/mach-snapdragon/board.c b/arch/arm/mach-snapdragon/board.c
-index a7f6f771..5d6cb399 100644
+index a7f6f771..b5d7d277 100644
 --- a/arch/arm/mach-snapdragon/board.c
 +++ b/arch/arm/mach-snapdragon/board.c
 @@ -342,8 +342,10 @@ void __weak qcom_board_init(void)
@@ -179,7 +179,7 @@ index a7f6f771..5d6cb399 100644
  #include "berlna_fb.h"
  
  static int berlna_diag_early_rc = -EAGAIN;
-+static unsigned int berlna_diag_fatal_code;
++static unsigned int berlna_diag_fatal_code __section(".data") = 0;
  
  /*
   * Locate the unique enabled "splash*" node under /reserved-memory. Both our

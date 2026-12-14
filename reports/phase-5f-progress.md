@@ -90,7 +90,7 @@ The interval contains, in order:
 
 Facts established by source/disassembly review (Verified against the pinned
 U-Boot `v2026.10` commit `5508406582f6f7120dce0c4b3059819a41788db2` and the
-diagnostic binary `21c2a638…b459`):
+diagnostic binary `9d86c932…3877`):
 
 - **`INITCALL()` is silent and fatal.** `include/initcall.h` prints only to the
   unavailable console and calls `hang()` on any nonzero return. A failure in
@@ -287,7 +287,8 @@ later FIT stages.
   reproduced the same Phase 5F image hash twice.
 - `scripts/validate-chainload.sh` — **PASS**: structural, memory contract,
   framebuffer helper tests, Phase 5F diagnostic header/enum tests, control DTB
-  framebuffer geometry check, preserved Phase 5E image hash check, and all QEMU
+  framebuffer geometry check, `.data` placement check for
+  `berlna_diag_fatal_code`, preserved Phase 5E image hash check, and all QEMU
   chainload cases (good/ablfdt/wrongdesc/badhash/truncated). Hardware remains
   **UNTESTED**.
 - `python3 -I -B tests/test-berlna-diag.py -v` — **2/2 PASS**.
@@ -320,8 +321,8 @@ local run. Hardware remains UNTESTED.
 | Preserved production U-Boot `$OUT_DIR/artifacts/u-boot-berlna.bin` | `ee646469ad4d5aacd19379e0ae41c429384d65c9779f3e4fea40a363d08c7186` | byte-identical |
 | Preserved Phase 5E diagnostic image `$OUT_DIR/UNSAFE-chainload-diag/chainload-diag-UNSAFE.img` | `9bf87b079063f9aea9290a6adb7ca147ed69fb3121a7b526b29920d15a27005e` | unchanged |
 | Preserved Phase 5E diagnostic U-Boot copy `$OUT_DIR/preserved-phase5e/u-boot-berlna-diag-5e.bin` | `289dc0f8767e6d1950d93ae83f370c1a8d6bf741e5d60b7b940ac335ae385026` | private backup |
-| New Phase 5F diagnostic image `$OUT_DIR/UNSAFE-chainload-diag-5f/chainload-diag-5f-UNSAFE.img` (19,456,000 bytes) | `ac60974ddef0314bd3bb844526e6391bb2897a203162e2c96c2bc949adc82457` | **UNREVIEWED / NOT AUTHORIZED** |
-| New Phase 5F diagnostic U-Boot `$OUT_DIR/artifacts/u-boot-berlna-diag.bin` | `21c2a638014735a63d1b727a2cf31185f5fa21556375ac493f59d009d2e5b459` | built, 0 warnings |
+| Corrected Phase 5F diagnostic image `$OUT_DIR/UNSAFE-chainload-diag-5f/chainload-diag-5f-UNSAFE.img` (19,456,000 bytes) | `6a176ee5c55fe54cd6e92fd52c194f3a8a335805d5c7bcca8a328ad5d70cc3c1` | **UNREVIEWED / NOT AUTHORIZED** |
+| Corrected Phase 5F diagnostic U-Boot `$OUT_DIR/artifacts/u-boot-berlna-diag.bin` | `9d86c93292f1347452586c3c437e38f2be3d5a00222ac8427127b0e3601b3877` | built, 0 warnings |
 | Payload FIT `$OUT_DIR/UNSAFE-chainload-diag-5f/payload.itb` | `6d10bfa10a1ae99f1b300f5591d7d3774947732af6661ac4e4bf297c298df498` | identical to production |
 | Payload DTB | `6b1826a281e138768be21571a5a6c0335282b2bdb0b3141851b4bd8ec01f295c` | same except `/chosen/bootargs` |
 | Diagnostic config `$OUT_DIR/artifacts/config-u-boot-berlna-diag` | `cd47e17189a4f63961bf268543a3090346f9a6ed5ab5b4501460f7bb467e41fc` | same policy as production |
@@ -330,6 +331,44 @@ local run. Hardware remains UNTESTED.
 The Phase 5E image is preserved at its original path and the new Phase 5F image
 is in a separate directory; neither the production image nor the Phase 5E
 image was rewritten.
+
+## 5b. Final Phase 5F safety review finding and correction
+
+During the final safety review of the first Phase 5F image
+(`ac60974d…2457`, U-Boot `21c2a638…b459`), a **pre-BSS global-variable defect**
+was found in the diagnostic-only code:
+
+- `berlna_diag_fatal_code` had been declared as an uninitialized static
+  (`static unsigned int berlna_diag_fatal_code;`) and therefore landed in
+  `.bss` (`0xa7d80`).
+- U-Boot's ARM64 linker script overlays `.bss` on `.rela.dyn`
+  (`u-boot.lds` `ADDR(.rela.dyn) (OVERLAY)`). Before relocation, BSS is not
+  cleared; the loaded image's `.rela.dyn` bytes occupy that address and are
+  nonzero (the first word at the symbol address was `0x000855ed`).
+- Consequently `berlna_diag_fatal()` could read a nonzero stale value and
+  return before writing a fatal beacon on a pre-relocation guard failure
+  (guards 50–54). If the bytes had been zero, it would have written into the
+  in-memory `.rela.dyn` before the fatal guard returned (the boot stops before
+  relocation on that path, but it is still an unsafe write into the loaded
+  image).
+- This defect did **not** affect normal production boot or the no-fatal path;
+  no physical boot of the defective image was attempted.
+
+**Correction:** the diagnostic-only patch now declares
+`static unsigned int berlna_diag_fatal_code __section(".data") = 0;`.
+The rebuilt diagnostic ELF places the symbol in `.data` at offset `0x98008`
+(`readelf -sW`: `OBJECT ... 6 berlna_diag_fatal_code`, section 6 = `.data`);
+the loaded image contains zero there, so pre-relocation fatal-beacon handling is
+deterministic and does not touch `.bss`/`.rela.dyn`. No other diagnostic
+pre-relocation static was found: `berlna_diag_early_rc` is initialized in
+`.data` (`-EAGAIN`), and the remaining state/event code uses only `gd` and
+initialized `.data` board state. A host structural check now fails the build
+validation if `berlna_diag_fatal_code` is not in `.data`.
+
+The defective pre-review image and diagnostic binary are retained privately
+under `$OUT_DIR/preserved-phase5f-pre-review/` (`ac60974d…2457` and
+`21c2a638…b459`) and are superseded by the corrected artifact below. The
+preserved production image/binary and Phase 5E image are unchanged.
 
 ## 6. Residual risks and limits
 
@@ -360,6 +399,6 @@ image was rewritten.
 | Second physical boot investigation and source/disassembly audit | **GO** (host-side evidence recorded; root cause not yet proven) |
 | Phase 5F diagnostic variant, host tests, build, package and validation | **GO** (local host validation PASS; CI run 49363746316 PASS) |
 | Production image and Phase 5E image preserved | **GO** (hashes unchanged) |
-| New Phase 5F image `ac60974d…2457` | **BUILT; UNREVIEWED / NOT AUTHORIZED** |
+| Corrected Phase 5F image `6a176ee5…c3c1` | **BUILT and safety-review corrected; UNREVIEWED / NOT AUTHORIZED** |
 | Physical boot / any device operation | **NO-GO** pending independent review and fresh owner approval; after approval, one RAM-only `fastboot boot` of the Phase 5F image is the recommended next step |
 | Recovery readiness | **NO-GO** (unchanged) |

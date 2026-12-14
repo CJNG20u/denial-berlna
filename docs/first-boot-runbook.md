@@ -41,9 +41,9 @@ The next attempt, if independently reviewed and explicitly approved, uses the
 |---|---|
 | Phase 5F diagnostic image | `$OUT_DIR/UNSAFE-chainload-diag-5f/chainload-diag-5f-UNSAFE.img` (private, outside the repo) |
 | Size | 19,456,000 bytes |
-| SHA-256 | `ac60974ddef0314bd3bb844526e6391bb2897a203162e2c96c2bc949adc82457` |
+| SHA-256 | `6a176ee5c55fe54cd6e92fd52c194f3a8a335805d5c7bcca8a328ad5d70cc3c1` |
 | Payload FIT | identical to the Phase 5C payload FIT (`6d10bfa1…f498`) |
-| U-Boot diagnostic binary | `$OUT_DIR/artifacts/u-boot-berlna-diag.bin`, SHA-256 `21c2a638014735a63d1b727a2cf31185f5fa21556375ac493f59d009d2e5b459` |
+| U-Boot diagnostic binary | `$OUT_DIR/artifacts/u-boot-berlna-diag.bin`, SHA-256 `9d86c93292f1347452586c3c437e38f2be3d5a00222ac8427127b0e3601b3877` |
 | Status | Host-side validation passed; independent review and explicit owner approval still required |
 
 The Phase 5F diagnostic image keeps the same kernel, DTB, initramfs and
@@ -118,7 +118,7 @@ python3 -I -B scripts/host/acm-log.py --log "$LOG" --reconnect --forward-stdin
 # sudo python3 -I -B scripts/host/acm-log.py --log "$LOG" --reconnect --forward-stdin
 ```
 
-Expected: the three hash lines (`ac60974d…2457` for the Phase 5F diagnostic
+Expected: the three hash lines (`6a176ee5…c3c1` for the Phase 5F diagnostic
 image, `ed6300fd…bbba` for the preserved production image, `9bf87b07…005e`
 for the preserved Phase 5E image), `inactive`, a `uucp`
 line, then the logger waits for a `/dev/ttyACM*`. It timestamps every line,
@@ -418,7 +418,7 @@ survived; cross-check it with the beacon stage and the host kernel USB log.
 
 | Gate | Status |
 |---|---|
-| Image identity | Phase 5C production image preserved (`ed6300fd…bbba`); Phase 5E diagnostic image preserved (`9bf87b07…005e`); Phase 5F diagnostic image pinned (`ac60974d…2457`), **UNREVIEWED / NOT AUTHORIZED** until independent review and owner approval |
+| Image identity | Phase 5C production image preserved (`ed6300fd…bbba`); Phase 5E diagnostic image preserved (`9bf87b07…005e`); Phase 5F diagnostic image pinned (`6a176ee5…c3c1`), **UNREVIEWED / NOT AUTHORIZED** until independent review and owner approval |
 | Storage isolation | unchanged: no storage drivers, no mass storage, no `/dev/mem`, no `dd`; diagnostic variants keep the same forbidden-option policy and add only `berlna_stage` and validated framebuffer beacon writes |
 | Memory safety | contract `GUARDED`; relocation guards compiled in; every beacon write re-validates the splash intersection (alignment, one DRAM bank, disjointness from ABL FDT, initrd, control DTB and U-Boot window) before writing |
 | Recovery readiness | **NO-GO** (unchanged) |

@@ -184,6 +184,7 @@ class RegressionTests(unittest.TestCase):
         for fragment in ("berlna_diag_state", "berlna_diag_fatal",
                          "BERLNA_DIAG_FATAL_GUARD_OVERLAP_INITRD",
                          "BERLNA_DIAG_STATE_MAIN_LOOP",
+                         'static unsigned int berlna_diag_fatal_code __section(".data") = 0;',
                          "lists_bind_fdt", "cmd_db_bind"):
             with self.subTest(fragment=fragment):
                 self.assertIn(fragment, text)
