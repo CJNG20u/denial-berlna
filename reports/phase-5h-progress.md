@@ -262,7 +262,7 @@ U-Boot's code bytes are identical to boot 4; only the appended DTB changed.
 
 | Gate | Status |
 |---|---|
-| Host investigation, DT correction, diagnostics, validation | **GO** (CI: section 10) |
+| Host investigation, DT correction, diagnostics, validation | **GO** (CI run 49418745343 passed) |
 | Fifth RAM-only boot of `f41bdd3a…7ae1` | **Not authorized.** Needs a final safety review and fresh written owner approval |
 | Recovery readiness | **NO-GO** |
 
@@ -270,4 +270,19 @@ U-Boot's code bytes are identical to boot 4; only the appended DTB changed.
 
 | Commit | Scope | CI outcome |
 |---|---|---|
-| *(this commit)* | Phase 5H DT fix, kernel breadcrumbs, diagnostics, tests, report | recorded in the follow-up commit |
+| `a1bf023` | Phase 5H DT fix, kernel breadcrumbs, diagnostics, tests, report | **PASS**: [run 49418745343](https://github.com/CJNG20u/denial-berlna/actions/runs/49418745343) (privacy 7 s, build 32 m 38 s) |
+
+The CI run rebuilt the kernel (patches 0001–0003), DTB, initramfs and all
+U-Boot variants on the runner's toolchain. Results:
+
+- **dt-schema:** 0 findings, including the new `protected-clocks` and
+  `gpio-reserved-ranges`.
+- **DTB:** assertions and mutations passed.
+- **QEMU breadcrumbs:** 20/20.
+- **Chainload validation:** 127 PASS, 0 FAIL. The 6 further local-only checks
+  (4 preserved-image hashes, 2 binary self-tests on defective ELFs) need
+  private files and passed locally (133).
+
+CI uploads logs only, and the runner's binary hashes differ from the local
+toolchain's. The artifact for review is the locally built
+`f41bdd3a…7ae1`.
