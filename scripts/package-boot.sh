@@ -56,7 +56,8 @@ run_bootimg_tool mkbootimg "${COMMON[@]}" \
 # (yupik.dtsi:31 msm-id <475 0x10000>, yupik-moto-base.dts:18 board-id <0 0>).
 PKG_DTB="$PKG/$DTB_NAME-abl-ids.dtb"
 cp "$ART/$DTB_NAME.dtb" "$PKG_DTB"
-fdtput -t u "$PKG_DTB" / qcom,msm-id 475 0x10000
+# The unsigned type expects decimal input with Ubuntu Noble's fdtput.
+fdtput -t u "$PKG_DTB" / qcom,msm-id 475 65536
 fdtput -t u "$PKG_DTB" / qcom,board-id 0 0
 [[ "$(fdtget -t u "$PKG_DTB" / qcom,msm-id)" == "475 65536" ]] || die "msm-id injection failed"
 
