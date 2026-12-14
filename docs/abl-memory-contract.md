@@ -194,6 +194,14 @@ it with `OUT_DIR` after packaging.
 
 - **ABL load address for the U-Boot image and its FDT.** Guarded at runtime,
   not known offline.
+- **An ABL FDT or initrd that already sits inside a reserved region.** LMB
+  returns `-EEXIST` when the range overlaps a `NOOVERWRITE`/`NOMAP` region, and
+  `qcom_reserve_prevbl_regions()` treats that as fatal. On the captured map
+  neither region overlaps a carveout, but the FDT address is unknown, so this
+  edge cannot be evaluated offline. It is fail-closed: U-Boot would hang before
+  boot and need a forced reset rather than continue with a partially protected
+  range. The alternative (ignoring `-EEXIST`) was rejected because a partial
+  overlap would leave part of the payload unprotected.
 - **ABL acceptance.** Header parity (`text_offset=0x80000`, flags `0xa`) is
   necessary, not sufficient. P6 remains open.
 - **Watchdog/reset and USB timing.** P7 remains open; recovery must assume a

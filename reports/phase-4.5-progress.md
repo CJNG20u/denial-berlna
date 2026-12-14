@@ -203,3 +203,30 @@ Re-checked the legitimate channels only. **No download, no execution.**
    Fix on a Windows host, or a Verizon/Motorola service path) before the gate
    can move.
 4. Do not treat `GUARDED` or a passing QEMU run as hardware evidence.
+
+## Final assessment (Phase 4.5 review gate)
+
+Verified code state: `aac2bf3` (the revert commit); its
+[hosted run 49209364328](https://github.com/CJNG20u/denial-berlna/actions/runs/49209364328)
+passed privacy, tooling smoke, the pre-build regressions (9) and memory
+contract tests (26), kernel/DTB/BusyBox builds, DT schema and negative DTB
+assertions, initramfs safety, generic QEMU Linux, both U-Boot builds, v3
+packaging, structural chainload checks and all 25 QEMU chainload assertions.
+The six earlier Phase 4.5 commits also passed CI.
+
+**Limit of that evidence:** the carveout commit that has since been reverted
+*also* passed CI in full. CI cannot detect a reservation-ordering bug that only
+appears with the Snapdragon board code and firmware devicetree. Only source
+reading and the model caught it. Green CI is not hardware evidence.
+
+| Decision | Status | Basis |
+|---|---|---|
+| Host-side development | **GO** | Deterministic builds, zero warnings, all host suites green locally and in CI. |
+| ABL memory placement verification | **GUARDED** | Banks, carveouts, initrd, splash, LMB allocation, kernel and DTB placement, and FIT bounds are proven for the captured map. ABL's load address for U-Boot and its FDT is not observable offline; patch 0004 fails closed on a window that overlaps it. Not hardware-verified. |
+| Recovery readiness | **NO-GO** | Exact stock slot-A `boot`, a trusted complete restore package, rollback evidence and a trusted blankflash are still missing. Owner action is required (see `docs/recovery-readiness.md`). |
+| Temporary hardware boot | **NO-GO** | ABL acceptance (P6), the live load address, watchdog/reset (P7), USB enumeration timing and the return path are unverified. Nothing has run on a phone. |
+| Permanent installation | **NO-GO** | Follows from recovery and hardware boot. No installation procedure exists and none is authorized. |
+| Denial Mobile integration | **NO-GO** | Depends on a booted, recoverable device. |
+
+The Phase 4.5 gate is now **closed pending human owner review**. No device
+operation is authorized by this document, and no agent may approve one.
