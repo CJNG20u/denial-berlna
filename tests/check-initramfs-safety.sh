@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # Static safety checks for the diagnostic initramfs.
 # Usage: tests/check-initramfs-safety.sh initramfs.cpio.gz
-set -euo pipefail
-CPIO=${1:?cpio.gz path}
+source "$(dirname "$0")/../scripts/lib.sh"
+source "$REPO_ROOT/scripts/busybox-applets.sh"
+CPIO=$(realpath -e "${1:?cpio.gz path}")
 TMP=$(mktemp -d); trap 'rm -rf "$TMP"' EXIT
 (cd "$TMP" && gzip -dc "$CPIO" | cpio -idm --quiet --no-absolute-filenames)
 
@@ -10,14 +11,19 @@ fail=0
 ok()  { echo "PASS  $*"; }
 bad() { echo "FAIL  $*"; fail=1; }
 
-[[ -x "$TMP/init" ]] && ok "/init present and executable" || bad "/init missing"
-if readelf -h "$TMP/bin/busybox" | grep -qE 'Machine:[[:space:]]+AArch64' \
-	&& ! readelf -lW "$TMP/bin/busybox" | grep -q INTERP \
-	&& ! readelf -dW "$TMP/bin/busybox" 2>/dev/null | grep -q '(NEEDED)'; then
-	ok "busybox static aarch64"
-else
-	bad "busybox not static aarch64"
-fi
+[[ -f "$TMP/init" && -x "$TMP/init" ]] && ok "/init present and executable" || bad "/init missing"
+[[ -f "$TMP/bin/diag" && -x "$TMP/bin/diag" ]] || bad "/bin/diag missing or not executable"
+[[ -f "$TMP/bin/busybox" && -x "$TMP/bin/busybox" && ! -L "$TMP/bin/busybox" ]] || die "missing regular executable /bin/busybox"
+applets=$(busybox_applets "$TMP/bin/busybox")
+links=0
+while IFS= read -r path; do
+	if [[ "$(readlink "$TMP/$path")" == /bin/busybox ]]; then
+		links=$((links + 1))
+	else
+		bad "/$path must be a symlink to /bin/busybox"
+	fi
+done <<<"$applets"
+ok "static AArch64 BusyBox, required applets enabled, $links verified symlinks"
 
 # Scripts we ship must not touch storage, flash, reboot, or install anything.
 for s in init bin/diag; do
@@ -35,7 +41,7 @@ for s in init bin/diag; do
 	fi
 done
 # pstore must be mounted read-only (never erase previous-boot records).
-if grep -E 'mount -t pstore' "$TMP/init" | grep -qv -- '-o ro'; then bad "pstore mounted writable"; else ok "pstore mounted read-only"; fi
+if grep -E 'mount -t pstore' "$TMP/init" | grep -v -- '-o ro' >/dev/null; then bad "pstore mounted writable"; else ok "pstore mounted read-only"; fi
 
 # No network shell, ever: no telnetd, no nc -e, no shell bound to a socket.
 code=$(grep -vE '^\s*#' "$TMP/init" "$TMP/bin/diag")
@@ -57,13 +63,16 @@ for m in 'KERNEL-OK' 'USB-OK' 'USB-FAIL' 'USB-CONFIGURED' 'SHELL-READY' 'DIAG-SU
 	grep -q "marker \"$m" "$TMP/init" && ok "marker $m present" || bad "marker $m missing"
 done
 
-grep -q 'poweroff -f' "$TMP/init" && grep -B3 'poweroff -f' "$TMP/init" | grep -q QEMU_TEST \
+grep -q 'poweroff -f' "$TMP/init" && grep -B3 'poweroff -f' "$TMP/init" | grep QEMU_TEST >/dev/null \
 	&& ok "poweroff only reachable in QEMU test mode" || bad "unguarded poweroff"
 
 # Dangerous applets must be absent
 for a in mkfs.ext2 mke2fs mkfs.vfat mkdosfs fdisk flash_eraseall flashcp nandwrite blkdiscard mkswap hwclock telnetd ftpd tftpd inetd rdate ntpd; do
-	[[ -e "$TMP/sbin/$a" || -e "$TMP/bin/$a" || -e "$TMP/usr/sbin/$a" || -e "$TMP/usr/bin/$a" ]] \
-		&& bad "applet $a present" || true
+	for dir in sbin bin usr/sbin usr/bin; do
+		if [[ -e "$TMP/$dir/$a" || -L "$TMP/$dir/$a" ]]; then
+			bad "applet $a present in /$dir"
+		fi
+	done
 done
 ok "destructive and network-daemon applets absent (checked)"
 exit $fail

@@ -37,3 +37,12 @@
 | Privacy leak in repo | Medium | Medium | `.gitignore`, privacy grep, review of staged diff |
 | Upstream churn (kodiak rename, Perpetua rebases) | High | Low | Pin SHAs, rebase regularly |
 | Agent over-reach (agent self-approves an operation) | Medium | Severe | Approval only from the human owner, per operation |
+
+## Phase 3.6 independent review
+
+**Verified by source inspection.** The ABL FDT and initrd checks, late LMB reservation,
+FIT extraction capacities, privileged diagnostic shell, and firmware-verifier exit
+status have open findings in the [independent audit](../reports/phase-3.6-independent-audit.md).
+**Inaccessible in the host audit.** ABL acceptance, the real handoff memory map, USB
+behavior, active-slot stock recovery coverage and rollback enforcement remain unresolved.
+Recovery remains **NO-GO**.

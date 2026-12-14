@@ -36,14 +36,15 @@ MAKE=(make -C "$KERNEL_SRC" O="$KO" ARCH=arm64 LLVM=1 -j"$JOBS")
 
 # --- 2. Configure ------------------------------------------------------------
 log "configuring: defconfig + mobile.config + qcom.config + berlna-stage1.config"
-{
+(
+	trap 'status=$?; if ((status)); then tail -40 "$LOGS/kernel-config.log" >&3; fi' EXIT
 	"${MAKE[@]}" defconfig
 	"$KERNEL_SRC/scripts/kconfig/merge_config.sh" -m -O "$KO" "$KO/.config" \
 		"$KERNEL_SRC/arch/arm64/configs/mobile.config" \
 		"$KERNEL_SRC/arch/arm64/configs/qcom.config" \
 		"$REPO_ROOT/kernel/configs/berlna-stage1.config"
 	"${MAKE[@]}" olddefconfig
-} > "$LOGS/kernel-config.log" 2>&1 || { tail -40 "$LOGS/kernel-config.log"; die "configuration failed"; }
+) 3>&2 > "$LOGS/kernel-config.log" 2>&1
 
 # Every option in our fragment must have survived olddefconfig.
 bad=0
@@ -78,8 +79,10 @@ cp "$KO/arch/arm64/boot/dts/qcom/$DTB_NAME.dtb" "$ART/"
 	echo "kernel_sha=$have_sha"
 	echo "kernel_release=$(cat "$KO/include/config/kernel.release")"
 	echo "repo_sha=$(git -C "$REPO_ROOT" rev-parse HEAD 2>/dev/null || echo unknown)$(git -C "$REPO_ROOT" diff --quiet 2>/dev/null || echo -dirty)"
-	echo "clang=$(clang --version | head -1)"
-	echo "lld=$(ld.lld --version | head -1)"
+	version=$(clang --version)
+	printf 'clang=%s\n' "${version%%$'\n'*}"
+	version=$(ld.lld --version)
+	printf 'lld=%s\n' "${version%%$'\n'*}"
 	echo "SOURCE_DATE_EPOCH=$SOURCE_DATE_EPOCH"
 	echo "config_sha256=$(sha256sum "$KO/.config" | cut -d' ' -f1)"
 } > "$ART/build-info-kernel.txt"

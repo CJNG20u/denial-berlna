@@ -60,7 +60,9 @@ targets=("$@")
 if [[ ${#targets[@]} -eq 0 ]]; then
 	targets=(linux-perpetua busybox u-boot)
 elif [[ "${targets[0]}" == "--all" ]]; then
-	mapfile -t targets < <(awk '!/^[[:space:]]*#/ && NF>=4 {print $1}' "$LOCK_FILE")
+	target_list=$(awk '!/^[[:space:]]*#/ && NF>=4 {print $1}' "$LOCK_FILE")
+	[[ -n "$target_list" ]] || die "no sources in sources.lock"
+	mapfile -t targets <<<"$target_list"
 fi
 
 for t in "${targets[@]}"; do

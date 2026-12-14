@@ -36,7 +36,7 @@ Outside the repository (never committed): `../denial-berlna-src` (sources, tools
 ## Host requirements
 
 clang/LLVM ≥ 19, `lld`, `bc`, `flex`, `bison`, `dtc`, `cpio`, `mkbootimg`/`unpack_bootimg`,
-`aarch64-linux-gnu-gcc` + glibc (BusyBox, U-Boot), host `gcc` (U-Boot tools), `qemu-system-aarch64`,
+`aarch64-linux-gnu-gcc` + glibc (BusyBox, U-Boot), host `gcc` (U-Boot tools), `qemu-system-aarch64`, `qemu-aarch64` (or `qemu-aarch64-static`) on non-AArch64 hosts,
 python3 + venv with `dtschema`. U-Boot host tools also want OpenSSL, GnuTLS and libuuid headers (present on this host).
 
 Without root, official Arch packages can be fetched with `pacman -Sp`, verified with

@@ -8,16 +8,16 @@ set -euo pipefail
 IMG=${1:?Image}; RD=${2:?initramfs}
 LOG=$(mktemp); trap 'rm -f "$LOG"' EXIT
 
+fail=0
 LD_LIBRARY_PATH="${DENIAL_TOOLS_LIBDIR:-}${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}" \
 	timeout 180 qemu-system-aarch64 \
 	-M virt -cpu max -smp 2 -m 1024 \
 	-nographic -no-reboot -nic none \
 	-kernel "$IMG" -initrd "$RD" \
 	-append "console=ttyAMA0 berlna.qemu_test=1 panic=-1" \
-	> "$LOG" 2>&1 || true
+	> "$LOG" 2>&1 || { echo "FAIL  QEMU exited with status $?"; fail=1; }
 cat "$LOG"
 
-fail=0
 for m in "BERLNA-DIAG: init-start" "BERLNA-DIAG: pseudo-fs-mounted" \
          "BERLNA-DIAG: qemu-test-mode" "BERLNA-DIAG: KERNEL-OK" "BERLNA-DIAG: USB-SKIPPED" "BERLNA-DIAG: DIAG-SUMMARY" \
          "=== denial-berlna diag ===" "BERLNA-DIAG: qemu-test-complete"; do

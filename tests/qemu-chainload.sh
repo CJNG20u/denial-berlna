@@ -9,9 +9,11 @@
 # Does NOT prove anything about berlna hardware, Motorola ABL behaviour, or
 # the snapdragon board code (memory map, LMB reservation from ABL's FDT).
 #
-# Usage: tests/qemu-chainload.sh <u-boot-qemu.bin> <chainload-qemu dir>
+# Usage: tests/qemu-chainload.sh <u-boot-qemu.bin> <chainload-qemu dir> <initramfs.cpio.gz>
 set -euo pipefail
 UB=${1:?u-boot-qemu-chainload-test.bin}; PKG=${2:?chainload-qemu dir}
+RD=${3:?initramfs.cpio.gz}
+initramfs_bytes=$(stat -c %s "$RD")
 TMP=$(mktemp -d); trap 'rm -rf "$TMP"' EXIT
 fail=0
 
@@ -20,9 +22,15 @@ run() { # name initrd [extra qemu args...]
 	LD_LIBRARY_PATH="${DENIAL_TOOLS_LIBDIR:-}${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}" \
 		timeout 240 qemu-system-aarch64 -M virt -cpu max -smp 2 -m 2048 \
 		-nographic -no-reboot -nic none -kernel "$UB" -initrd "$rd" "$@" \
-		> "$TMP/$name.log" 2>&1 || true
-	set -- "$name"
-	cp "$TMP/$1.log" "${QEMU_CHAINLOAD_LOGDIR:-$TMP}/qemu-chainload-$1.log" 2>/dev/null || true
+		> "$TMP/$name.log" 2>&1 || {
+			local status=$?
+			cat "$TMP/$name.log" >&2
+			echo "FAIL  [$name] QEMU exited with status $status" >&2
+			fail=1
+		}
+	if [[ -n "${QEMU_CHAINLOAD_LOGDIR:-}" ]]; then
+		cp "$TMP/$name.log" "$QEMU_CHAINLOAD_LOGDIR/qemu-chainload-$name.log"
+	fi
 }
 expect() { # name pattern description
 	if grep -qE "$2" "$TMP/$1.log"; then echo "PASS  [$1] $3"; else echo "FAIL  [$1] $3"; fail=1; fi
@@ -40,7 +48,17 @@ expect good 'Hash\(es\) for Image 2 \(ramdisk-1\): sha256\+' "ramdisk hash verif
 expect good 'BERLNA-UBOOT: stage=booti' "reached booti"
 expect good 'Starting kernel' "U-Boot handed over to Linux"
 expect good 'BERLNA-DIAG: KERNEL-OK' "payload kernel reached userspace (KERNEL-OK)"
-expect good 'Freeing initrd memory: 1[01][0-9][0-9]K' "kernel got the FIT initramfs, not the whole ABL ramdisk"
+# Check the exact U-Boot load range and allow Linux to free only complete pages.
+range=$(sed -nE 's/.*Loading Ramdisk to ([0-9a-f]+), end ([0-9a-f]+).* OK.*/\1 \2/p' "$TMP/good.log")
+freed_kib=$(sed -nE 's/.*Freeing initrd memory: ([0-9]+)K.*/\1/p' "$TMP/good.log")
+if [[ "$range" =~ ^([0-9a-f]+)\ ([0-9a-f]+)$ && "$freed_kib" =~ ^[0-9]+$ ]] &&
+	((16#${range#* } - 16#${range% *} == initramfs_bytes &&
+	  freed_kib * 1024 <= initramfs_bytes && freed_kib * 1024 > initramfs_bytes - 2 * 65536)); then
+	echo "PASS  [good] kernel freed the FIT initramfs region"
+else
+	echo "FAIL  [good] load range '$range', freed '$freed_kib' KiB (FIT initramfs is $initramfs_bytes bytes)"
+	fail=1
+fi
 expect good 'BERLNA-DIAG: qemu-test-complete' "diagnostics completed"
 expect_not good 'Kernel panic|chainload failed' "no panic, no chainload failure"
 

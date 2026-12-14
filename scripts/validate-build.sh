@@ -11,6 +11,7 @@ assert_no_device_ops
 
 KO="$OUT_DIR/kbuild"; ART="$OUT_DIR/artifacts"; LOGS="$OUT_DIR/logs"
 SUM="$LOGS/validation-summary.txt"
+mkdir -p "$LOGS"
 : > "$SUM"
 result() { printf '%-34s %s\n' "$1" "$2" | tee -a "$SUM" >&2; }
 
@@ -19,7 +20,8 @@ MAKE=(make -C "$KERNEL_SRC" O="$KO" ARCH=arm64 LLVM=1 -j"${JOBS:-$(nproc)}")
 
 # 1. dtc W=1
 "${MAKE[@]}" W=1 "qcom/$DTB_NAME.dtb" > "$LOGS/dtc-w1.log" 2>&1 || die "dtb build with W=1 failed"
-grep -E "$DTB_NAME|sm7325|kodiak|pm7325|pmk8350" "$LOGS/dtc-w1.log" | grep -i warning > "$LOGS/dtc-w1-warnings.txt" || true
+awk -v board="$DTB_NAME" '($0 ~ board || /sm7325|kodiak|pm7325|pmk8350/) && tolower($0) ~ /warning/' \
+	"$LOGS/dtc-w1.log" > "$LOGS/dtc-w1-warnings.txt"
 result "dtc W=1 warnings (berlna-related)" "$(wc -l < "$LOGS/dtc-w1-warnings.txt")"
 
 # 2. dt-schema
@@ -27,13 +29,15 @@ if command -v dt-validate >/dev/null 2>&1; then
 	touch "$KERNEL_SRC/arch/arm64/boot/dts/qcom/$DTB_NAME.dts"
 	"${MAKE[@]}" CHECK_DTBS=y "qcom/$DTB_NAME.dtb" > "$LOGS/dtbs-check.log" 2>&1 \
 		|| die "dtbs_check run failed (see $LOGS/dtbs-check.log)"
-	grep -E "$DTB_NAME.dtb: " "$LOGS/dtbs-check.log" > "$LOGS/dtbs-check-findings.txt" || true
+	awk -v dtb="$DTB_NAME.dtb: " 'index($0, dtb)' "$LOGS/dtbs-check.log" > "$LOGS/dtbs-check-findings.txt"
 	result "dt-schema findings" "$(wc -l < "$LOGS/dtbs-check-findings.txt")"
 else
 	result "dt-schema findings" "SKIPPED (dt-validate not installed)"
 fi
 
-# 3. DTB assertions
+# 3. DTB assertions: the packaged DTB must be the one just rebuilt.
+cmp -s "$KO/arch/arm64/boot/dts/qcom/$DTB_NAME.dtb" "$ART/$DTB_NAME.dtb" \
+	|| die "built DTB differs from the artifact"
 if "$REPO_ROOT/tests/check-dtb.sh" "$ART/$DTB_NAME.dtb" > "$LOGS/check-dtb.log" 2>&1; then
 	result "DTB content assertions" "PASS"
 else

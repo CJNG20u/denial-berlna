@@ -21,7 +21,7 @@
 # └──────────────────────────────────────────────────────────────────────────┘
 source "$(dirname "$0")/lib.sh"
 assert_no_device_ops
-need mkbootimg unpack_bootimg sha256sum fdtput fdtget cmp
+need mkbootimg unpack_bootimg sha256sum fdtput fdtget cmp dtc python3
 
 MODE="${1:-}"
 ART="$OUT_DIR/artifacts"
@@ -100,20 +100,24 @@ case "$MODE" in
 	# QEMU virt DTB for exactly the machine tests/qemu-chainload.sh starts.
 	qemu-system-aarch64 -M virt,dumpdtb="$PKG/virt.dtb" -cpu max -smp 2 -m 2048 -nographic >/dev/null 2>&1 \
 		|| die "qemu dumpdtb failed"
-	fdtput -c "$PKG/virt.dtb" /chosen 2>/dev/null || true
+	nodes=$(fdtget -l "$PKG/virt.dtb" /)
+	if ! grep -qxF chosen <<<"$nodes"; then fdtput -c "$PKG/virt.dtb" /chosen; fi
 	# QEMU puts fresh random seeds in /chosen each run; drop them for reproducibility.
-	for p in rng-seed kaslr-seed; do fdtput -d "$PKG/virt.dtb" /chosen "$p" 2>/dev/null || true; done
+	properties=$(fdtget -p "$PKG/virt.dtb" /chosen)
+	for p in rng-seed kaslr-seed; do
+		if grep -qxF "$p" <<<"$properties"; then fdtput -d "$PKG/virt.dtb" /chosen "$p"; fi
+	done
 	fdtput -t s "$PKG/virt.dtb" /chosen bootargs "console=ttyAMA0 berlna.qemu_test=1 panic=-1"
 	# Re-serialise: fdtput -d leaves the deleted bytes in the blob's free space.
-	dtc -q -I dtb -O dtb -o "$PKG/virt.norm.dtb" "$PKG/virt.dtb" && mv "$PKG/virt.norm.dtb" "$PKG/virt.dtb"
+	dtc -q -I dtb -O dtb -o "$PKG/virt.norm.dtb" "$PKG/virt.dtb"
+	mv "$PKG/virt.norm.dtb" "$PKG/virt.dtb"
 	make_fit "$PKG/virt.dtb" "$PKG/payload.itb"
 	# Previous-bootloader FDT mimicking quirks of Motorola ABL's live FDT
 	# (Phase 3.6, /sys/firmware/fdt): /chosen/mmi,bl_sigs property names that
 	# dtc rejects, and a /reserved-memory/splash_region rewritten by ABL. QEMU
 	# adds the 64-bit linux,initrd-start/end cells itself. Used with -dtb.
-	{
-		dtc -q -I dtb -O dts "$PKG/virt.dtb"
-		cat <<-'DTS'
+	dtc -q -I dtb -O dts -o "$PKG/prevbl-abl-like.dts" "$PKG/virt.dtb"
+	cat >> "$PKG/prevbl-abl-like.dts" <<-'DTS'
 		/ {
 			reserved-memory {
 				#address-cells = <2>;
@@ -129,7 +133,7 @@ case "$MODE" in
 			};
 		};
 		DTS
-	} | dtc -q -I dts -O dtb -o "$PKG/prevbl-abl-like.dtb" -
+	dtc -q -I dts -O dtb -o "$PKG/prevbl-abl-like.dtb" "$PKG/prevbl-abl-like.dts"
 	fdtput -t s "$PKG/prevbl-abl-like.dtb" /chosen/mmi,bl_sigs 'sig=<abl;quirk:1>' x
 	! dtc -q -I dtb -O dts -o /dev/null "$PKG/prevbl-abl-like.dtb" 2>/dev/null \
 		|| die "prevbl-abl-like.dtb lost its dtc-invalid property name"
@@ -137,10 +141,10 @@ case "$MODE" in
 	# (here an odd-sized deterministic filler, so the FIT is unaligned), then
 	# the boot image ramdisk (our FIT).
 	python3 -c 'import sys,hashlib
-out=b""; i=0
-while len(out) < 3000001:
-    out += hashlib.sha256(b"vendor-ramdisk-filler-%d" % i).digest(); i += 1
-sys.stdout.buffer.write(out[:3000001])' > "$PKG/vendor-ramdisk-filler.bin"
+size = 3000001
+for offset in range(0, size, 32):
+    block = hashlib.sha256(b"vendor-ramdisk-filler-%d" % (offset // 32)).digest()
+    sys.stdout.buffer.write(block[:size - offset])' > "$PKG/vendor-ramdisk-filler.bin"
 	cat "$PKG/vendor-ramdisk-filler.bin" "$PKG/payload.itb" > "$PKG/initrd-combined.bin"
 
 	# Negative cases: wrong description, and a corrupted image hash.

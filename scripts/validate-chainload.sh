@@ -44,7 +44,11 @@ fi
 # --- STRUCTURAL: command table --------------------------------------------------
 hdr "STRUCTURAL: U-Boot command table"
 ALLOW=' abl_fit bdinfo boot bootd booti bootm coninfo cyclic dm echo editenv env exit false fdt help iminfo imxtract itest log meminfo panic poweroff printenv question_mark reset rng run setenv setexpr showvar sleep source test true version lbracket '
-mapfile -t cmds < <(aarch64-linux-gnu-nm "$UBO/u-boot" | grep -oE '_u_boot_list_2_cmd_2_[a-z_0-9]+' | sed 's/_u_boot_list_2_cmd_2_//' | sort -u)
+cmd_list=$(aarch64-linux-gnu-nm "$UBO/u-boot" | grep -oE '_u_boot_list_2_cmd_2_[a-z_0-9]+' | sed 's/_u_boot_list_2_cmd_2_//' | sort -u)
+mapfile -t cmds <<<"$cmd_list"
+for required in abl_fit iminfo imxtract booti; do
+	grep -qxF "$required" <<<"$cmd_list" || bad "missing U-Boot command $required"
+done
 extra=()
 for c in "${cmds[@]}"; do [[ "$ALLOW" == *" $c "* ]] || extra+=("$c"); done
 echo "commands: ${cmds[*]}" >> "$SUM"
@@ -73,12 +77,13 @@ fi
 # --- STRUCTURAL: image layout ---------------------------------------------------
 hdr "STRUCTURAL: u-boot-berlna.bin layout"
 UBIN="$ART/u-boot-berlna.bin"
-read -r magic tofs isize < <(python3 -I - "$UBIN" <<'EOF'
+header=$(python3 -I - "$UBIN" <<'EOF'
 import struct, sys
 h = open(sys.argv[1], "rb").read(64)
 print(h[56:60].hex(), hex(struct.unpack_from("<Q", h, 8)[0]), hex(struct.unpack_from("<Q", h, 16)[0]))
 EOF
 )
+read -r magic tofs isize <<<"$header"
 [[ "$magic" == 41524d64 ]] && ok "arm64 Image header (magic ARM\\x64), image_size=$isize" || bad "no arm64 Image header"
 # text_offset = CONFIG_TEXT_BASE - CONFIG_LNX_KRNL_IMG_TEXT_OFFSET_BASE. Our
 # fragment (with patch 0003) makes it 0x80000, the value in the stock berlna
@@ -90,7 +95,6 @@ isz_dec=$((isize))
 	|| bad "image_size $isize smaller than u-boot-berlna.bin"
 DTB="$ART/$DTB_NAME.dtb"
 dtbsz=$(stat -c %s "$DTB")
-cmp -s <(tail -c "$dtbsz" "$UBIN") "$DTB" && ok "control DTB embedded in U-Boot == validated kernel DTB" || bad "embedded control DTB differs"
 ubsz=$(stat -c %s "$UBIN")
 ok "u-boot-berlna.bin $ubsz bytes"
 
@@ -98,6 +102,7 @@ ok "u-boot-berlna.bin $ubsz bytes"
 hdr "STRUCTURAL: memory layout"
 mkdir -p "$OUT_DIR/chainload-validate"; CTRL_DTB="$OUT_DIR/chainload-validate/u-boot-berlna-control.dtb"
 tail -c "$dtbsz" "$UBIN" > "$CTRL_DTB"
+cmp -s "$CTRL_DTB" "$DTB" && ok "control DTB embedded in U-Boot == validated kernel DTB" || bad "embedded control DTB differs"
 python3 -I "$REPO_ROOT/tests/check-reserved-memory.py" "$CTRL_DTB" > "$LOGS/chainload-reserved-memory.txt" 2>&1 \
 	&& ok "U-Boot control DT reserves every downstream carveout (LMB honours /reserved-memory)" \
 	|| bad "control DT reserved-memory coverage (see $LOGS/chainload-reserved-memory.txt)"
@@ -133,27 +138,33 @@ if [[ -f "$PKG/chainload-boot-UNSAFE.img" ]]; then
 		[[ "$node" == "$want" ]] && ok "FIT $n hash-1 node == sha256 of its data" || bad "FIT $n hash-1 node ($node) != $want"
 		i=$((i + 1))
 	done
-	if diff <(dtc -q -I dtb -O dts "$DTB" | grep -v 'bootargs') <(dtc -q -I dtb -O dts "$PKG/$DTB_NAME-payload.dtb" | grep -v 'bootargs') >/dev/null; then
-		ok "payload DTB == validated DTB except /chosen/bootargs"
-	else
-		bad "payload DTB differs from validated DTB beyond bootargs"
-	fi
-	echo "payload bootargs: $(fdtget -t s "$PKG/$DTB_NAME-payload.dtb" /chosen bootargs)" >> "$SUM"
+	cp "$PKG/$DTB_NAME-payload.dtb" "$U/reverted.dtb"
+	bootargs=$(fdtget -t s "$U/reverted.dtb" /chosen bootargs)
+	[[ "$bootargs" == 'rdinit=/init loglevel=7 printk.devkmsg=on clk_ignore_unused pd_ignore_unused panic=30' ]] \
+		|| bad "unexpected payload bootargs"
+	fdtput -d "$U/reverted.dtb" /chosen bootargs
+	dtc -q -s -I dtb -O dts -o "$U/original.dts" "$DTB"
+	dtc -q -s -I dtb -O dts -o "$U/reverted.dts" "$U/reverted.dtb"
+	cmp -s "$U/original.dts" "$U/reverted.dts" \
+		&& ok "payload DTB == validated DTB except /chosen/bootargs" \
+		|| bad "payload DTB differs from validated DTB beyond /chosen/bootargs"
+	echo "payload bootargs: $bootargs" >> "$SUM"
 	sz=$(stat -c %s "$PKG/chainload-boot-UNSAFE.img")
 	((sz <= 100663296)) && ok "boot image $sz bytes <= 96 MiB boot partition" || bad "boot image too large"
 else
-	echo "SKIP  berlna chainload image not packaged (run package-chainload.sh --i-understand-this-is-unsafe)" | tee -a "$SUM"
+	bad "berlna chainload inspection image missing"
 fi
 
 # --- EMULATION ---------------------------------------------------------------------
 hdr "EMULATION: QEMU virt chainload (generic arm64; NOT berlna hardware)"
 if [[ -f "$OUT_DIR/chainload-qemu/initrd-combined.bin" && -f "$ART/u-boot-qemu-chainload-test.bin" ]]; then
 	if ! QEMU_CHAINLOAD_LOGDIR="$LOGS" "$REPO_ROOT/tests/qemu-chainload.sh" \
-		"$ART/u-boot-qemu-chainload-test.bin" "$OUT_DIR/chainload-qemu" | tee -a "$SUM"; then
+		"$ART/u-boot-qemu-chainload-test.bin" "$OUT_DIR/chainload-qemu" \
+		"$ART/initramfs-berlna-stage1.cpio.gz" | tee -a "$SUM"; then
 		fail=1
 	fi
 else
-	echo "SKIP  emulation payload missing (scripts/package-chainload.sh --qemu-test)" | tee -a "$SUM"
+	bad "emulation payload missing"
 fi
 
 hdr "HARDWARE"

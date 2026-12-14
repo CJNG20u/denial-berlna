@@ -3,7 +3,8 @@
 # Usage: tests/check-dtb.sh path/to/sm7325-motorola-berlna.dtb
 set -euo pipefail
 DTB=${1:?dtb path}
-command -v dtc >/dev/null || { echo "dtc missing"; exit 2; }
+source "$(dirname "$0")/../scripts/lib.sh"
+need dtc fdtget python3
 HERE=$(cd "$(dirname "$0")" && pwd)
 INFO=$(mktemp); trap 'rm -f "$INFO"' EXIT
 dtc -I dtb -O dts -q "$DTB" | python3 -I "$HERE/dtbinfo.py" > "$INFO"
@@ -28,7 +29,17 @@ expect_status() { # node-suffix expected(okay|disabled)
 }
 
 expect_prop / model '"Motorola Edge (2021)"'
-expect_prop / compatible '"motorola,berlna", "qcom,sm7325"'
+# Compare the complete DT string list, including order and both NUL terminators.
+compatible=$(fdtget -t bx "$DTB" / compatible)
+if python3 -I -c '
+import sys
+value = bytes(int(byte, 16) for byte in sys.argv[1].split())
+sys.exit(value != b"motorola,berlna\0qcom,sm7325\0")
+' "$compatible"; then
+	ok "/ compatible = motorola,berlna, qcom,sm7325"
+else
+	bad "/ compatible must contain exactly motorola,berlna followed by qcom,sm7325"
+fi
 
 # Hardware that must stay OFF in stage 1
 for n in ufshc@1d84000 gpu@3d00000 remoteproc@4080000 remoteproc@3700000 \
@@ -57,18 +68,23 @@ done
 
 # Regulators: exactly three, each pinned (min == max) to the downstream boot voltage
 declare -A WANT=([vreg_l2b_3p07]=3072000 [vreg_l1c_1p8]=1800000 [vreg_l10c_0p88]=880000)
-mapfile -t regs < <(awk -F'\t' '$2=="regulator-name" {gsub(/"/,"",$3); print $1"\t"$3}' "$INFO")
+reg_list=$(awk -F'\t' '$2=="regulator-name" {gsub(/"/,"",$3); print $1"\t"$3}' "$INFO")
+regs=()
+[[ -z "$reg_list" ]] || mapfile -t regs <<<"$reg_list"
+declare -A seen=()
 [[ ${#regs[@]} -eq 3 ]] && ok "regulator count = 3" || bad "regulator count = ${#regs[@]} (expected 3)"
 for r in "${regs[@]}"; do
 	p=${r%%$'\t'*}; n=${r##*$'\t'}
 	mn=$(prop "$p" regulator-min-microvolt); mx=$(prop "$p" regulator-max-microvolt)
 	mn=$((${mn//[<> ]/})); mx=$((${mx//[<> ]/}))
-	if [[ -n "${WANT[$n]:-}" && $mn -eq ${WANT[$n]} && $mx -eq ${WANT[$n]} ]]; then
+	if [[ -n "$n" && -n "${WANT[$n]:-}" && -z "${seen[$n]:-}" && $mn -eq ${WANT[$n]} && $mx -eq ${WANT[$n]} ]]; then
+		seen[$n]=1
 		ok "$n pinned at $mn uV"
 	else
-		bad "$n min=$mn max=$mx (expected ${WANT[$n]:-<unknown regulator>})"
+		bad "$n min=$mn max=$mx (expected ${WANT[${n:-unknown}]:-<unknown regulator>})"
 	fi
-	[[ -z "$(prop "$p" regulator-always-on)" ]] || bad "$n must not be always-on"
+	properties=$(fdtget -p "$DTB" "$p")
+	grep -qxF regulator-always-on <<<"$properties" && bad "$n must not be always-on"
 done
 
 # Every downstream firmware carveout covered by an enabled reserved region

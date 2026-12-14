@@ -70,13 +70,15 @@ build_variant() {
 	cp "$envfile" "$UB_SRC/board/qualcomm/$envname"
 
 	log "[$name] configuring: $defconfig + $(basename "$frag")"
-	{
+	(
+		trap 'status=$?; if ((status)); then tail -40 "$LOGS/uboot-$name-config.log" >&3; fi' EXIT
 		"${UMAKE[@]}" O="$O" "$defconfig"
 		"$UB_SRC/scripts/kconfig/merge_config.sh" -m -O "$O" "$O/.config" "$frag"
 		# Point the default environment at this variant's env file.
 		sed -i "s|^CONFIG_ENV_DEFAULT_ENV_TEXT_FILE=.*|CONFIG_ENV_DEFAULT_ENV_TEXT_FILE=\"board/qualcomm/$envname\"|" "$O/.config"
 		"${UMAKE[@]}" O="$O" olddefconfig
-	} > "$LOGS/uboot-$name-config.log" 2>&1 || { tail -30 "$LOGS/uboot-$name-config.log"; die "[$name] configure failed"; }
+	) 3>&2 > "$LOGS/uboot-$name-config.log" 2>&1
+
 	grep -v '^CONFIG_ENV_DEFAULT_ENV_TEXT_FILE=' "$frag" > "$O/fragment.check"
 	check_fragment "$O/fragment.check" "$O/.config" "$LOGS/uboot-$name-config-mismatch.txt"
 
@@ -88,6 +90,7 @@ build_variant() {
 	grep -iE '(^|[^a-z])(warning|error):' "$LOGS/uboot-$name-build.log" > "$LOGS/uboot-$name-build-warnings.txt" || true
 }
 
+artifacts=()
 for t in "${targets[@]}"; do
 	case "$t" in
 	berlna)
@@ -101,12 +104,14 @@ for t in "${targets[@]}"; do
 		dtbsz=$(stat -c %s "$DTB")
 		off=$((total - dtbsz))
 		((off >= nodtb && off - nodtb < 8)) || die "unexpected u-boot.bin layout (nodtb=$nodtb total=$total dtb=$dtbsz)"
-		cmp -s <(tail -c "$dtbsz" "$O/u-boot.bin") "$DTB" || die "embedded control DTB differs from $DTB"
+		tail -c "$dtbsz" "$O/u-boot.bin" > "$O/control-check.dtb"
+		cmp -s "$O/control-check.dtb" "$DTB" || die "embedded control DTB differs from $DTB"
 		# ABL loads it as a Linux arm64 Image: header magic "ARM\x64" at 0x38.
 		[[ "$(dd if="$O/u-boot.bin" bs=1 skip=56 count=4 status=none | od -An -tx1 | tr -d ' ')" == 41524d64 ]] \
 			|| die "u-boot.bin lacks the arm64 Image header (LINUX_KERNEL_IMAGE_HEADER)"
 		cp "$O/u-boot.bin" "$ART/u-boot-berlna.bin"
 		cp "$O/.config" "$ART/config-u-boot-berlna"
+		artifacts+=(u-boot-berlna.bin config-u-boot-berlna)
 		;;
 	qemu)
 		# Emulation variant: same patches, same berlna_boot script; generic
@@ -135,6 +140,7 @@ for t in "${targets[@]}"; do
 		build_variant qemu qemu_arm64_defconfig "$REPO_ROOT/bootloader/configs/qemu-chainload-test.config" \
 			"$OUT_DIR/denial-berlna-qemu.env"
 		cp "$OUT_DIR/uboot-qemu/u-boot.bin" "$ART/u-boot-qemu-chainload-test.bin"
+		artifacts+=(u-boot-qemu-chainload-test.bin)
 		;;
 	*) die "unknown target $t" ;;
 	esac
@@ -147,12 +153,16 @@ done
 	echo "u_boot_sha=$have_sha"
 	echo "patches=$(cd "$REPO_ROOT/bootloader/patches" && sha256sum *.patch | sha256sum | cut -d' ' -f1)"
 	echo "repo_sha=$(git -C "$REPO_ROOT" rev-parse HEAD 2>/dev/null || echo unknown)$(git -C "$REPO_ROOT" diff --quiet 2>/dev/null || echo -dirty)"
-	echo "cross_gcc=$(aarch64-linux-gnu-gcc --version | head -1)"
+	version=$(aarch64-linux-gnu-gcc --version)
+	printf 'cross_gcc=%s\n' "${version%%$'\n'*}"
 	echo "control_dtb=$DTB_NAME.dtb sha256=$(sha256sum "$DTB" | cut -d' ' -f1)"
 	echo "SOURCE_DATE_EPOCH=$SOURCE_DATE_EPOCH"
-	[[ -f "$OUT_DIR/uboot-berlna/u-boot.bin" ]] && echo "u_boot_version=$(strings "$OUT_DIR/uboot-berlna/u-boot.bin" | grep -m1 '^U-Boot 20')"
+	if [[ -f "$OUT_DIR/uboot-berlna/u-boot.bin" ]]; then
+		version=$(strings "$OUT_DIR/uboot-berlna/u-boot.bin" | awk '/^U-Boot 20/ && !found {print; found=1}')
+		printf 'u_boot_version=%s\n' "$version"
+	fi
 } > "$ART/build-info-uboot.txt"
 
-(cd "$ART" && sha256sum $(ls u-boot-berlna.bin config-u-boot-berlna u-boot-qemu-chainload-test.bin 2>/dev/null) > SHA256SUMS.uboot)
+(cd "$ART" && sha256sum "${artifacts[@]}" > SHA256SUMS.uboot)
 log "artifacts:"; (cd "$ART" && cat SHA256SUMS.uboot) >&2
 log "build warnings: $(cat "$LOGS"/uboot-*-build-warnings.txt 2>/dev/null | wc -l)"
