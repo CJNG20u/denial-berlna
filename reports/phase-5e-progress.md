@@ -20,7 +20,7 @@ active ramoops zones, and `/sys/fs/pstore` was empty after the failed boot.
 | Fact | Evidence | Label |
 |---|---|---|
 | Stock effective DT reserves ramoops | Live FDT from `/sys/firmware/fdt` (private `live-abl-fdt.dtb`, captured Phase 3.6): `/reserved-memory/ramoops_mem`, `compatible = "ramoops"`, `no-map`, `reg = <0x0 0xae000000 0x0 0xc0000>`, `console-size = <0x40000>`, `pmsg-size = <0x40000>`, `record-size = <0x3f800>` | Verified |
-| Installed effective DT agrees | Berlin base DT (`vendor_boot` Yupik) + installed `dtbo_a.img` entry 5 (`berlna`), via `fdtoverlay`; same node/properties | Verified |
+| Installed effective DT agrees | Yupik base DT (`vendor_boot`) + installed `dtbo_a.img` entry 5 (`berlna`), via `fdtoverlay`; same node/properties | Verified |
 | Official 17-12 package effective DT agrees | `firmware/effective/berlna-effective.dtb`; same node/properties | Verified |
 | The node comes from the DTBO, not the base DTB | Installed `vendor_boot` Yupik base DTB has no ramoops node; every installed `dtbo_a.img` entry contains the ramoops fragment (entry 5 is the berlna overlay, fragment targeting `&reserved_memory`) | Verified |
 | The repo already recorded the carveout | `tests/check-reserved-memory.py` has `("moto_ramoops", 0xAE000000, 0xC0000, "yupik-moto-extra-overlay.dtsi ramoops")` | Verified |
@@ -189,6 +189,17 @@ unchanged.
 - `tests/check-dtb.sh` and `tests/check-dtb-regressions.sh` — **PASS**.
 - `tests/phase4-regressions.py` — **PASS** when run with the repo tool PATH.
 
+### Tested commits and CI
+
+| Commit | Scope | CI outcome |
+|---|---|---|
+| `de7238f` | Ramoops correction, layout verifier, DTB regressions, host tests | Run 49336552085 cancelled after hanging in the runner's "Install host tools" apt step for 32 min; superseded by the green run below, which includes this commit |
+| `dd964b2` | Diagnostic beacon variant, build/package/validation, runbook/checklist | **PASS** — [run 49343190669](https://github.com/CJNG20u/denial-berlna/actions/runs/49343190669), build 21m03s |
+
+The Phase 5E code and image hashes above were built and validated on the host
+at `dd964b2`; the production U-Boot binary and production image remained
+byte-identical to the Phase 5C/5D values throughout.
+
 ## Remaining before any device action
 
 1. Independent kernel/safety review of patch 0005, the new custom command, the
@@ -202,8 +213,8 @@ unchanged.
 
 | Gate | Status |
 |---|---|
-| Host-side ramoops/DT verification and report correction | **GO** (local checks pass; CI run to be recorded after push) |
-| Diagnostic beacon/U-Boot variant and host validation | **GO** (local checks pass; 0 warnings; production binary unchanged) |
+| Host-side ramoops/DT verification and report correction | **GO** (CI run 49343190669 passed; includes `de7238f`) |
+| Diagnostic beacon/U-Boot variant and host validation | **GO** (CI run 49343190669 passed, 21m03s; 0 warnings locally; production binary unchanged) |
 | New diagnostic image | **BUILT** (`9bf87b07…005e`); **UNREVIEWED / NOT AUTHORIZED** |
 | Physical boot / any device operation | **NO-GO** pending independent review and fresh owner approval |
 | Recovery readiness | **NO-GO** (no blankflash; exact installed stock boot missing; HAB trust offline unverified; one-way 17-12 upgrade) |

@@ -133,7 +133,8 @@ Either:
   screen appears; or
 - with USB debugging already authorized: `adb reboot bootloader`.
 
-In a **second terminal** (the logger owns the first):
+In a **third terminal** (the logger owns the first; host kernel monitoring
+owns the second):
 
 **fish**
 
@@ -303,10 +304,11 @@ not boot, stop: do not flash anything; the recovery decision is separate.
 
 ### Persistent pstore/ramoops check (owner, read-only root, separate approval)
 
-Stock Android reserves `0xae000000+0xc0000` for ramoops through the berlna
-DTBO overlay and does not clear it on a `hardware_reset` boot (corrected in
-`reports/phase-5d-first-boot-results.md` §5). After a reset and Android boot,
-read it **before** any other diagnostic:
+This is **OP-5** (a separate read-only root operation, not part of the
+unprivileged OP-4 set). Stock Android reserves `0xae000000+0xc0000` for ramoops
+through the berlna DTBO overlay and does not clear it on a `hardware_reset` boot
+(corrected in `reports/phase-5d-first-boot-results.md` §5). After a reset and
+Android boot, read it **before** any other diagnostic:
 
 ```sh
 adb shell su -c 'ls -l /sys/fs/pstore'

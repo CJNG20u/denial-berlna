@@ -50,6 +50,37 @@ and records disconnects.
 If an interactive session is needed, use a second terminal only after the
 logger is stopped; the owner must agree to any typed command in advance.
 
+## Required host kernel USB monitoring
+
+The ACM logger only sees a port that enumerates. Run an independent host kernel
+monitor in a second terminal for the whole attempt (including fastboot and the
+post-reset checks):
+
+```sh
+journalctl -k -f -o short-iso | tee "$HOME/denial-berlna-logs/host-kernel-$(date -u +%Y%m%dT%H%M%SZ).log"
+```
+
+It records fastboot connect/disconnect, every `new ... USB device` and
+`idVendor` line, and any xHCI/PHY errors even when no ACM port appears. Both the
+ACM logger and this host kernel log are required for the diagnostic attempt; a
+missing enumeration line in the kernel log proves no gadget reached the host.
+
+## Persistent pstore/ramoops after reset
+
+Stock Android reserves `0xae000000+0xc0000` for ramoops through the berlna DTBO
+overlay and does not clear it on a `hardware_reset` boot (see
+[Phase 5D results](../reports/phase-5d-first-boot-results.md) §5 and
+[Phase 5E progress](../reports/phase-5e-progress.md)). The diagnostic initramfs
+mounts pstore read-only and writes `BERLNA-DIAG` markers to `/dev/kmsg`
+(`console-ramoops-0`) and `/dev/pmsg0` (`pmsg-ramoops-0`). After a reset, read
+`/sys/fs/pstore` read-only (root, separate owner approval) before anything
+else; `dmesg-ramoops-0/1` hold oops/panic dumps. If the reset reason is
+`kernel_panic`, `hw_warmreset`, `watchdog` or `pmic_watchdog`, Motorola's vendor
+`apanic` services may copy records to `/data/vendor/dontpanic/` and the `kpan`
+path; on `hardware_reset` those services do not run. The stock layout is two
+`0x20000` dmesg zones, `0x40000` console and `0x40000` pmsg (`record-size
+0x3f800` rounds down to `0x20000` in the kernel).
+
 ## Markers and what to record
 
 Expected order (from `initramfs/init`):

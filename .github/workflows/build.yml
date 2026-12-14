@@ -86,7 +86,7 @@ jobs:
       - name: Validate (dtc, dt-schema, DTB asserts, initramfs safety, QEMU)
         run: scripts/validate-build.sh
 
-      - name: Build U-Boot (berlna chainload + QEMU emulation variant)
+      - name: Build U-Boot (berlna, berlna-diag and QEMU emulation variants)
         run: scripts/build-bootloader.sh
 
       - name: Package (inspection only, UNSAFE)
