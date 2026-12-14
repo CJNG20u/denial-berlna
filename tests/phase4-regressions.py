@@ -134,6 +134,36 @@ class RegressionTests(unittest.TestCase):
                 config.write_text(content)
                 self.assertEqual(self.command(checker, config).returncode, expected)
 
+    def test_bootloader_patches_have_portable_headers(self):
+        """git apply rejects the i/ w/ prefixes some diff tools emit."""
+        patches = sorted((ROOT / "bootloader/patches").glob("[0-9]*.patch"))
+        self.assertGreaterEqual(len(patches), 4, "expected patch series 0001-0004")
+        for patch in patches:
+            text = patch.read_text()
+            for number, line in enumerate(text.splitlines(), 1):
+                if line.startswith("diff --git"):
+                    self.assertRegex(
+                        line, r"^diff --git a/\S+ b/\S+$",
+                        f"{patch.name}:{number}: {line}")
+                elif line.startswith("--- "):
+                    self.assertRegex(
+                        line, r"^--- (?:a/\S+|/dev/null)$",
+                        f"{patch.name}:{number}: {line}")
+                elif line.startswith("+++ "):
+                    self.assertRegex(
+                        line, r"^\+\+\+ (?:b/\S+|/dev/null)$",
+                        f"{patch.name}:{number}: {line}")
+
+    def test_fail_closed_patch_keeps_its_guards(self):
+        patch = (ROOT / "bootloader/patches/"
+                 "0004-mach-snapdragon-fail-closed-memory-map-and-relocation.patch")
+        text = patch.read_text()
+        for fragment in ("board_check_relocation", "qcom_reserve_prevbl_regions",
+                         "return -ENOMEM", "common/board_f.c",
+                         "include/init.h"):
+            with self.subTest(fragment=fragment):
+                self.assertIn(fragment, text)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

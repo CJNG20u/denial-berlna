@@ -1,6 +1,18 @@
 # scripts/
 
-No scripts are published yet. Device-modifying scripts are **forbidden** until approved (see AGENTS.md).
+Build and validation scripts are host-only by default. Device-modifying scripts
+are **forbidden** until approved (see AGENTS.md); `scripts/lib.sh` refuses known
+device operations.
+
+| Script | Purpose |
+|---|---|
+| `firmware/memory_contract.py` | Fail-closed ABL/U-Boot/Linux memory placement verifier. See `docs/abl-memory-contract.md`. |
+| `firmware/check_backup.py`, `firmware/avb_verify.py` | Offline backup inventory and AVB descriptor checks. |
+| `build-bootloader.sh`, `package-chainload.sh`, `validate-chainload.sh` | Build, package and validate the RAM-only U-Boot chainload. |
+| `validate-build.sh` | DTB, initramfs and QEMU checks for the kernel build. |
+
+Tests live in `tests/`; `tests/test-memory-contract.py` covers the placement
+contract and `tests/phase4-regressions.py` covers the other release gates.
 
 Read-only data collection commands are listed in `docs/hardware-audit.md` §8. Store output outside the repo.
 

@@ -176,6 +176,14 @@ else
 	bad "berlna chainload inspection image missing"
 fi
 
+hdr "STRUCTURAL: ABL memory placement contract (host-only)"
+if OUT_DIR="$OUT_DIR" python3 -I -B "$REPO_ROOT/tests/test-memory-contract.py" \
+	> "$LOGS/memory-contract-tests.txt" 2>&1; then
+	ok "memory contract unit + artifact integration tests passed (synthetic ABL map; live FDT is private)"
+else
+	bad "memory contract tests failed (see $LOGS/memory-contract-tests.txt)"
+fi
+
 # --- EMULATION ---------------------------------------------------------------------
 hdr "EMULATION: QEMU virt chainload (generic arm64; NOT berlna hardware)"
 if [[ -f "$OUT_DIR/chainload-qemu/initrd-combined.bin" && -f "$ART/u-boot-qemu-chainload-test.bin" ]]; then
