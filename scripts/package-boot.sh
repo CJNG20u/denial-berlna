@@ -20,11 +20,13 @@
 # (unpack_bootimg round-trip) and so the blocker analysis is concrete.
 source "$(dirname "$0")/lib.sh"
 assert_no_device_ops
-need mkbootimg unpack_bootimg cpio gzip sha256sum
+source "$REPO_ROOT/scripts/mkbootimg-toolchain.sh"
+need cpio gzip sha256sum fdtput fdtget cmp
 
 [[ "${1:-}" == "--i-understand-this-is-unsafe" ]] \
 	|| die "refusing: pass --i-understand-this-is-unsafe (output is for host-side inspection only)"
 
+check_bootimg_tools
 ART="$OUT_DIR/artifacts"
 PKG="$OUT_DIR/UNSAFE-unreviewed-packaging"
 mkdir -p "$PKG"
@@ -43,7 +45,7 @@ EMPTY="$PKG/vendor-ramdisk-empty.cpio"
 
 COMMON=(--header_version 3 --pagesize 4096 --base 0x00000000)
 
-mkbootimg "${COMMON[@]}" \
+run_bootimg_tool mkbootimg "${COMMON[@]}" \
 	--kernel "$ART/Image" \
 	--ramdisk "$ART/initramfs-berlna-stage1.cpio.gz" \
 	--cmdline "$CMDLINE" \
@@ -52,34 +54,34 @@ mkbootimg "${COMMON[@]}" \
 
 # Packaging-only DTB copy with the downstream base DTB's selection IDs
 # (yupik.dtsi:31 msm-id <475 0x10000>, yupik-moto-base.dts:18 board-id <0 0>).
-need fdtput fdtget
 PKG_DTB="$PKG/$DTB_NAME-abl-ids.dtb"
 cp "$ART/$DTB_NAME.dtb" "$PKG_DTB"
 fdtput -t u "$PKG_DTB" / qcom,msm-id 475 0x10000
 fdtput -t u "$PKG_DTB" / qcom,board-id 0 0
 [[ "$(fdtget -t u "$PKG_DTB" / qcom,msm-id)" == "475 65536" ]] || die "msm-id injection failed"
 
-mkbootimg "${COMMON[@]}" \
+run_bootimg_tool mkbootimg "${COMMON[@]}" \
 	--vendor_boot "$PKG/vendor_boot-UNSAFE.img" \
 	--vendor_ramdisk "$EMPTY" \
 	--vendor_cmdline "" \
 	--dtb "$PKG_DTB"
 
+[[ "$(fdtget -t u "$PKG_DTB" / qcom,board-id)" == "0 0" ]] || die "board-id injection failed"
+check=(python3 -I -S "$REPO_ROOT/tests/check-bootimg-v3.py")
+"${check[@]}" boot "$PKG/boot-UNSAFE.img" "$ART/Image" "$ART/initramfs-berlna-stage1.cpio.gz"
+"${check[@]}" vendor_boot "$PKG/vendor_boot-UNSAFE.img" "$EMPTY" "$PKG_DTB"
+
 # Round-trip validation
 for img in boot-UNSAFE.img vendor_boot-UNSAFE.img; do
 	rm -rf "$PKG/unpack-$img"
-	unpack_bootimg --boot_img "$PKG/$img" --out "$PKG/unpack-$img" > "$PKG/unpack-$img.txt"
+	run_bootimg_tool unpack_bootimg --boot_img "$PKG/$img" --out "$PKG/unpack-$img" > "$PKG/unpack-$img.txt"
 done
 grep -q 'boot image header version: 3' "$PKG/unpack-boot-UNSAFE.img.txt" || die "boot.img header is not v3"
 grep -q 'vendor boot image header version: 3' "$PKG/unpack-vendor_boot-UNSAFE.img.txt" || die "vendor_boot header is not v3"
 cmp -s "$PKG/unpack-boot-UNSAFE.img/kernel" "$ART/Image" || die "kernel round-trip mismatch"
+cmp -s "$PKG/unpack-boot-UNSAFE.img/ramdisk" "$ART/initramfs-berlna-stage1.cpio.gz" || die "ramdisk round-trip mismatch"
+cmp -s "$PKG/unpack-vendor_boot-UNSAFE.img/vendor_ramdisk" "$EMPTY" || die "vendor ramdisk round-trip mismatch"
 cmp -s "$PKG/unpack-vendor_boot-UNSAFE.img/dtb" "$PKG_DTB" || die "dtb round-trip mismatch"
-
-# Size limits from BoardConfigCommon.mk (boot/vendor_boot = 100663296 bytes)
-for img in boot-UNSAFE.img vendor_boot-UNSAFE.img; do
-	sz=$(stat -c %s "$PKG/$img")
-	((sz <= 100663296)) || die "$img is $sz bytes, exceeds 96 MiB partition"
-done
 
 cat > "$PKG/DO-NOT-FLASH.txt" <<'EOF'
 UNSAFE / UNREVIEWED host-side packaging output from denial-berlna.
@@ -87,4 +89,4 @@ Do not flash these images or pass them to fastboot boot.
 Blockers: docs/boot-blockers.md. Approval rules: AGENTS.md.
 EOF
 (cd "$PKG" && sha256sum boot-UNSAFE.img vendor_boot-UNSAFE.img > SHA256SUMS)
-log "packaged (UNSAFE, inspection only):"; (cd "$PKG" && ls -l ./*.img && cat SHA256SUMS) >&2
+log "packaged (UNSAFE, inspection only):"; (cd "$PKG" && ls -l boot-UNSAFE.img vendor_boot-UNSAFE.img && cat SHA256SUMS) >&2

@@ -38,9 +38,14 @@ jobs:
           sudo apt-get install -y -q --no-install-recommends \
             clang lld llvm bc bison flex libssl-dev libelf-dev cpio \
             device-tree-compiler gcc-aarch64-linux-gnu libc6-dev-arm64-cross qemu-user qemu-system-arm \
-            mkbootimg file python3-venv xxd libgnutls28-dev uuid-dev
+            file python3-venv xxd libgnutls28-dev uuid-dev
           python3 -m venv "$DTSCHEMA_VENV"
           "$DTSCHEMA_VENV/bin/pip" install -q dtschema yamllint
+
+      - name: Fetch and smoke-test Android image tools
+        run: |
+          scripts/fetch-sources.sh mkbootimg
+          tests/check-bootimg-tools.sh
 
       # Restore/save split: saved right after a successful fetch, even if a
       # later step fails (plain actions/cache saves only on job success).

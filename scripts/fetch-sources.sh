@@ -2,7 +2,7 @@
 # Fetch every upstream dependency at the exact commit pinned in scripts/sources.lock.
 # Checkouts go to $SRC_DIR (default: ../denial-berlna-src), never into this repo.
 #
-# Usage: scripts/fetch-sources.sh [name...]     (default: kernel + busybox + u-boot)
+# Usage: scripts/fetch-sources.sh [name...]     (default: kernel + busybox + u-boot + mkbootimg)
 #        scripts/fetch-sources.sh --all          (also reference trees: LineageOS, Motorola)
 source "$(dirname "$0")/lib.sh"
 need git curl sha256sum
@@ -58,7 +58,7 @@ fetch_tarball() {
 
 targets=("$@")
 if [[ ${#targets[@]} -eq 0 ]]; then
-	targets=(linux-perpetua busybox u-boot)
+	targets=(linux-perpetua busybox u-boot mkbootimg)
 elif [[ "${targets[0]}" == "--all" ]]; then
 	target_list=$(awk '!/^[[:space:]]*#/ && NF>=4 {print $1}' "$LOCK_FILE")
 	[[ -n "$target_list" ]] || die "no sources in sources.lock"

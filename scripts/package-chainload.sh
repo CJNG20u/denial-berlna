@@ -21,9 +21,11 @@
 # └──────────────────────────────────────────────────────────────────────────┘
 source "$(dirname "$0")/lib.sh"
 assert_no_device_ops
-need mkbootimg unpack_bootimg sha256sum fdtput fdtget cmp dtc python3
+source "$REPO_ROOT/scripts/mkbootimg-toolchain.sh"
+need sha256sum fdtput fdtget cmp dtc python3 gzip realpath
 
 MODE="${1:-}"
+OUT_DIR=$(realpath -m "$OUT_DIR")
 ART="$OUT_DIR/artifacts"
 MKIMAGE="$OUT_DIR/uboot-berlna/tools/mkimage"
 [[ -x "$MKIMAGE" ]] || MKIMAGE="$OUT_DIR/uboot-qemu/tools/mkimage"
@@ -35,17 +37,30 @@ grep -qxF "berlna_desc=$FIT_DESC" "$REPO_ROOT/bootloader/configs/denial-berlna.e
 	|| die "FIT description out of sync with bootloader/configs/denial-berlna.env"
 
 # make_fit <dtb> <out.itb>: kernel Image.gz + DTB + initramfs, SHA-256 per image.
-make_fit() {
-	local dtb=$1 out=$2 its="${2%.itb}.its"
-	cat > "$its" <<-EOF
+make_fit() (
+	local dtb=$1 out=$2 work release
+	work=$(mktemp -d)
+	trap 'rm -rf "$work"' EXIT
+	release=$(cat "$OUT_DIR/kbuild/include/config/kernel.release")
+	[[ "$release" =~ ^[A-Za-z0-9._+~-]+$ ]] || die "invalid kernel release in FIT description"
+	local dtb_size
+	dtb_size=$(stat -c %s "$dtb")
+	((dtb_size > 0 && dtb_size <= 2 * 1024 * 1024)) || die "DTB exceeds U-Boot FDT buffer"
+	ln -s "$ART/Image.gz" "$work/kernel.gz"
+	ln -s "$ART/initramfs-berlna-stage1.cpio.gz" "$work/ramdisk.cpio.gz"
+	ln -s "$dtb" "$work/payload.dtb"
+	cd "$work"
+	# mkimage runs dtc through a shell. Pass fixed filenames and use relative
+	# incbin paths, so host directory names do not enter the command or DTS.
+	cat > payload.its <<-EOF
 	/dts-v1/;
 	/ {
 		description = "$FIT_DESC";
 		#address-cells = <1>;
 		images {
 			kernel-1 {
-				description = "Linux $(cat "$OUT_DIR/kbuild/include/config/kernel.release" 2>/dev/null || echo unknown)";
-				data = /incbin/("$ART/Image.gz");
+				description = "Linux $release";
+				data = /incbin/("kernel.gz");
 				type = "kernel_noload";
 				arch = "arm64";
 				os = "linux";
@@ -55,8 +70,8 @@ make_fit() {
 				hash-1 { algo = "sha256"; };
 			};
 			fdt-1 {
-				description = "$(basename "$dtb")";
-				data = /incbin/("$dtb");
+				description = "payload DTB";
+				data = /incbin/("payload.dtb");
 				type = "flat_dt";
 				arch = "arm64";
 				compression = "none";
@@ -64,7 +79,7 @@ make_fit() {
 			};
 			ramdisk-1 {
 				description = "initramfs-berlna-stage1";
-				data = /incbin/("$ART/initramfs-berlna-stage1.cpio.gz");
+				data = /incbin/("ramdisk.cpio.gz");
 				type = "ramdisk";
 				arch = "arm64";
 				os = "linux";
@@ -83,13 +98,31 @@ make_fit() {
 		};
 	};
 	EOF
-	"$MKIMAGE" -f "$its" "$out" > "${out%.itb}.mkimage.txt" || die "mkimage failed for $out"
-	[[ "$(fdtget -t s "$out" / description)" == "$FIT_DESC" ]] || die "FIT description check failed"
-}
+	"$MKIMAGE" -f payload.its payload.itb > "${out%.itb}.mkimage.txt" || die "mkimage failed for $out"
+	[[ "$(fdtget -t s payload.itb / description)" == "$FIT_DESC" ]] || die "FIT description check failed"
+	cp payload.its "${out%.itb}.its"
+	mv payload.itb "$out"
+)
 
-for f in Image.gz "$DTB_NAME.dtb" initramfs-berlna-stage1.cpio.gz; do
+for f in Image Image.gz "$DTB_NAME.dtb" initramfs-berlna-stage1.cpio.gz; do
 	[[ -f "$ART/$f" ]] || die "missing $ART/$f: build kernel and initramfs first"
 done
+
+# The Qualcomm board allocates 128 MiB kernel/ramdisk and 2 MiB FDT buffers.
+# imxtract also caps decompression at CONFIG_SYS_XIMG_LEN (both variants).
+case "$MODE" in
+	--qemu-test) cfg="$OUT_DIR/uboot-qemu/.config" ;;
+	--i-understand-this-is-unsafe) cfg="$ART/config-u-boot-berlna" ;;
+	*) die "usage: $0 --qemu-test | --i-understand-this-is-unsafe" ;;
+esac
+ximg_limit=$(sed -n 's/^CONFIG_SYS_XIMG_LEN=//p' "$cfg")
+[[ "$ximg_limit" =~ ^0x[0-9a-fA-F]+$ ]] || die "invalid U-Boot extraction limit"
+kernel_size=$(stat -c %s "$ART/Image")
+ramdisk_size=$(stat -c %s "$ART/initramfs-berlna-stage1.cpio.gz")
+((kernel_size > 0 && kernel_size <= ximg_limit && kernel_size <= 128 * 1024 * 1024)) \
+	|| die "kernel exceeds U-Boot extraction capacity"
+((ramdisk_size > 0 && ramdisk_size <= 128 * 1024 * 1024)) || die "initramfs exceeds extraction capacity"
+gzip -dc "$ART/Image.gz" | cmp - "$ART/Image" || die "Image.gz does not match the validated Image"
 
 case "$MODE" in
 --qemu-test)
@@ -165,6 +198,7 @@ for offset in range(0, size, 32):
 	;;
 
 --i-understand-this-is-unsafe)
+	check_bootimg_tools
 	PKG="$OUT_DIR/UNSAFE-chainload"
 	rm -rf "$PKG"; mkdir -p "$PKG"
 	[[ -f "$ART/u-boot-berlna.bin" ]] || die "run scripts/build-bootloader.sh berlna first"
@@ -183,20 +217,20 @@ for offset in range(0, size, 32):
 	# Header v3 boot image, as berlna's ABL expects (BoardConfigCommon.mk:
 	# BOARD_BOOT_HEADER_VERSION 3, pagesize 4096, base 0). os_version and
 	# patch level mirror the installed stock build (13, 2024-05).
-	mkbootimg --header_version 3 --pagesize 4096 --base 0x00000000 \
+	run_bootimg_tool mkbootimg --header_version 3 --pagesize 4096 --base 0x00000000 \
 		--kernel "$ART/u-boot-berlna.bin" \
 		--ramdisk "$PKG/payload.itb" \
 		--cmdline "" \
 		--os_version 13.0.0 --os_patch_level 2024-05 \
 		-o "$PKG/chainload-boot-UNSAFE.img"
 
+	python3 -I -S "$REPO_ROOT/tests/check-bootimg-v3.py" boot "$PKG/chainload-boot-UNSAFE.img" \
+		"$ART/u-boot-berlna.bin" "$PKG/payload.itb"
 	rm -rf "$PKG/unpack"
-	unpack_bootimg --boot_img "$PKG/chainload-boot-UNSAFE.img" --out "$PKG/unpack" > "$PKG/unpack.txt"
+	run_bootimg_tool unpack_bootimg --boot_img "$PKG/chainload-boot-UNSAFE.img" --out "$PKG/unpack" > "$PKG/unpack.txt"
 	grep -q 'boot image header version: 3' "$PKG/unpack.txt" || die "boot image header is not v3"
 	cmp -s "$PKG/unpack/kernel" "$ART/u-boot-berlna.bin" || die "kernel (U-Boot) round-trip mismatch"
 	cmp -s "$PKG/unpack/ramdisk" "$PKG/payload.itb" || die "ramdisk (FIT) round-trip mismatch"
-	sz=$(stat -c %s "$PKG/chainload-boot-UNSAFE.img")
-	((sz <= 100663296)) || die "boot image is $sz bytes, exceeds the 96 MiB boot partition size"
 
 	cat > "$PKG/DO-NOT-FLASH.txt" <<-'EOF'
 	UNSAFE / UNREVIEWED host-side packaging output from denial-berlna.
@@ -207,8 +241,5 @@ for offset in range(0, size, 32):
 	EOF
 	(cd "$PKG" && sha256sum chainload-boot-UNSAFE.img payload.itb "$DTB_NAME-payload.dtb" > SHA256SUMS)
 	log "packaged (UNSAFE, inspection only):"; (cd "$PKG" && ls -l ./*.img ./*.itb && cat SHA256SUMS) >&2
-	;;
-*)
-	die "usage: $0 --qemu-test | --i-understand-this-is-unsafe"
 	;;
 esac

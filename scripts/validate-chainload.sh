@@ -10,8 +10,10 @@
 #        package-chainload.sh --qemu-test / --i-understand-this-is-unsafe)
 source "$(dirname "$0")/lib.sh"
 assert_no_device_ops
-need python3 dtc fdtget cmp sha256sum unpack_bootimg aarch64-linux-gnu-nm
+source "$REPO_ROOT/scripts/mkbootimg-toolchain.sh"
+need python3 dtc fdtget cmp sha256sum fdtput aarch64-linux-gnu-nm
 
+check_bootimg_tools
 ART="$OUT_DIR/artifacts"
 LOGS="$OUT_DIR/logs"
 UBO="$OUT_DIR/uboot-berlna"
@@ -114,18 +116,37 @@ m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m)
 a = int(sys.argv[1], 16)
 sys.exit(1 if any(b <= a < b + s for _, b, s, _ in m.DOWNSTREAM) else 0)
 EOF
-echo "runtime placement: kernel/ramdisk/fdt/FIT buffers come from LMB (board_late_init, abl_fit), which excludes /reserved-memory, U-Boot itself, and (patch 0002) ABL's ramdisk and FDT" >> "$SUM"
+echo "runtime placement: Snapdragon LMB allocation and ABL region reservations require hardware review" >> "$SUM"
 
 # --- STRUCTURAL: boot image and payload ------------------------------------------
 hdr "STRUCTURAL: chainload boot image (UNSAFE, inspection only)"
 if [[ -f "$PKG/chainload-boot-UNSAFE.img" ]]; then
+	python3 -I -S "$REPO_ROOT/tests/check-bootimg-v3.py" boot "$PKG/chainload-boot-UNSAFE.img" \
+		"$UBIN" "$PKG/payload.itb" | tee -a "$SUM"
 	U=$(mktemp -d); trap 'rm -rf "$U"' EXIT
-	unpack_bootimg --boot_img "$PKG/chainload-boot-UNSAFE.img" --out "$U" > "$U/info.txt"
+	run_bootimg_tool unpack_bootimg --boot_img "$PKG/chainload-boot-UNSAFE.img" --out "$U" > "$U/info.txt"
 	grep -q 'boot image header version: 3' "$U/info.txt" && ok "boot image header v3" || bad "header not v3"
 	cmp -s "$U/kernel" "$UBIN" && ok "kernel slot == u-boot-berlna.bin" || bad "kernel slot mismatch"
 	cmp -s "$U/ramdisk" "$PKG/payload.itb" && ok "ramdisk slot == payload.itb (FIT)" || bad "ramdisk slot mismatch"
 	[[ "$(fdtget -t s "$PKG/payload.itb" / description)" == "denial-berlna chainload payload v1" ]] \
 		&& ok "FIT description matches berlna_desc" || bad "FIT description"
+	python3 -I -S - "$PKG/payload.itb" <<'PYTHON' | tee -a "$SUM"
+import os
+import struct
+import sys
+
+with open(sys.argv[1], "rb") as fit:
+    magic, size = struct.unpack(">II", fit.read(8))
+    if magic != 0xd00dfeed or size != os.fstat(fit.fileno()).st_size or size > 256 * 1024**2:
+        sys.exit("FIT header does not cover exactly the inline payload within abl_fit's size limit")
+print("PASS  FIT header size covers exactly one inline payload")
+PYTHON
+	default=$(fdtget -t s "$PKG/payload.itb" /configurations default)
+	[[ "$default" == conf-1 ]] || bad "unexpected FIT default configuration"
+	for entry in kernel:kernel-1 fdt:fdt-1 ramdisk:ramdisk-1; do
+		[[ "$(fdtget -t s "$PKG/payload.itb" /configurations/conf-1 "${entry%%:*}")" == "${entry#*:}" ]] \
+			|| bad "unexpected FIT configuration reference $entry"
+	done
 	DUMP="$UBO/tools/dumpimage"
 	i=0
 	for pair in "kernel-1:$ART/Image.gz" "fdt-1:$PKG/$DTB_NAME-payload.dtb" "ramdisk-1:$ART/initramfs-berlna-stage1.cpio.gz"; do
@@ -134,6 +155,8 @@ if [[ -f "$PKG/chainload-boot-UNSAFE.img" ]]; then
 		want=$(sha256sum "$f" | cut -d' ' -f1)
 		got=$(sha256sum "$U/$n.bin" | cut -d' ' -f1)
 		[[ "$got" == "$want" ]] && ok "FIT $n == $(basename "$f") (sha256 $want)" || bad "FIT $n content differs from $(basename "$f")"
+		[[ "$(fdtget -t s "$PKG/payload.itb" /images/$n/hash-1 algo)" == sha256 ]] \
+			|| bad "FIT $n hash algorithm must be sha256"
 		node=$(fdtget -t bx "$PKG/payload.itb" /images/$n/hash-1 value | python3 -I -c 'import sys; print("".join("%02x" % int(x, 16) for x in sys.stdin.read().split()))')
 		[[ "$node" == "$want" ]] && ok "FIT $n hash-1 node == sha256 of its data" || bad "FIT $n hash-1 node ($node) != $want"
 		i=$((i + 1))
@@ -149,8 +172,6 @@ if [[ -f "$PKG/chainload-boot-UNSAFE.img" ]]; then
 		&& ok "payload DTB == validated DTB except /chosen/bootargs" \
 		|| bad "payload DTB differs from validated DTB beyond /chosen/bootargs"
 	echo "payload bootargs: $bootargs" >> "$SUM"
-	sz=$(stat -c %s "$PKG/chainload-boot-UNSAFE.img")
-	((sz <= 100663296)) && ok "boot image $sz bytes <= 96 MiB boot partition" || bad "boot image too large"
 else
 	bad "berlna chainload inspection image missing"
 fi

@@ -35,22 +35,32 @@ Outside the repository (never committed): `../denial-berlna-src` (sources, tools
 
 ## Host requirements
 
-clang/LLVM ≥ 19, `lld`, `bc`, `flex`, `bison`, `dtc`, `cpio`, `mkbootimg`/`unpack_bootimg`,
+clang/LLVM ≥ 19, `lld`, `bc`, `flex`, `bison`, `dtc`, `cpio`,
 `aarch64-linux-gnu-gcc` + glibc (BusyBox, U-Boot), host `gcc` (U-Boot tools), `qemu-system-aarch64`, `qemu-aarch64` (or `qemu-aarch64-static`) on non-AArch64 hosts,
-python3 + venv with `dtschema`. U-Boot host tools also want OpenSSL, GnuTLS and libuuid headers (present on this host).
+Python 3 + venv with `dtschema`. U-Boot host tools also want OpenSSL, GnuTLS and libuuid headers (present on this host).
 
 Without root, official Arch packages can be fetched with `pacman -Sp`, verified with
 `gpgv --keyring /etc/pacman.d/gnupg/pubring.gpg pkg.sig pkg`, and extracted to
 `../denial-berlna-src/tools/root`. `scripts/lib.sh` picks that prefix up automatically.
 
+The image packagers and chainload validator use the full [AOSP mkbootimg source](https://android.googlesource.com/platform/system/tools/mkbootimg/+/28b7934249c2885db8b561f1439d74663fcdce93/)
+at `android-14.0.0_r75` from `scripts/sources.lock`. The checkout must match the
+pinned commit and the three runtime files must pass SHA-256 verification. The
+tool uses the Python standard library and the source tree's GKI module for imports.
+This unsigned header-v3 packaging path has no PyPI dependency or signing step.
+The offline firmware analysis scripts retain their independent system tool requirements.
+
 ## Build
 
 ```sh
-scripts/fetch-sources.sh                       # linux-perpetua, busybox, u-boot @ pinned versions
+scripts/fetch-sources.sh mkbootimg
+tests/check-bootimg-tools.sh                   # smoke-test packaging before compiling
+scripts/fetch-sources.sh linux-perpetua busybox u-boot
 scripts/build-kernel.sh                        # JOBS=N optional
 scripts/build-initramfs.sh
 DTSCHEMA_VENV=../denial-berlna-src/.venv scripts/validate-build.sh
 scripts/build-bootloader.sh                    # needs the kernel DTB (embedded as U-Boot's control DT)
+scripts/package-boot.sh --i-understand-this-is-unsafe        # inspection only
 scripts/package-chainload.sh --qemu-test
 scripts/package-chainload.sh --i-understand-this-is-unsafe   # inspection only
 scripts/validate-chainload.sh

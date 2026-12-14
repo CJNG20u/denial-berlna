@@ -3,6 +3,7 @@
 linux-perpetua                  https://github.com/denialwm/linux-perpetua                          perpetua/v7.3                    0c4e7e76fc3d54fdea38b6994f89443a24aa73b8
 busybox                         https://busybox.net/downloads/busybox-1.37.0.tar.bz2                1.37.0                           3311dff32e746499f4df0d5df04d7eb396382d7e108bb9250e7b519b837043a4
 u-boot                          https://source.denx.de/u-boot/u-boot.git                            v2026.10                         5508406582f6f7120dce0c4b3059819a41788db2
+mkbootimg                       https://android.googlesource.com/platform/system/tools/mkbootimg   android-14.0.0_r75               28b7934249c2885db8b561f1439d74663fcdce93
 # Reference-only trees (hardware data; never built here). Fetched blob-less by --all.
 ref-linux-mainline              https://github.com/torvalds/linux                                   master                           e1a93c1918306748a44cba93fdb3acc0cbfc2c68
 ref-lineage-kernel-sm7325       https://github.com/LineageOS/android_kernel_motorola_sm7325         lineage-24.0                     78ec2cb07da62f0828ee33b28d98ed8a7d40d43c

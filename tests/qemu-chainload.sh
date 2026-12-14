@@ -14,6 +14,9 @@ set -euo pipefail
 UB=${1:?u-boot-qemu-chainload-test.bin}; PKG=${2:?chainload-qemu dir}
 RD=${3:?initramfs.cpio.gz}
 initramfs_bytes=$(stat -c %s "$RD")
+filler_bytes=$(stat -c %s "$PKG/vendor-ramdisk-filler.bin")
+fit_bytes=$(stat -c %s "$PKG/payload.itb")
+fit_offset=$(printf '0x%x' "$filler_bytes")
 TMP=$(mktemp -d); trap 'rm -rf "$TMP"' EXIT
 fail=0
 
@@ -41,7 +44,33 @@ expect_not() {
 
 run good "$PKG/initrd-combined.bin"
 expect good 'abl_fit: previous-bootloader splash_region: none' "previous-bootloader splash report runs (QEMU has none)"
-expect good 'abl_fit: found "denial-berlna chainload payload v1" at offset 0x[0-9a-f]+' "payload located inside combined ramdisk"
+expect good "abl_fit: found \"denial-berlna chainload payload v1\" at offset $fit_offset, $fit_bytes bytes" "payload located at the expected unaligned offset"
+if python3 -I -S - "$TMP/good.log" "$filler_bytes" "$fit_bytes" <<'PYTHON'
+import re
+import sys
+from pathlib import Path
+
+log = Path(sys.argv[1]).read_text()
+filler_size, fit_size = map(int, sys.argv[2:])
+source = re.search(r"previous-bootloader initrd (0x[0-9a-f]+)\.\.(0x[0-9a-f]+)", log)
+copy = re.search(r"copied to (0x[0-9a-f]+)", log)
+if not source or not copy:
+    sys.exit("missing FIT memory ranges")
+start, end = (int(address, 16) for address in source.groups())
+dest = int(copy[1], 16)
+ram_start, ram_end = 0x40000000, 0xc0000000
+if not (ram_start <= start < end <= ram_end and end - start == filler_size + fit_size
+        and (start + filler_size) % 8 and not dest % (2 * 1024 * 1024)
+        and ram_start <= dest < dest + fit_size <= ram_end
+        and (dest >= end or dest + fit_size <= start)):
+    sys.exit("FIT source or copy violates QEMU RAM, alignment or overlap constraints")
+PYTHON
+then
+	echo "PASS  [good] FIT copied to aligned, disjoint QEMU RAM"
+else
+	echo "FAIL  [good] invalid FIT placement"
+	fail=1
+fi
 expect good 'Hash\(es\) for Image 0 \(kernel-1\): sha256\+' "kernel hash verified"
 expect good 'Hash\(es\) for Image 1 \(fdt-1\): sha256\+' "fdt hash verified"
 expect good 'Hash\(es\) for Image 2 \(ramdisk-1\): sha256\+' "ramdisk hash verified"
