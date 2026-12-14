@@ -195,7 +195,7 @@ Snapdragon memory map or ABL. The berlna-specific primitives (`qcom_range_in_dra
 
 ### CI
 
-Recorded after the push in section 8.
+**PASS.** See section 8.
 
 ## 6. Artifacts
 
@@ -254,4 +254,17 @@ run on this phone.
 
 | Commit | Scope | CI outcome |
 |---|---|---|
-| *(this commit)* | Phase 5G fix, validation steps 1–5, reports | pending at commit time; recorded in the follow-up commit |
+| `2dc3c41` | Phase 5G fix, validation steps 1–5, reports | **PASS**: [run 49385890511](https://github.com/CJNG20u/denial-berlna/actions/runs/49385890511) (privacy 6 s, build 19 m 36 s) |
+
+What the run did:
+
+- **Pre-build tests:** ran the new pre-build tests (Phase 5G source regressions, model contract, `test-berlna-lmb`, `test-lmb-calls`).
+- **Rebuild:** rebuilt the kernel, DTB, initramfs and all three U-Boot variants, and packaged `--qemu-test`, production and `-diag-5g`.
+- **`validate-chainload.sh`:** passed with **109 PASS, 0 FAIL**. This includes the binary LMB check on both berlna ELFs (14 checks each) and all QEMU cases, among them `lmbfail`.
+- **Local-only checks:** the 5 checks that need the private preserved images (3 preserved-hash checks and 2 binary self-tests on the defective ELFs) are recorded as notes in CI and passed locally (114 PASS).
+
+**Reproducibility:**
+
+- Rebuilding locally from the committed tree reproduced `u-boot-berlna.bin`, `u-boot-berlna-diag.bin` and the QEMU binary byte-for-byte.
+- CI's U-Boot hashes differ from the local ones because the runner uses Ubuntu's cross-compiler instead of the pinned local toolchain; its effective configs differ too.
+- The reviewed artifact is the locally built image `3ee083e3…fa49`. CI uploads logs only, never binaries.
