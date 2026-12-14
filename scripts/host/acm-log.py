@@ -163,10 +163,12 @@ def run(device: str | None, log: Path, idle_timeout: float, reconnect: bool,
                     continue
                 last = time.monotonic()
                 buffer += chunk
+                eol = "\r\n" if saved_term is not None else "\n"
                 while b"\n" in buffer:
                     line, buffer = buffer.split(b"\n", 1)
-                    out.write(f"[{stamp()}] {line.decode('utf-8', 'replace').rstrip()}\n")
-                    sys.stdout.write(line.decode("utf-8", "replace").rstrip() + "\n")
+                    text = line.decode("utf-8", "replace").rstrip()
+                    out.write(f"[{stamp()}] {text}\n")
+                    sys.stdout.write(text + eol)
         finally:
             if saved_term is not None:
                 termios.tcsetattr(stdin_fd, termios.TCSANOW, saved_term)
