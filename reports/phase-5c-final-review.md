@@ -66,7 +66,9 @@ Independently verified from the bytes, not from the build logs:
 ## 3. Kernel audit
 
 - No UFS/MMC/SCSI-UFS/USB-storage/UAS/NVMe/ATA/MTD drivers; gadget mass storage
-  and `/dev/mem` are off; no QFPROM, SPMI-SDAM, RMTFS or pstore-block driver.
+  and `/dev/mem` are off. QFPROM is not built in (the secure QFPROM driver is a
+  module that the initramfs does not ship); SPMI-SDAM, RMTFS and pstore-block
+  are off.
 - `CONFIG_MODULES=y` but the initramfs ships no modules; `CONFIG_KEXEC=y` and
   `VIRTIO_BLK=y` are inert without a device/backend (the DT has no virtio
   nodes, QEMU runs `-nic none` and no drives).
