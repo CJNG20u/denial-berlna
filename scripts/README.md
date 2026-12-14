@@ -9,11 +9,13 @@ device operations.
 | `firmware/memory_contract.py` | Fail-closed ABL/U-Boot/Linux memory placement verifier. See `docs/abl-memory-contract.md`. |
 | `firmware/check_backup.py`, `firmware/avb_verify.py` | Offline backup inventory and AVB descriptor checks. |
 | `firmware/audit_recovery_package.py` | Offline audit of a Motorola Software Fix package: manifest, AVB, GPT, boot chain, super hashtrees. See `reports/phase-4.6-progress.md`. |
+| `firmware/match_stock_image.py` | Test candidate images against an installed vbmeta hash descriptor (exact-stock recovery evidence). |
 | `build-bootloader.sh`, `package-chainload.sh`, `validate-chainload.sh` | Build, package and validate the RAM-only U-Boot chainload. |
 | `validate-build.sh` | DTB, initramfs and QEMU checks for the kernel build. |
 
 Tests live in `tests/`; `tests/test-memory-contract.py` covers the placement
-contract, `tests/test-recovery-audit.py` the package audit parsers and
+contract, `tests/test-recovery-audit.py` the package audit parsers,
+`tests/test-stock-image.py` the stock-image matcher and
 `tests/phase4-regressions.py` the other release gates.
 
 Read-only data collection commands are listed in `docs/hardware-audit.md` §8. Store output outside the repo.
