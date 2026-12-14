@@ -38,11 +38,13 @@ stock boot flow, because no partition, slot or environment store was changed.
 | Compiled-in environment | `configs/denial-berlna.env` |
 | `abl_fit` command | `patches/0001-cmd-add-abl_fit-to-find-a-FIT-payload-in-ABL-ramdisk.patch` |
 | Reserve ABL ramdisk + FDT in LMB | `patches/0002-mach-snapdragon-reserve-ABL-ramdisk-and-FDT-in-LMB.patch` |
+| Fail closed on malformed memory maps, failed reservations and a relocation window that overlaps ABL's FDT/ramdisk | `patches/0004-mach-snapdragon-fail-closed-memory-map-and-relocation.patch` |
 | Make the Image header `text_offset` base settable (used to match the stock kernel's 0x80000) | `patches/0003-arm-make-LNX_KRNL_IMG_TEXT_OFFSET_BASE-settable.patch` |
 | Emulation-only harness | `patches/emulation/`, `configs/qemu-chainload-test.config` (never in the berlna image) |
 | Build | `scripts/build-bootloader.sh` |
 | Package | `scripts/package-chainload.sh` |
 | Validate | `scripts/validate-chainload.sh`, `tests/qemu-chainload.sh` |
+| Host memory contract | `scripts/firmware/memory_contract.py`, `docs/abl-memory-contract.md` |
 
 ### Why U-Boot uses its own copy of our DTB
 

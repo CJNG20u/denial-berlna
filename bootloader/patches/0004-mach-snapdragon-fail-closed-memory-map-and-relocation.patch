@@ -1,0 +1,444 @@
+From: denial-berlna <denial-berlna@users.noreply.github.com>
+Subject: [PATCH 4/4] mach-snapdragon: fail closed on unsafe memory maps and
+ relocation windows
+
+qcom_parse_memory() silently truncated more than CONFIG_NR_DRAM_BANKS banks and
+accepted zero-sized, overflowing and overlapping ranges. Any of those makes
+U-Boot relocate into, and hand Linux, a memory map that does not match the
+hardware. Reject the map instead of booting with it.
+
+board_late_init() only logged a failure to reserve ABL's FDT or ramdisk and
+then kept allocating load addresses, and could publish a stale address when an
+allocation failed. Both are fatal for a chainload: the payload or FDT may be
+overwritten. Reserve first, then require every allocation and env update to
+succeed.
+
+U-Boot relocates in board_init_f(), before board_late_init() reserves the ABL
+regions at all, so a relocation window that overlaps them is already corrupt
+by the time the reservation runs. Add board_check_relocation(), called after
+every reservation initcall, and reject a window that is not inside one DRAM
+bank or that overlaps ABL's FDT or ramdisk. The weak default keeps other
+boards unchanged.
+diff --git a/arch/arm/mach-snapdragon/board.c b/arch/arm/mach-snapdragon/board.c
+index c003b5eb..72ad6911 100644
+--- a/arch/arm/mach-snapdragon/board.c
++++ b/arch/arm/mach-snapdragon/board.c
+@@ -64,12 +64,11 @@ static int ddr_bank_cmp(const void *v1, const void *v2)
+ 		phys_size_t size;
+ 	} *res1 = v1, *res2 = v2;
+ 
+-	if (!res1->size)
+-		return 1;
+-	if (!res2->size)
++	if (res1->start < res2->start)
+ 		return -1;
+-
+-	return (res1->start >> 24) - (res2->start >> 24);
++	if (res1->start > res2->start)
++		return 1;
++	return 0;
+ }
+ 
+ /* This has to be done post-relocation since gd->bd isn't preserved */
+@@ -118,7 +117,7 @@ static int qcom_parse_memory(const void *fdt)
+ 	const fdt64_t *memory;
+ 	int memsize;
+ 	phys_addr_t ram_end = 0;
+-	int i, j, banks;
++	int i, banks;
+ 
+ 	offset = fdt_path_offset(fdt, "/memory");
+ 	if (offset < 0)
+@@ -128,30 +127,60 @@ static int qcom_parse_memory(const void *fdt)
+ 	if (!memory)
+ 		return -ENODATA;
+ 
+-	banks = min(memsize / (2 * sizeof(u64)), (ulong)CONFIG_NR_DRAM_BANKS);
+-
+-	if (memsize / sizeof(u64) > CONFIG_NR_DRAM_BANKS * 2)
+-		log_err("Provided more than the max of %d memory banks\n", CONFIG_NR_DRAM_BANKS);
+-
+-	if (banks > CONFIG_NR_DRAM_BANKS)
+-		log_err("Provided more memory banks than we can handle\n");
+-
+-	for (i = 0, j = 0; i < banks * 2; i += 2, j++) {
+-		prevbl_ddr_banks[j].start = get_unaligned_be64(&memory[i]);
+-		prevbl_ddr_banks[j].size = get_unaligned_be64(&memory[i + 1]);
+-		if (!prevbl_ddr_banks[j].size) {
+-			j--;
+-			continue;
+-		}
+-		ram_end = max(ram_end, prevbl_ddr_banks[j].start + prevbl_ddr_banks[j].size);
++	if (memsize <= 0 || memsize % (2 * sizeof(u64))) {
++		log_err("Malformed /memory reg (%d bytes), expected 64-bit base/size pairs\n",
++			memsize);
++		return -EINVAL;
+ 	}
+ 
+-	if (!banks || !prevbl_ddr_banks[0].size)
+-		return -ENODATA;
++	banks = memsize / (2 * sizeof(u64));
++	if (banks > CONFIG_NR_DRAM_BANKS) {
++		/*
++		 * Silently dropping banks would make U-Boot relocate into, or
++		 * hand Linux, an incomplete memory map. Refuse to boot instead.
++		 */
++		log_err("Provided %d memory banks, but CONFIG_NR_DRAM_BANKS is %d\n",
++			banks, CONFIG_NR_DRAM_BANKS);
++		return -EINVAL;
++	}
++
++	/* A failed parse must not leave stale banks behind for a later retry. */
++	memset(prevbl_ddr_banks, 0, sizeof(prevbl_ddr_banks));
++
++	for (i = 0; i < banks; i++) {
++		phys_addr_t start = get_unaligned_be64(&memory[i * 2]);
++		phys_addr_t size = get_unaligned_be64(&memory[i * 2 + 1]);
++
++		if (!size) {
++			log_err("Memory bank %d has zero size\n", i);
++			return -EINVAL;
++		}
++		if (size > (phys_addr_t)-1 - start) {
++			log_err("Memory bank %d overflows the physical address space\n", i);
++			return -EINVAL;
++		}
++
++		prevbl_ddr_banks[i].start = start;
++		prevbl_ddr_banks[i].size = size;
++		ram_end = max(ram_end, start + size);
++	}
+ 
+ 	/* Sort our RAM banks -_- */
+ 	qsort(prevbl_ddr_banks, banks, sizeof(prevbl_ddr_banks[0]), ddr_bank_cmp);
+ 
++	for (i = 1; i < banks; i++) {
++		phys_addr_t prev_end = prevbl_ddr_banks[i - 1].start +
++				       prevbl_ddr_banks[i - 1].size;
++
++		if (prevbl_ddr_banks[i].start < prev_end) {
++			log_err("Memory banks %d and %d overlap (%#llx >= %#llx)\n",
++				i - 1, i,
++				(unsigned long long)prevbl_ddr_banks[i].start,
++				(unsigned long long)prev_end);
++			return -EINVAL;
++		}
++	}
++
+ 	gd->ram_base = prevbl_ddr_banks[0].start;
+ 	gd->ram_size = ram_end - gd->ram_base;
+ 
+@@ -519,12 +548,117 @@ void __weak qcom_late_init(void)
+ 
+ #define lmb_alloc(size, addr) lmb_alloc_mem(LMB_MEM_ALLOC_ANY, SZ_2M, addr, size, LMB_NONE)
+ 
++/*
++ * True when [start, start + size) is wholly inside one of the DRAM banks that
++ * ABL reported. Rejects gaps between banks and 64-bit overflow.
++ */
++static bool qcom_range_in_dram(phys_addr_t start, phys_addr_t size)
++{
++	phys_addr_t end;
++	int i;
++
++	if (!size || size > (phys_addr_t)-1 - start)
++		return false;
++	end = start + size;
++
++	for (i = 0; i < CONFIG_NR_DRAM_BANKS && prevbl_ddr_banks[i].size; i++) {
++		phys_addr_t bank_end = prevbl_ddr_banks[i].start +
++				       prevbl_ddr_banks[i].size;
++
++		if (start >= prevbl_ddr_banks[i].start && end <= bank_end)
++			return true;
++	}
++
++	return false;
++}
++
++static bool qcom_ranges_overlap(phys_addr_t a, phys_addr_t a_size,
++				phys_addr_t b, phys_addr_t b_size)
++{
++	return a < b + b_size && b < a + a_size;
++}
++
++/*
++ * U-Boot relocates itself in board_init_f(), before board_late_init() gets a
++ * chance to reserve ABL's FDT and ramdisk in LMB. Relocating on top of either
++ * would corrupt the payload before it is ever copied. Once every reservation
++ * initcall has run, [gd->start_addr_sp, gd->ram_top) is the complete window
++ * U-Boot will occupy (code, malloc, stacks and board data). Refuse to
++ * continue unless it lies inside a single DRAM bank and avoids both ABL
++ * regions.
++ */
++int board_check_relocation(void)
++{
++	const void *fdt = (const void *)get_prev_bl_fdt_addr();
++	phys_addr_t bottom = gd->start_addr_sp;
++	const fdt32_t *p;
++	u64 s = 0, e = 0;
++	phys_addr_t window;
++	int node, len;
++
++	if (qcom_boot_source != QCOM_BOOT_SOURCE_ANDROID)
++		return 0;
++
++	if (!fdt || fdt_check_header(fdt)) {
++		log_err("ABL FDT is missing or invalid before relocation\n");
++		return -EINVAL;
++	}
++
++	if (gd->ram_top <= bottom) {
++		log_err("U-Boot relocation window is empty (%#llx..%#llx)\n",
++			(unsigned long long)bottom,
++			(unsigned long long)gd->ram_top);
++		return -EINVAL;
++	}
++	window = gd->ram_top - bottom;
++
++	if (!window || !qcom_range_in_dram(bottom, window)) {
++		log_err("U-Boot relocation window %#llx..%#llx is not inside one DRAM bank\n",
++			(unsigned long long)bottom,
++			(unsigned long long)gd->ram_top);
++		return -EINVAL;
++	}
++
++	if (qcom_ranges_overlap((phys_addr_t)fdt, fdt_totalsize(fdt),
++				bottom, window)) {
++		log_err("U-Boot relocation window %#llx..%#llx overlaps ABL FDT at %#llx\n",
++			(unsigned long long)bottom,
++			(unsigned long long)gd->ram_top,
++			(unsigned long long)(phys_addr_t)fdt);
++		return -EINVAL;
++	}
++
++	node = fdt_path_offset(fdt, "/chosen");
++	if (node >= 0) {
++		p = fdt_getprop(fdt, node, "linux,initrd-start", &len);
++		if (p && (len == 4 || len == 8))
++			s = len == 8 ? get_unaligned_be64(p) :
++				       get_unaligned_be32(p);
++		p = fdt_getprop(fdt, node, "linux,initrd-end", &len);
++		if (p && (len == 4 || len == 8))
++			e = len == 8 ? get_unaligned_be64(p) :
++				       get_unaligned_be32(p);
++	}
++
++	if (s && e > s && qcom_ranges_overlap(s, e - s, bottom, window)) {
++		log_err("U-Boot relocation window %#llx..%#llx overlaps ABL ramdisk %#llx..%#llx\n",
++			(unsigned long long)bottom,
++			(unsigned long long)gd->ram_top,
++			(unsigned long long)s, (unsigned long long)e);
++		return -EINVAL;
++	}
++
++	return 0;
++}
++
+ /*
+  * When chainloaded by ABL, the ramdisk (which may carry a FIT payload for
+  * abl_fit) and ABL's FDT sit in otherwise "free" DRAM. Reserve them before
+- * allocating load addresses so nothing we allocate can overlap them.
++ * allocating load addresses so nothing we allocate can overlap them. A
++ * reservation that cannot be made means the memory map is unsafe, so fail
++ * instead of continuing and hoping the allocator picks a different range.
+  */
+-static void qcom_reserve_prevbl_regions(void)
++static int qcom_reserve_prevbl_regions(void)
+ {
+ 	const void *fdt = (const void *)get_prev_bl_fdt_addr();
+ 	const fdt32_t *p;
+@@ -532,18 +666,27 @@ static void qcom_reserve_prevbl_regions(void)
+ 	u64 s = 0, e = 0;
+ 	int node, len;
+ 
+-	if (qcom_boot_source != QCOM_BOOT_SOURCE_ANDROID || !fdt ||
+-	    fdt_check_header(fdt))
+-		return;
++	if (qcom_boot_source != QCOM_BOOT_SOURCE_ANDROID)
++		return 0;
++
++	if (!fdt || fdt_check_header(fdt)) {
++		log_err("ABL FDT is missing or invalid; cannot reserve it\n");
++		return -EINVAL;
++	}
+ 
+ 	addr = (phys_addr_t)fdt;
+ 	if (lmb_alloc_mem(LMB_MEM_ALLOC_ADDR, 0, &addr, fdt_totalsize(fdt),
+-			  LMB_NONE))
+-		log_debug("Could not reserve ABL FDT\n");
++			  LMB_NONE)) {
++		log_err("Could not reserve ABL FDT %#llx..%#llx\n",
++			(unsigned long long)(phys_addr_t)fdt,
++			(unsigned long long)((phys_addr_t)fdt +
++					     fdt_totalsize(fdt)));
++		return -ENOMEM;
++	}
+ 
+ 	node = fdt_path_offset(fdt, "/chosen");
+ 	if (node < 0)
+-		return;
++		return 0;
+ 
+ 	p = fdt_getprop(fdt, node, "linux,initrd-start", &len);
+ 	if (p && (len == 4 || len == 8))
+@@ -553,67 +696,78 @@ static void qcom_reserve_prevbl_regions(void)
+ 		e = len == 8 ? get_unaligned_be64(p) : get_unaligned_be32(p);
+ 
+ 	if (!s || e <= s)
+-		return;
++		return 0;
+ 
+ 	addr = s;
+-	if (lmb_alloc_mem(LMB_MEM_ALLOC_ADDR, 0, &addr, e - s, LMB_NONE))
+-		log_warning("Could not reserve ABL ramdisk %#llx..%#llx\n",
+-			    (unsigned long long)s, (unsigned long long)e);
++	if (lmb_alloc_mem(LMB_MEM_ALLOC_ADDR, 0, &addr, e - s, LMB_NONE)) {
++		log_err("Could not reserve ABL ramdisk %#llx..%#llx\n",
++			(unsigned long long)s, (unsigned long long)e);
++		return -ENOMEM;
++	}
++
++	return 0;
+ }
+ 
+ /* Stolen from arch/arm/mach-apple/board.c */
+ int board_late_init(void)
+ {
+-	u32 status = 0, fdt_status = 0;
+ 	phys_addr_t addr;
++	phys_addr_t fdt_addr;
+ 	struct fdt_header *fdt_blob = (struct fdt_header *)gd->fdt_blob;
+ 
+-	qcom_reserve_prevbl_regions();
++	if (qcom_reserve_prevbl_regions())
++		return -ENOMEM;
+ 
++	/*
++	 * Every address below is consumed by the boot flow. On failure there is
++	 * no safe stale value to fall back to, so stop instead of publishing an
++	 * address that was never reserved.
++	 */
+ 	/* We need to be fairly conservative here as we support boards with just 1G of TOTAL RAM */
+-	status |= !lmb_alloc(SZ_128M, &addr) ?
+-		env_set_hex("loadaddr", addr) : 1;
+-	status |= env_set_hex("kernel_addr_r", addr);
+-	status |= !lmb_alloc(SZ_128M, &addr) ?
+-		env_set_hex("ramdisk_addr_r", addr) : 1;
+-	status |= !lmb_alloc(KERNEL_COMP_SIZE, &addr) ?
+-		env_set_hex("kernel_comp_addr_r", addr) : 1;
+-	status |= env_set_hex("kernel_comp_size", KERNEL_COMP_SIZE);
+-	status |= !lmb_alloc(SZ_4M, &addr) ?
+-		env_set_hex("scriptaddr", addr) : 1;
+-	status |= !lmb_alloc(SZ_4M, &addr) ?
+-		env_set_hex("pxefile_addr_r", addr) : 1;
++	if (!lmb_alloc(SZ_128M, &addr) || env_set_hex("loadaddr", addr))
++		return -ENOMEM;
++	if (env_set_hex("kernel_addr_r", addr))
++		return -ENOMEM;
++	if (!lmb_alloc(SZ_128M, &addr) ||
++	    env_set_hex("ramdisk_addr_r", addr))
++		return -ENOMEM;
++	if (!lmb_alloc(KERNEL_COMP_SIZE, &addr) ||
++	    env_set_hex("kernel_comp_addr_r", addr))
++		return -ENOMEM;
++	if (env_set_hex("kernel_comp_size", KERNEL_COMP_SIZE))
++		return -ENOMEM;
++	if (!lmb_alloc(SZ_4M, &addr) || env_set_hex("scriptaddr", addr))
++		return -ENOMEM;
++	if (!lmb_alloc(SZ_4M, &addr) || env_set_hex("pxefile_addr_r", addr))
++		return -ENOMEM;
+ 
+ 	if (IS_ENABLED(CONFIG_FASTBOOT)) {
+-		status |= !lmb_alloc(FASTBOOT_BUF_SIZE, &addr) ?
+-			env_set_hex("fastboot_addr_r", addr) : 1;
++		if (!lmb_alloc(FASTBOOT_BUF_SIZE, &addr) ||
++		    env_set_hex("fastboot_addr_r", addr))
++			return -ENOMEM;
+ 		/*
+ 		 * Override loadaddr for memory rich soc since ${loadaddr} and
+ 		 * ${kernel_addr_r} need to be different for the Android boot image
+ 		 * flow. It's typically safe for ${loadaddr} to be the same address
+ 		 * as the fastboot buffer.
+ 		 */
+-		status |= env_set_hex("loadaddr", addr);
++		if (env_set_hex("loadaddr", addr))
++			return -ENOMEM;
+ 	}
+ 
+-	fdt_status |= !lmb_alloc(SZ_2M, &addr) ?
+-		env_set_hex("fdt_addr_r", addr) : 1;
++	if (!lmb_alloc(SZ_2M, &fdt_addr) ||
++	    env_set_hex("fdt_addr_r", fdt_addr))
++		return -ENOMEM;
+ 
+ 	if (IS_ENABLED(CONFIG_OF_LIBFDT_OVERLAY)) {
+-		status |= !lmb_alloc(SZ_1M, &addr) ?
+-			env_set_hex("fdtoverlay_addr_r", addr) : 1;
++		if (!lmb_alloc(SZ_1M, &addr) ||
++		    env_set_hex("fdtoverlay_addr_r", addr))
++			return -ENOMEM;
+ 	}
+ 
+-	if (status || fdt_status)
+-		log_warning("%s: Failed to set run time variables\n", __func__);
+-
+ 	/* By default copy U-Boots FDT, it will be used as a fallback */
+-	if (fdt_status)
+-		log_warning("%s: Failed to reserve memory for copying FDT\n",
+-			    __func__);
+-	else
+-		memcpy((void *)addr, (void *)gd->fdt_blob,
+-		       fdt32_to_cpu(fdt_blob->totalsize));
++	memcpy((void *)fdt_addr, (void *)gd->fdt_blob,
++	       fdt32_to_cpu(fdt_blob->totalsize));
+ 
+ 	configure_env();
+ 	qcom_late_init();
+diff --git a/common/board_f.c b/common/board_f.c
+index 9efcd949..a9349b32 100644
+--- a/common/board_f.c
++++ b/common/board_f.c
+@@ -628,6 +628,11 @@ static int reserve_bootstage(void)
+ 	return 0;
+ }
+ 
++__weak int board_check_relocation(void)
++{
++	return 0;
++}
++
+ __weak int arch_reserve_stacks(void)
+ {
+ 	return 0;
+@@ -1038,6 +1043,7 @@ static void initcall_run_f(void)
+ 	INITCALL(reserve_bloblist);
+ 	INITCALL(reserve_arch);
+ 	INITCALL(reserve_stacks);
++	INITCALL(board_check_relocation);
+ 	INITCALL(show_dram_config);
+ 	WATCHDOG_RESET();
+ 	INITCALL(setup_bdinfo);
+diff --git a/include/init.h b/include/init.h
+index 23466d3f..ad49a03b 100644
+--- a/include/init.h
++++ b/include/init.h
+@@ -343,6 +343,18 @@ int board_early_init_f(void);
+ 
+ /* manipulate the U-Boot fdt before its relocation */
+ int board_fix_fdt(void *rw_fdt_blob);
++
++/**
++ * board_check_relocation() - vet the final relocation window
++ *
++ * Called after every board_f reservation initcall has run and before U-Boot is
++ * relocated. [gd->start_addr_sp, gd->ram_top) is the complete window the
++ * monitor will occupy. Boards can reject a window that lies outside RAM or
++ * overlaps a previous-bootloader buffer that would otherwise be clobbered.
++ *
++ * Return: 0 to continue, -ve to abort the boot
++ */
++int board_check_relocation(void);
+ int board_late_init(void);
+ int board_postclk_init(void); /* after clocks/timebase, before env/serial */
+ int board_early_init_r(void);
