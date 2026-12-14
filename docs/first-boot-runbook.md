@@ -25,29 +25,64 @@ the image: it contains the Phase 5C marker-replay fix (`flush_markers`,
 
 - Phone in Android, unlocked, Magisk present, battery at or above the agreed
   threshold (99 % at Phase 5B), USB cable connected to the host.
-- `fastboot` and `adb` installed on the host; ModemManager inactive.
+- `fastboot` and `adb` installed; ModemManager inactive.
 - Private log directory outside the repository exists.
-- The owner has read §8 (recovery limitations) and accepts them.
+- **Serial access:** `/dev/ttyACM*` is `root:uucp` mode `0660`; the user must be
+  in `uucp` (or the logger must run under `sudo`). Check with
+  `id -nG | grep -w uucp`.
+- **Fastboot access:** systemd's uaccess rule tags ADB/fastboot USB
+  interfaces, so `fastboot` should work as the user on a local seat. If it
+  reports "no permissions", use `sudo fastboot`.
+- The owner has read §9 (recovery limitations) and accepts them.
 - Each operation below has its own written approval.
 
-## 2. Host preparation (no phone interaction)
+The repository's `scripts/lib.sh` is Bash-only. The commands below are given
+for **fish** (the owner's shell) and **bash**; neither sources `lib.sh`.
 
-```sh
-cd <repo>
-source scripts/lib.sh
-sha256sum "$OUT_DIR/UNSAFE-chainload/chainload-boot-UNSAFE.img"
-# expected: ed6300fdf6d54926b5d6c650e121c9ec2ce69b6d146f4ed570978b215116bbba
+### One-time host group change (optional but recommended)
 
-systemctl is-active ModemManager        # must print: inactive
-# if active: sudo systemctl stop ModemManager
-mkdir -p "$HOME/denial-berlna-logs"
-
-python3 -I -B scripts/host/acm-log.py \
-  --log "$HOME/denial-berlna-logs/firstboot-$(date -u +%Y%m%dT%H%M%SZ).log" \
-  --reconnect --forward-stdin
+```fish
+sudo usermod -aG uucp "$USER"
 ```
 
-The logger waits for a `/dev/ttyACM*`. It timestamps every line, records the
+Then open a new terminal, or run `newgrp uucp` in the logger terminal. Without
+it, run the logger with `sudo` (the log file will be root-owned; `sudo chown
+"$USER" "$LOG"` afterwards). This is a host change, not a phone operation.
+
+## 2. Host preparation — first terminal (no phone interaction)
+
+**fish**
+
+```fish
+cd <repo>
+set -gx OUT_DIR (dirname (git rev-parse --show-toplevel))/denial-berlna-out
+sha256sum $OUT_DIR/UNSAFE-chainload/chainload-boot-UNSAFE.img
+systemctl is-active ModemManager
+id -nG | grep -w uucp
+mkdir -p "$HOME/denial-berlna-logs"
+set -l LOG "$HOME/denial-berlna-logs/firstboot-"(date -u +%Y%m%dT%H%M%SZ)".log"
+python3 -I -B scripts/host/acm-log.py --log $LOG --reconnect --forward-stdin
+# without uucp membership instead:
+# sudo python3 -I -B scripts/host/acm-log.py --log $LOG --reconnect --forward-stdin
+```
+
+**bash**
+
+```bash
+cd <repo>
+export OUT_DIR="$(dirname "$(git rev-parse --show-toplevel)")/denial-berlna-out"
+sha256sum "$OUT_DIR/UNSAFE-chainload/chainload-boot-UNSAFE.img"
+systemctl is-active ModemManager
+id -nG | grep -qw uucp
+mkdir -p "$HOME/denial-berlna-logs"
+LOG="$HOME/denial-berlna-logs/firstboot-$(date -u +%Y%m%dT%H%M%SZ).log"
+python3 -I -B scripts/host/acm-log.py --log "$LOG" --reconnect --forward-stdin
+# without uucp membership instead:
+# sudo python3 -I -B scripts/host/acm-log.py --log "$LOG" --reconnect --forward-stdin
+```
+
+Expected: the hash line, `inactive`, a `uucp` line, then the logger waits for a
+`/dev/ttyACM*`. It timestamps every line, records the
 USB identity of each stage, follows the gadget across the U-Boot → Linux
 handover, and logs typed input as `>>>` lines. It occupies this terminal:
 keep it open and use a second terminal for the `fastboot` steps. Press
@@ -63,19 +98,39 @@ Either:
   screen appears; or
 - with USB debugging already authorized: `adb reboot bootloader`.
 
-In a **second terminal** (the logger owns the first), set the same variables:
+In a **second terminal** (the logger owns the first):
 
-```sh
-cd <repo> && source scripts/lib.sh
+**fish**
+
+```fish
+cd <repo>
+set -gx OUT_DIR (dirname (git rev-parse --show-toplevel))/denial-berlna-out
+fastboot devices
+```
+
+**bash**
+
+```bash
+cd <repo>
+export OUT_DIR="$(dirname "$(git rev-parse --show-toplevel)")/denial-berlna-out"
 fastboot devices
 ```
 
 Expected: one line with the device serial and `fastboot`. Do not record the
-serial. If nothing appears within 30 s, check the cable/driver and stop.
+serial. If it reports "no permissions", repeat with `sudo fastboot`. If
+nothing appears within 30 s, check the cable/driver and stop.
 
 ## 4. OP-2 — the single RAM-only boot (owner, approval required)
 
-```sh
+**fish**
+
+```fish
+fastboot boot $OUT_DIR/UNSAFE-chainload/chainload-boot-UNSAFE.img
+```
+
+**bash**
+
+```bash
 fastboot boot "$OUT_DIR/UNSAFE-chainload/chainload-boot-UNSAFE.img"
 ```
 

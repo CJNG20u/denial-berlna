@@ -26,7 +26,28 @@ The artifact the owner will boot is the independently reviewed one.
 | Abort on rejection/silence/wrong identity/resets/heat/block device | runbook §6 |
 | Read-only Android verification, no troubleshooting flash | runbook §8 |
 
-## 3. Host tooling
+## 3. Host prerequisites (checked, host-only)
+
+- Shell: **fish 4.9.3** is the owner's shell. The runbook now gives fish and
+  bash variants and no longer sources the Bash-only `scripts/lib.sh`; it
+  computes `OUT_DIR` from the repository path in either shell.
+- Tools: fastboot 37.0.0p1, adb 1.0.41, Python 3.14.8, GNU coreutils sha256sum.
+- ModemManager: inactive. Disk: 366 GiB free. Private log directory
+  `$HOME/denial-berlna-logs` created.
+- **Serial access gap:** `/dev/ttyACM*` will be `root:uucp` mode `0660` and the
+  owner is not in `uucp`. The logger will fail with EACCES unless the owner
+  adds the group (`sudo usermod -aG uucp "$USER"`, then a new terminal or
+  `newgrp uucp`) or runs it with `sudo`. Both are in the runbook.
+- **Fastboot access:** no `android-udev` rules are installed, but systemd's
+  `70-uaccess.rules` tags ADB/fastboot interfaces (`ID_DEBUG_APPLIANCE`) with
+  `uaccess`, and the connected phone already has a user ACL on its USB node.
+  `fastboot` should work as the user on this local seat; the runbook gives
+  `sudo fastboot` as the fallback.
+- No `/dev/ttyACM*` exists yet (expected until the Linux gadget runs).
+- The phone is enumerated in Android mode (`22b8:2e76`). No command was sent
+  to it.
+
+## 4. Host tooling
 
 `scripts/host/acm-log.py` now supports `--forward-stdin`: the owner can type
 the read-only diagnostics into the same terminal while every line is
@@ -37,7 +58,7 @@ no-device path, forwarding).
 
 `fastboot` and `adb` are present on the host; ModemManager is inactive.
 
-## 4. Runbook
+## 5. Runbook
 
 [docs/first-boot-runbook.md](../docs/first-boot-runbook.md) contains the exact
 owner-operated commands in order, expected output, timeouts, abort conditions,
@@ -45,7 +66,7 @@ the forced restart, the post-experiment read-only Android checks, the recovery
 disclosure and the approval record. It authorizes nothing and the agent
 executes none of it.
 
-## 5. Gate status
+## 6. Gate status
 
 | Gate | Status |
 |---|---|
@@ -60,8 +81,11 @@ No safety gate was weakened. The recovery gate remains closed; the owner's
 approval is authority to attempt one RAM-only boot, not evidence of recovery
 capability.
 
-## 6. Owner decisions
+## 7. Owner decisions
 
+0. Host preparation: add the owner to `uucp` (recommended) or plan to run the
+   logger under `sudo`; optionally install `android-udev` if `fastboot` as the
+   user reports no permissions.
 1. Approve **OP-1** (reboot to bootloader).
 2. Approve **OP-2** (one `fastboot boot` of the pinned image).
 3. Approve **OP-3** (return to Android), only if needed.
