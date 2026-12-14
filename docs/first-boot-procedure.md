@@ -65,9 +65,12 @@ Three cases, in order of preference:
 2. **Linux is alive**: the owner may shut the device down or reset it using the
    agreed physical control. The initramfs never reboots on its own.
 3. **Hang before the console** (U-Boot relocation check, or a Linux hang): use
-   the **forced restart** — a long power-button press until the device resets.
-   This is the owner's physical control, confirmed with the owner beforehand.
-   No software command is involved.
+   the **forced restart**. Verizon's device page for the MOTOROLA EDGE 5G UW
+   documents holding the Power button until the device power-cycles
+   (approximately 30 s) when it is unresponsive; Motorola's generic support
+   page says 10–20 s. Both are documentation, not measurements on this unit.
+   No software command is involved. [Verizon restart page](https://www.verizon.com/support/knowledge-base-239782/)
+   · [Motorola force-reboot page](https://en-us.support.motorola.com/app/answers/detail/a_id/166967)
 
 After any return, verify Android **read-only** and privately:
 
@@ -98,6 +101,12 @@ The 300 s reset is verified in the U-Boot source (`bootretry=300`,
 `CONFIG_BOOT_RETRY_TIME`, `CONFIG_RESET_TO_RETRY`, `bootdelay=-2`); its
 behaviour on this firmware is **not** observed. A forced restart is likewise
 unverified on this unit.
+
+## Host monitoring
+
+Use [host monitoring](host-monitoring.md): stop ModemManager, run
+`scripts/host/acm-log.py` with `--reconnect` and a private log path, and
+identify each stage by USB ID (`18d1:4ee0` U-Boot, `1d6b:0104` Linux).
 
 ## Open uncertainties
 

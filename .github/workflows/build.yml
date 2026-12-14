@@ -50,6 +50,7 @@ jobs:
           python3 -I -B tests/test-memory-contract.py
           python3 -I -B tests/test-recovery-audit.py
           python3 -I -B tests/test-stock-image.py
+          python3 -I -B tests/test-acm-log.py
 
       # Restore/save split: saved right after a successful fetch, even if a
       # later step fails (plain actions/cache saves only on job success).

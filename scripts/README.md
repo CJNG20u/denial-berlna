@@ -12,6 +12,7 @@ device operations.
 | `firmware/match_stock_image.py` | Test candidate images against an installed vbmeta hash descriptor (exact-stock recovery evidence). |
 | `build-bootloader.sh`, `package-chainload.sh`, `validate-chainload.sh` | Build, package and validate the RAM-only U-Boot chainload. |
 | `validate-build.sh` | DTB, initramfs and QEMU checks for the kernel build. |
+| `host/acm-log.py` | Host-side timestamped logger for the USB ACM diagnostic console (read-only). |
 
 Tests live in `tests/`; `tests/test-memory-contract.py` covers the placement
 contract, `tests/test-recovery-audit.py` the package audit parsers,
