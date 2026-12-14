@@ -2,11 +2,12 @@
 # Validate the host packaging dependencies without building Linux or U-Boot.
 source "$(dirname "$0")/../scripts/lib.sh"
 assert_no_device_ops
-need cpio gzip dtc fdtget fdtput cmp qemu-system-aarch64
-qemu-system-aarch64 --version >/dev/null
+need cpio gzip dtc fdtget fdtput cmp qemu-system-aarch64 timeout
 
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
+dump_qemu_virt_dtb "$tmp/virt.dtb"
+fdtget -l "$tmp/virt.dtb" / >/dev/null
 printf 'synthetic kernel\n' > "$tmp/kernel"
 : | cpio --create --format=newc --quiet > "$tmp/vendor-ramdisk"
 gzip -n -c "$tmp/vendor-ramdisk" > "$tmp/ramdisk"

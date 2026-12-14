@@ -126,12 +126,12 @@ gzip -dc "$ART/Image.gz" | cmp - "$ART/Image" || die "Image.gz does not match th
 
 case "$MODE" in
 --qemu-test)
-	need qemu-system-aarch64
+	need qemu-system-aarch64 timeout
 	PKG="$OUT_DIR/chainload-qemu"
 	rm -rf "$PKG"; mkdir -p "$PKG"
 	[[ -f "$ART/u-boot-qemu-chainload-test.bin" ]] || die "run scripts/build-bootloader.sh qemu first"
 	# QEMU virt DTB for exactly the machine tests/qemu-chainload.sh starts.
-	qemu-system-aarch64 -M virt,dumpdtb="$PKG/virt.dtb" -cpu max -smp 2 -m 2048 -nographic >/dev/null 2>&1 \
+	dump_qemu_virt_dtb "$PKG/virt.dtb" \
 		|| die "qemu dumpdtb failed"
 	nodes=$(fdtget -l "$PKG/virt.dtb" /)
 	if ! grep -qxF chosen <<<"$nodes"; then fdtput -c "$PKG/virt.dtb" /chosen; fi

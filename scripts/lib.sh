@@ -57,3 +57,9 @@ assert_no_device_ops() {
 		die "DENIAL_BERLNA_ALLOW_DEVICE is set, but these scripts never touch devices. Unset it."
 	fi
 }
+
+# Match tests/qemu-chainload.sh, including the absence of a network device.
+dump_qemu_virt_dtb() {
+	timeout 30 qemu-system-aarch64 -M "virt,dumpdtb=$1" -cpu max -smp 2 -m 2048 \
+		-nographic -nic none
+}
