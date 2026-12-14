@@ -75,9 +75,9 @@ declare -A seen=()
 [[ ${#regs[@]} -eq 3 ]] && ok "regulator count = 3" || bad "regulator count = ${#regs[@]} (expected 3)"
 for r in "${regs[@]}"; do
 	p=${r%%$'\t'*}; n=${r##*$'\t'}
-	mn=$(prop "$p" regulator-min-microvolt); mx=$(prop "$p" regulator-max-microvolt)
-	mn=$((${mn//[<> ]/})); mx=$((${mx//[<> ]/}))
-	if [[ -n "$n" && -n "${WANT[$n]:-}" && -z "${seen[$n]:-}" && $mn -eq ${WANT[$n]} && $mx -eq ${WANT[$n]} ]]; then
+	mn=$(fdtget -t u "$DTB" "$p" regulator-min-microvolt)
+	mx=$(fdtget -t u "$DTB" "$p" regulator-max-microvolt)
+	if [[ -n "$n" && -n "${WANT[$n]:-}" && -z "${seen[$n]:-}" && $mn == "${WANT[$n]}" && $mx == "${WANT[$n]}" ]]; then
 		seen[$n]=1
 		ok "$n pinned at $mn uV"
 	else
@@ -85,6 +85,24 @@ for r in "${regs[@]}"; do
 	fi
 	properties=$(fdtget -p "$DTB" "$p")
 	grep -qxF regulator-always-on <<<"$properties" && bad "$n must not be always-on"
+done
+
+# Keep the three rails on their verified PMIC IDs and bound to the HS PHY.
+expect_prop /soc@0/rsc@18200000/regulators-0 compatible '"qcom,pm7325-rpmh-regulators"'
+expect_prop /soc@0/rsc@18200000/regulators-0 qcom,pmic-id '"b"'
+expect_prop /soc@0/rsc@18200000/regulators-1 compatible '"qcom,pm8350c-rpmh-regulators"'
+expect_prop /soc@0/rsc@18200000/regulators-1 qcom,pmic-id '"c"'
+hsphy=$(node phy@88e3000)
+for pair in vdda33:/soc@0/rsc@18200000/regulators-0/ldo2 vdda18:/soc@0/rsc@18200000/regulators-1/ldo1 vdda-pll:/soc@0/rsc@18200000/regulators-1/ldo10; do
+	supply=${pair%%:*}
+	rail=${pair#*:}
+	want=$(fdtget -t u "$DTB" "$rail" phandle)
+	got=$(fdtget -t u "$DTB" "$hsphy" "$supply-supply")
+	if [[ "$want" =~ ^[1-9][0-9]*$ && "$got" == "$want" ]]; then
+		ok "$supply-supply points to $rail"
+	else
+		bad "$supply-supply must point to $rail"
+	fi
 done
 
 # Every downstream firmware carveout covered by an enabled reserved region

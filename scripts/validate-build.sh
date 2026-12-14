@@ -36,6 +36,7 @@ else
 fi
 
 # 3. DTB assertions: the packaged DTB must be the one just rebuilt.
+"$REPO_ROOT/tests/check-kernel-storage.sh" "$ART/config-berlna-stage1"
 cmp -s "$KO/arch/arm64/boot/dts/qcom/$DTB_NAME.dtb" "$ART/$DTB_NAME.dtb" \
 	|| die "built DTB differs from the artifact"
 if "$REPO_ROOT/tests/check-dtb.sh" "$ART/$DTB_NAME.dtb" > "$LOGS/check-dtb.log" 2>&1; then

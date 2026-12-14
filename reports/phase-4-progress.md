@@ -1,0 +1,20 @@
+# Phase 4 progress
+
+## Checkpoint 1
+
+- **Verified baseline.** Work starts on main at `b933545ec817d75e6ef60fd98f98b4539e2b8436`. [Baseline CI](https://github.com/CJNG20u/denial-berlna/actions/runs/49193090967) passed. Phase 4 tests are pending.
+- **Scope.** Host-only independent audit, safety regressions, and recovery preparation. Hardware remains UNTESTED. Recovery and all hardware operations remain NO-GO.
+- **Next steps.** Inspect the chainloader, kernel policy, DT memory checks and backup verifier. Reuse existing host artifacts for build and emulation checks. Examine official Motorola recovery information and recorded offline evidence before drafting the review gate.
+- **Existing evidence.** Start with the private sibling output tree `../denial-berlna-out` and pinned sources `../denial-berlna-src`. Keep private logs and backups outside Git.
+
+## Checkpoint 2
+
+- **Verified host changes.** Kernel fragment disables USB mass storage and UAS, which the baseline built in and as a module respectively. The effective config has a storage/persistent-state gate. The DT checks now verify PMIC IDs, the three HS PHY phandles, typed voltages, reserve cell widths, interval overflow, and enabled-region overlap.
+- **Verified host changes.** U-Boot rejects short initrd ranges, uses a subtraction-based FIT scan bound, compares FIT descriptions by length and bytes, stops on reservation failure, and checks environment setter return codes. Snapdragon board reservation reads only 4-byte or 8-byte initrd cells. Early ABL relocation coverage remains open.
+- **Verified host changes.** The offline verifier checks all 39 files against both manifests and scopes the Magisk exception to the active boot descriptor. The stock OEM trust root and rollback state remain inaccessible.
+- **Executed.** Scratch ARM64 Linux and both U-Boot variants rebuilt with zero build warnings. DT schema reported zero findings and DTC reported the known inherited DSI warning. Static initramfs safety and generic QEMU Linux passed. Legacy packaging, Android v3 chainload packaging, FIT structural validation and all 25 generic QEMU assertions passed, including truncated FIT, wrong description and corrupted hash. The independent backup check passed 39/39 and the offline backup verifier reported zero unexpected failures. Four pre-build regression groups passed.
+- **Failed test and correction.** Initial PMIC assertions assumed top-level regulators and reported `Error at '/regulators-0/ldo2': FDT_ERR_NOTFOUND`. Corrected the paths to the compiled RPMh node at `/soc@0/rsc@18200000`. The DTB then passed and a mutated 3.180 V L2B minimum was rejected.
+- **Files.** Code changes span `bootloader/patches`, `kernel/configs`, host build and verification scripts, and `tests`. Pre-build synthetic tests are wired into GitHub Actions. No device commands were run.
+- **Scratch.** The local symlink-free pointer `/tmp/berlna-audit-current` stores the scratch directory if it survives. Within it, `kernel` has the rebuilt kernel/kbuild and `phase4` has the combined packaging and U-Boot artifacts. `phase4-*.log` files at the scratch root contain details. Reusable private Phase 3.6 backup remains in the sibling output tree.
+- **Commands.** Run `python3 -I -B tests/phase4-regressions.py`, then use `scripts/build-kernel.sh`, `scripts/validate-build.sh`, `scripts/build-bootloader.sh`, the two host-only packagers, and `scripts/validate-chainload.sh` with the selected scratch `SRC_DIR` and `OUT_DIR`. Online verification is pending for Phase 4.
+- **Next.** Finish recovery-readiness and first-boot gate documents, rerun the final DTB tests, stage privacy checks, and monitor the pushed CI. Recovery still lacks exact stock active boot, a complete trusted restore set, rollback evidence, and verified recovery without a reachable ABL.

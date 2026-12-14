@@ -179,6 +179,11 @@ for offset in range(0, size, 32):
     block = hashlib.sha256(b"vendor-ramdisk-filler-%d" % (offset // 32)).digest()
     sys.stdout.buffer.write(block[:size - offset])' > "$PKG/vendor-ramdisk-filler.bin"
 	cat "$PKG/vendor-ramdisk-filler.bin" "$PKG/payload.itb" > "$PKG/initrd-combined.bin"
+	# Keep the FIT header but truncate its body to test the advertised extent.
+	{
+		cat "$PKG/vendor-ramdisk-filler.bin"
+		head -c 64 "$PKG/payload.itb"
+	} > "$PKG/initrd-truncated.bin"
 
 	# Negative cases: wrong description, and a corrupted image hash.
 	cp "$PKG/payload.itb" "$PKG/payload-wrongdesc.itb"

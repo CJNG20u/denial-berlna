@@ -142,7 +142,7 @@ def main():
     total = sum(v["size"] for v in chain)
     digest = hashlib.sha256(b"".join(
         open(os.path.join(fw, f"{n}.img"), "rb").read()[:v["size"]] for n, v in zip(order, chain))).hexdigest()
-    print(f"INFO  vbmeta digest over {'+'.join(order)} ({total} bytes): {digest}")
+    print(f"INFO  vbmeta digest over {'+'.join(order)} ({total} bytes)")
     if dev_size is not None:
         print(f"{'MATCH' if dev_size == total else 'DIFF '}  vbmeta size: firmware {total}, device {dev_size}")
     if dev_digest_file:

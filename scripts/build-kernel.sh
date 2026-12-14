@@ -62,6 +62,7 @@ if ((bad)); then
 	cat "$LOGS/kernel-config-mismatch.txt"
 	die "kernel config fragment not fully applied (see above)"
 fi
+"$REPO_ROOT/tests/check-kernel-storage.sh" "$KO/.config"
 cp "$KO/.config" "$ART/config-berlna-stage1"
 
 # --- 3. Build ----------------------------------------------------------------

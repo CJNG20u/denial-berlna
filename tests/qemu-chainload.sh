@@ -109,4 +109,9 @@ expect badhash 'Bad hash' "corrupted kernel detected by FIT hash"
 expect badhash 'BERLNA-UBOOT: ERROR chainload failed' "failure path taken"
 expect_not badhash 'Starting kernel' "nothing executed"
 
+run truncated "$PKG/initrd-truncated.bin"
+expect truncated 'abl_fit: no FIT with description' "truncated FIT extent rejected"
+expect truncated 'BERLNA-UBOOT: ERROR chainload failed' "failure path taken"
+expect_not truncated 'Starting kernel' "nothing executed"
+
 exit $fail

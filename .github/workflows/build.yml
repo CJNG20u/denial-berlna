@@ -46,6 +46,7 @@ jobs:
         run: |
           scripts/fetch-sources.sh mkbootimg
           tests/check-bootimg-tools.sh
+          python3 -I -B tests/phase4-regressions.py
 
       # Restore/save split: saved right after a successful fetch, even if a
       # later step fails (plain actions/cache saves only on job success).

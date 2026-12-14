@@ -11,7 +11,7 @@ table equals, entry for entry, the fixed carveouts of the INSTALLED firmware
 (T1RM33.1-110-17-8-2 vendor_boot + dtbo, and the live ABL FDT).
 Usage: tests/check-reserved-memory.py <dtb> [--quiet]
 """
-import re
+import struct
 import subprocess
 import sys
 
@@ -46,25 +46,51 @@ DOWNSTREAM = [
 ]
 
 
+def list_dtb(dtb, flag, node):
+    return subprocess.run(
+        ["fdtget", flag, dtb, node],
+        check=True, capture_output=True, text=True,
+    ).stdout
+
+
+def properties(dtb, node):
+    return set(list_dtb(dtb, "-p", node).split())
+
+
+def prop_bytes(dtb, node, prop):
+    result = subprocess.run(
+        ["fdtget", "-t", "bx", dtb, node, prop],
+        check=True, capture_output=True, text=True,
+    )
+    return bytes(int(value, 16) for value in result.stdout.split())
+
+
 def parse_reserved(dtb):
-    src = subprocess.run(["dtc", "-q", "-I", "dtb", "-O", "dts", dtb],
-                         check=True, capture_output=True, text=True).stdout
-    m = re.search(r"\n\treserved-memory \{\n(.*?)\n\t\};", src, re.S)
-    if not m:
-        sys.exit("no /reserved-memory in " + dtb)
+    root = "/reserved-memory"
+    for cell in ("#address-cells", "#size-cells"):
+        if prop_bytes(dtb, root, cell) != struct.pack(">I", 2):
+            raise ValueError(f"{root}: expected two {cell}")
+    if prop_bytes(dtb, root, "ranges"):
+        raise ValueError(f"{root}: expected empty ranges")
+
     regions = []
-    for nm in re.finditer(r"\n\t\t(?:[\w-]+: )?([\w,.@-]+) \{\n(.*?)\n\t\t\};", m.group(1), re.S):
-        name, body = nm.group(1), nm.group(2)
-        status = re.search(r'status = "([^"]+)"', body)
-        enabled = (status is None) or status.group(1) in ("okay", "ok")
-        reg = re.search(r"\breg = <([^>]+)>", body)
-        if not reg:
-            continue  # dynamic (size/alloc-ranges) regions: allocated by Linux
-        cells = [int(x, 16) for x in reg.group(1).split()]
-        for i in range(0, len(cells), 4):
-            base = (cells[i] << 32) | cells[i + 1]
-            size = (cells[i + 2] << 32) | cells[i + 3]
-            regions.append((name, base, size, enabled, "no-map" in body))
+    for name in list_dtb(dtb, "-l", root).split():
+        node = f"{root}/{name}"
+        props = properties(dtb, node)
+        status = prop_bytes(dtb, node, "status") if "status" in props else b"okay\0"
+        if status not in (b"okay\0", b"ok\0", b"disabled\0", b"reserved\0"):
+            raise ValueError(f"{node}: unexpected status")
+        if "reg" not in props:
+            if "size" not in props:
+                raise ValueError(f"{node}: missing reg or size")
+            continue  # Dynamic reservations do not prove fixed interval coverage.
+        reg = prop_bytes(dtb, node, "reg")
+        if not reg or len(reg) % 16:
+            raise ValueError(f"{node}: expected complete 64-bit address/size tuples")
+        for base, size in struct.iter_unpack(">QQ", reg):
+            if not size or base + size >= 1 << 64:
+                raise ValueError(f"{node}: empty or overflowing range")
+            regions.append((name, base, size, status in (b"okay\0", b"ok\0"), "no-map" in props))
     return regions
 
 
@@ -72,9 +98,17 @@ def main():
     if len(sys.argv) < 2:
         sys.exit(__doc__)
     quiet = "--quiet" in sys.argv
-    ours = parse_reserved(sys.argv[1])
+    try:
+        ours = parse_reserved(sys.argv[1])
+    except (ValueError, OSError, subprocess.CalledProcessError) as error:
+        print(f"FAIL invalid reserved-memory: {error}", file=sys.stderr)
+        return 1
     on = sorted((b, b + s) for _, b, s, en, _ in ours if en and s)
     fail = 0
+    for previous, current in zip(on, on[1:]):
+        if previous[1] > current[0]:
+            print(f"FAIL overlapping enabled reservations: {previous!r} and {current!r}")
+            fail = 1
     if not quiet:
         print("%-20s %-12s %-10s %s" % ("downstream", "base", "size", "covered by (enabled, ours)"))
     for name, base, size, src in DOWNSTREAM:
@@ -84,12 +118,6 @@ def main():
         for b, e in on:
             if b <= pos < e:
                 pos = max(pos, e)
-        covered = pos >= end
-        # re-scan once more in case regions were out of order relative to pos
-        for _ in range(len(on)):
-            for b, e in on:
-                if b <= pos < e:
-                    pos = e
         covered = pos >= end
         by = [n for n, b, s, en, _ in ours if en and b < end and base < b + s]
         if not quiet or not covered:

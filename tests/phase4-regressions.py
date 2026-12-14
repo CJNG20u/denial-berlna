@@ -1,0 +1,115 @@
+#!/usr/bin/env python3
+"""Small host-only negative tests for release gates and evidence verification."""
+
+import hashlib
+import importlib.util
+from pathlib import Path
+import struct
+import subprocess
+import sys
+import tempfile
+import unittest
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+def load(path):
+    spec = importlib.util.spec_from_file_location(path.stem, path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+memory = load(ROOT / "tests/check-reserved-memory.py")
+backup = load(ROOT / "scripts/firmware/check_backup.py")
+boot = load(ROOT / "tests/check-bootimg-v3.py")
+
+
+class RegressionTests(unittest.TestCase):
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.root = Path(directory.name)
+
+    def command(self, *args):
+        return subprocess.run(args, capture_output=True, text=True)
+
+    def test_reserved_intervals(self):
+        nodes = []
+        for name, base, size, _ in memory.DOWNSTREAM:
+            nodes.append(f"{name}@{base:x} {{ reg = <0 {base:#x} 0 {size:#x}>; }};")
+        prefix = "/dts-v1/; / { #address-cells = <2>; #size-cells = <2>; reserved-memory {"
+        properties = "#address-cells = <2>; #size-cells = <2>; ranges;"
+        cases = {
+            "valid": ("", 0),
+            "overlap": ("duplicate@80001000 { reg = <0 0x80001000 0 0x1000>; };", 1),
+            "overflow": ("overflow@fffffffffffff000 { reg = <0xffffffff 0xfffff000 0 0x2000>; };", 1),
+            "empty": ("empty@50000000 { reg = <0 0x50000000 0 0>; };", 1),
+        }
+        for name, (extra, expected) in cases.items():
+            with self.subTest(name=name):
+                dts = self.root / f"{name}.dts"
+                dtb = dts.with_suffix(".dtb")
+                dts.write_text(f"{prefix}{properties}{' '.join(nodes)}{extra}}};}};")
+                subprocess.run(["dtc", "-q", "-I", "dts", "-O", "dtb", "-o", dtb, dts], check=True)
+                result = self.command(sys.executable, ROOT / "tests/check-reserved-memory.py", dtb)
+                self.assertEqual(result.returncode, expected, result.stdout + result.stderr)
+
+    def test_boot_image_header_and_ramdisk(self):
+        kernel, ramdisk, image = (self.root / name for name in ("kernel", "ramdisk", "boot"))
+        kernel.write_bytes(b"kernel fixture")
+        ramdisk.write_bytes(b"ramdisk fixture")
+        header = struct.pack("<8s9I", b"ANDROID!", 14, 15, 0, 1580, 0, 0, 0, 0, 3)
+        original = (header.ljust(4096, b"\0") + kernel.read_bytes().ljust(4096, b"\0")
+                    + ramdisk.read_bytes().ljust(4096, b"\0"))
+        image.write_bytes(original)
+        boot.checked_layout(image, "boot", (kernel, ramdisk))
+        altered = bytearray(original)
+        struct.pack_into("<I", altered, 40, 4)
+        for content in (altered, original[:8192], original[:-1], b""):
+            image.write_bytes(content)
+            with self.assertRaises(ValueError):
+                boot.checked_layout(image, "boot", (kernel, ramdisk))
+
+    def test_backup_inventory_and_hashes(self):
+        images = self.root / "images"
+        images.mkdir()
+        manifest = []
+        capture = []
+        for key, filename in backup.EXPECTED.items():
+            data = filename.encode()
+            (images / filename).write_bytes(data)
+            digest = hashlib.sha256(data).hexdigest()
+            manifest.append(f"{digest}  {filename}\n")
+            capture.append(f"PASS {key} size={len(data)}/{len(data)} sha256={digest}\n")
+        (self.root / "verification.txt").write_text("".join(capture))
+        checksums = self.root / "SHA256SUMS.images"
+        checksums.write_text("".join(manifest))
+        backup.check_backup(self.root)
+        checksums.write_text("".join(manifest[:-1]))
+        with self.assertRaisesRegex(ValueError, "expected inventory"):
+            backup.check_backup(self.root)
+        checksums.write_text("".join(manifest))
+        disk = images / "boot_a.img"
+        disk.write_bytes(b"x" * disk.stat().st_size)
+        with self.assertRaisesRegex(ValueError, "file hash mismatch"):
+            backup.check_backup(self.root)
+
+    def test_built_in_and_module_storage_rejected(self):
+        config = self.root / "config"
+        checker = ROOT / "tests/check-kernel-storage.sh"
+        cases = (
+            ("CONFIG_ARM64=y\n# CONFIG_USB_STORAGE is not set\n", 0),
+            ("CONFIG_ARM64=y\nCONFIG_USB_STORAGE=y\n", 1),
+            ("CONFIG_ARM64=y\nCONFIG_USB_UAS=m\n", 1),
+            ("CONFIG_ARM64=y\nCONFIG_SCSI_UFSHCD=m\n", 1),
+            ("", 1),
+        )
+        for content, expected in cases:
+            with self.subTest(content=content):
+                config.write_text(content)
+                self.assertEqual(self.command(checker, config).returncode, expected)
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)

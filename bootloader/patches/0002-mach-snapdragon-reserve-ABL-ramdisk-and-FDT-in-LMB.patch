@@ -42,10 +42,10 @@ index 35735f15..76cbb1cc 100644
 +		return;
 +
 +	p = fdt_getprop(fdt, node, "linux,initrd-start", &len);
-+	if (p)
++	if (p && (len == 4 || len == 8))
 +		s = len == 8 ? get_unaligned_be64(p) : get_unaligned_be32(p);
 +	p = fdt_getprop(fdt, node, "linux,initrd-end", &len);
-+	if (p)
++	if (p && (len == 4 || len == 8))
 +		e = len == 8 ? get_unaligned_be64(p) : get_unaligned_be32(p);
 +
 +	if (!s || e <= s)

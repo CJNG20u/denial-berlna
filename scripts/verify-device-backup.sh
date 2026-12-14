@@ -12,6 +12,7 @@
 # a downloaded stock package. Output: $OUT_DIR/device-backup/analysis.
 set -euo pipefail
 source "$(dirname "$0")/lib.sh"
+assert_no_device_ops
 
 PKGDIR=${1:-}
 B="$OUT_DIR/device-backup"
@@ -30,8 +31,7 @@ SUM="$W/summary.txt"
 say() { echo "$*" | tee -a "$SUM"; }
 
 say "== checksums"
-(cd "$I" && sha256sum --quiet -c ../SHA256SUMS.images) && say "PASS  backup files match SHA256SUMS.images" || say "FAIL  checksum mismatch"
-say "INFO  $(grep -c '^PASS' "$B/verification.txt") partitions verified against on-device size+SHA-256 at extraction; $(grep -c '^FAIL' "$B/verification.txt" || true) failed"
+"${PY[@]}" "$H/check_backup.py" "$B" | tee -a "$SUM"
 
 GP="$B/getprop.txt"
 dgf="$W/.device-vbmeta-digest"
@@ -42,14 +42,30 @@ say "INFO  active slot: $active; build $(grep -oP '^\[ro\.build\.id\]: \[\K[^]]+
 
 slotdir() { # name slot bootslot
 	local d="$W/$1"
-	rm -rf "$d"; mkdir -p "$d"
-	for f in vbmeta vbmeta_system vendor_boot dtbo; do ln -s "$I/${f}_$2.img" "$d/$f.img"; done
-	ln -s "$I/boot_$3.img" "$d/boot.img"
+	rm -rf "$d" || return
+	mkdir -p "$d" || return
+	for f in vbmeta vbmeta_system vendor_boot dtbo; do ln -s "$I/${f}_$2.img" "$d/$f.img" || return; done
+	ln -s "$I/boot_$3.img" "$d/boot.img" || return
 	echo "$d"
 }
 for s in a b; do
 	say "== AVB slot $s"
-	"${PY[@]}" "$H/avb_verify.py" "$(slotdir avb_$s $s $s)" --device-digest-file "$dgf" --device-size "$dsz" | tee -a "$SUM" || true
+	slot_path=$(slotdir "avb_$s" "$s" "$s")
+	avb_log="$W/avb-$s.txt"
+	avb_status=0
+	"${PY[@]}" "$H/avb_verify.py" "$slot_path" --device-digest-file "$dgf" --device-size "$dsz" > "$avb_log" || avb_status=$?
+	sed "s/^/[AVB $s] /" "$avb_log" | tee -a "$SUM"
+	if ((avb_status)); then
+		avb_failures=$(awk '/^FAIL/ {count++} END {print count+0}' "$avb_log")
+		if [[ "$s" != "$active" || "$avb_failures" != 1 ]] ||
+			! grep -q '^FAIL  boot:' "$avb_log"; then
+			say "FAIL  unexpected AVB verification failure on slot $s (exit $avb_status)"
+		fi
+	fi
+	if [[ "$s" == "$active" ]]; then
+		grep -q '^MATCH  vbmeta digest vs' "$avb_log" || say "FAIL  active vbmeta digest mismatch"
+		grep -q '^MATCH  vbmeta size:' "$avb_log" || say "FAIL  active vbmeta size mismatch"
+	fi
 	avbtool info_image --image "$I/vbmeta_$s.img" | grep -E 'boot.fingerprint|boot.security_patch' | sed "s/^ */INFO  slot $s /" | tee -a "$SUM"
 done
 
@@ -103,7 +119,9 @@ for f in "$d"/dtbo.*; do [[ "$(fdtget "$f" / compatible 2>/dev/null)" == *yupik-
 [[ -n "$base" && -n "$ovl" ]] || die "berlna base/overlay not found"
 say "INFO  berlna DTBO is entry $(basename "$ovl" | cut -d. -f2) of $(grep -c 'dt_table_entry\[' "$d/dtbo-dump.txt") (index is build-specific), board-id $(fdtget -tx "$ovl" / qcom,board-id)"
 fdtoverlay -i "$base" -o "$d/berlna-effective.dtb" "$ovl"
-"${PY[@]}" "$H/dt_compare.py" "$d/berlna-effective.dtb" "$OURDTB" "$REPO_ROOT" | grep -E '^(PASS|FAIL)' | sed 's/^/[installed DT] /' | tee -a "$SUM" || true
+"${PY[@]}" "$H/dt_compare.py" "$d/berlna-effective.dtb" "$OURDTB" "$REPO_ROOT" | tee "$W/installed-dt.txt" \
+	|| say "FAIL  installed DT comparison failed"
+sed -nE '/^(PASS|FAIL)/s/^/[installed DT] /p' "$W/installed-dt.txt" >> "$SUM"
 if [[ -n "$PKGDIR" && -d "$OUT_DIR/firmware/effective" ]]; then
 	cmp -s "$d/berlna-effective.dtb" "$OUT_DIR/firmware/effective/berlna-effective.dtb" \
 		&& say "INFO  installed effective DT is byte-identical to the analysed package's" \
@@ -112,7 +130,13 @@ fi
 
 say "== live ABL FDT (/sys/firmware/fdt)"
 F="$I/live-abl-fdt.dtb"
-"${PY[@]}" "$H/dt_compare.py" "$F" "$OURDTB" "$REPO_ROOT" | grep -E '^(PASS|FAIL)  (stock fixed|every stock|splash)' | sed 's/^/[live FDT] /' | tee -a "$SUM" || true
+live_status=0
+"${PY[@]}" "$H/dt_compare.py" "$F" "$OURDTB" "$REPO_ROOT" > "$W/live-dt.txt" || live_status=$?
+if ((live_status > 1)); then say "FAIL  live FDT comparison could not run"; fi
+for check in 'stock fixed' 'every stock' splash; do
+	grep -E "^(PASS|FAIL)  $check" "$W/live-dt.txt" | sed 's/^/[live FDT] /' | tee -a "$SUM" \
+		|| say "FAIL  missing live FDT check: $check"
+done
 "${PY[@]}" - "$F" <<-'EOF' | tee -a "$SUM"
 import struct, subprocess, sys
 f = sys.argv[1]
@@ -160,12 +184,15 @@ if [[ -n "$PKGDIR" && -f "$OUT_DIR/firmware/uefiplat-memorymap.txt" ]]; then
 		&& say "INFO  installed XBL uefiplat.cfg memory map == analysed package's" \
 		|| say "INFO  installed XBL uefiplat.cfg memory map DIFFERS from the package's"
 fi
-# The active slot's boot is expected to fail its AVB descriptor if (and only
-# if) Magisk patched it; any other FAIL is a real failure.
-fails=$(grep -cE '^FAIL|^\[[^]]*\] FAIL' "$SUM" || true)
-if grep -q "boot_$active is Magisk-patched" "$SUM" && grep -q '^FAIL  boot:' "$SUM"; then
-	say "INFO  boot_$active AVB mismatch is the expected effect of the Magisk patch (stock boot_$active not on the phone)"
-	fails=$((fails - 1))
+# A scoped exception applies only to the active slot's boot descriptor and
+# only after the ramdisk inspection finds a Magisk patch record.
+if grep -q "^FAIL  boot:" "$W/avb-$active.txt"; then
+	if grep -q "boot_$active is Magisk-patched" "$SUM"; then
+		say "INFO  active boot AVB mismatch with a recorded Magisk patch"
+	else
+		say "FAIL  active boot descriptor mismatch without a Magisk record"
+	fi
 fi
+fails=$(awk '/^FAIL|^\[(installed DT|live FDT)\] FAIL/ {count++} END {print count+0}' "$SUM")
 say "== done: $SUM ($fails unexpected failures)"
 (( fails == 0 ))

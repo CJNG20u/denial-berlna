@@ -52,7 +52,7 @@ new file mode 100644
 index 00000000..981ee859
 --- /dev/null
 +++ b/cmd/abl_fit.c
-@@ -0,0 +1,221 @@
+@@ -0,0 +1,225 @@
 +// SPDX-License-Identifier: GPL-2.0+
 +/*
 + * abl_fit - locate a FIT payload inside the ramdisk that a previous-stage
@@ -161,7 +161,7 @@ index 00000000..981ee859
 +	    abl_fit_get_addr(fdt, node, "linux,initrd-end", &e))
 +		return -ENODATA;
 +
-+	if (!s || e <= s)
++	if (!s || e <= s || e - s < sizeof(struct fdt_header))
 +		return -EINVAL;
 +
 +	*start = s;
@@ -183,7 +183,7 @@ index 00000000..981ee859
 +		return false;
 +
 +	d = fdt_getprop(fit, 0, FIT_DESC_PROP, &len);
-+	if (!d || len != strlen(desc) + 1 || strcmp(d, desc))
++	if (!d || len != strlen(desc) + 1 || memcmp(d, desc, len))
 +		return false;
 +
 +	return !fit_check_format(fit, size);
@@ -219,10 +219,12 @@ index 00000000..981ee859
 +	 */
 +	ret = lmb_alloc_mem(LMB_MEM_ALLOC_ADDR, 0, &(phys_addr_t){ start },
 +			    end - start, LMB_NONE);
-+	if (ret && ret != -EEXIST)
-+		log_debug("abl_fit: could not reserve initrd range: %d\n", ret);
++	if (ret) {
++		printf("abl_fit: could not reserve initrd range: %d\n", ret);
++		return CMD_RET_FAILURE;
++	}
 +
-+	for (p = start; p + sizeof(struct fdt_header) <= end; p++) {
++	for (p = start; p <= end - sizeof(struct fdt_header); p++) {
 +		const u8 *b = map_sysmem(p, 0);
 +		phys_addr_t dst;
 +		ulong size;
@@ -252,8 +254,10 @@ index 00000000..981ee859
 +		if (abl_fit_matches(fit, size, desc)) {
 +			printf("abl_fit: found \"%s\" at offset %#lx, %lu bytes, copied to %#llx\n",
 +			       desc, p - start, size, (unsigned long long)dst);
-+			env_set_hex(var, dst);
-+			env_set_hex("abl_fit_size", size);
++			if (env_set_hex("abl_fit_size", size) || env_set_hex(var, dst)) {
++				lmb_free(dst, size, LMB_NONE);
++				return CMD_RET_FAILURE;
++			}
 +			return CMD_RET_SUCCESS;
 +		}
 +
