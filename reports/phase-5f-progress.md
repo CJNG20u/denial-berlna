@@ -302,6 +302,16 @@ later FIT stages.
 - `tests/check-initramfs-safety.sh` — **PASS**.
 - `tests/privacy-scan.sh` — **clean**.
 
+### Tested commit and CI
+
+| Commit | Scope | CI outcome |
+|---|---|---|
+| `1935341` | Phase 5F record, diagnostic-only patch 0006, header/tests, build/package/validation updates | **PASS** — [run 49363746316](https://github.com/CJNG20u/denial-berlna/actions/runs/49363746316), privacy 7 s, build 21m16s |
+
+The CI run rebuilt the kernel, DTB, initramfs, all three U-Boot variants,
+reproduced the packages and passed the same structural/QEMU validation as the
+local run. Hardware remains UNTESTED.
+
 ### Artifact table
 
 | Artifact | SHA-256 | Status |
@@ -348,7 +358,7 @@ image was rewritten.
 | Gate | Status |
 |---|---|
 | Second physical boot investigation and source/disassembly audit | **GO** (host-side evidence recorded; root cause not yet proven) |
-| Phase 5F diagnostic variant, host tests, build, package and validation | **GO** (local host validation PASS; CI pending after push) |
+| Phase 5F diagnostic variant, host tests, build, package and validation | **GO** (local host validation PASS; CI run 49363746316 PASS) |
 | Production image and Phase 5E image preserved | **GO** (hashes unchanged) |
 | New Phase 5F image `ac60974d…2457` | **BUILT; UNREVIEWED / NOT AUTHORIZED** |
 | Physical boot / any device operation | **NO-GO** pending independent review and fresh owner approval; after approval, one RAM-only `fastboot boot` of the Phase 5F image is the recommended next step |
