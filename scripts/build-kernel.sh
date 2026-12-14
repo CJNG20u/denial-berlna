@@ -21,7 +21,8 @@ have_sha=$(git -C "$KERNEL_SRC" rev-parse HEAD)
 # --- 1. Apply repository patches + DTS onto a clean tree -------------------
 log "resetting kernel tree to $have_sha and applying patches"
 git -C "$KERNEL_SRC" reset -q --hard "$have_sha"
-git -C "$KERNEL_SRC" clean -qfd -- arch/arm64/boot/dts/qcom
+git -C "$KERNEL_SRC" clean -qfd -- arch/arm64/boot/dts/qcom include/linux/berlna_diag.h include/linux/berlna_fb.h \
+	include/linux/berlna_breadcrumb.h arch/arm64/kernel/berlna_breadcrumb.c
 shopt -s nullglob
 for p in "$REPO_ROOT"/kernel/patches/*.patch; do
 	log "  patch $(basename "$p")"
@@ -29,6 +30,10 @@ for p in "$REPO_ROOT"/kernel/patches/*.patch; do
 	git -C "$KERNEL_SRC" apply "$p"
 done
 cp "$REPO_ROOT/device/berlna/$DTB_NAME.dts" "$KERNEL_SRC/arch/arm64/boot/dts/qcom/"
+# Phase 5H: the six-band code table and range helpers shared with U-Boot,
+# used by the breadcrumb patch (kernel/patches/0003-*).
+cp "$REPO_ROOT/bootloader/include/berlna_diag.h" "$REPO_ROOT/bootloader/include/berlna_fb.h" \
+	"$KERNEL_SRC/include/linux/"
 grep -q "$DTB_NAME.dtb" "$KERNEL_SRC/arch/arm64/boot/dts/qcom/Makefile" \
 	|| die "DTB not registered in dts Makefile (kernel/patches missing?)"
 

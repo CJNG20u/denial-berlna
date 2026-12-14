@@ -66,5 +66,18 @@ else
 	result "QEMU virt boot (generic)" "SKIPPED (qemu-system-aarch64 not installed)"
 fi
 
+# 6. Phase 5H Linux framebuffer breadcrumbs on QEMU virt (kernel patch 0003):
+#    sequence, panic colour, opt-in, refusals, simpledrm/fbcon handover.
+if command -v qemu-system-aarch64 >/dev/null 2>&1; then
+	if QEMU_BREADCRUMB_LOGDIR="$LOGS" python3 -I -B "$REPO_ROOT/tests/qemu-breadcrumb.py" "$ART/Image" \
+		"$ART/initramfs-berlna-stage1.cpio.gz" > "$LOGS/qemu-breadcrumb.log" 2>&1; then
+		result "QEMU breadcrumbs (generic)" "PASS ($(grep -c '^PASS' "$LOGS/qemu-breadcrumb.log") checks)"
+	else
+		result "QEMU breadcrumbs (generic)" "FAIL (see $LOGS/qemu-breadcrumb.log)"; cat "$LOGS/qemu-breadcrumb.log" >&2; exit 1
+	fi
+else
+	result "QEMU breadcrumbs (generic)" "SKIPPED (qemu-system-aarch64 not installed)"
+fi
+
 result "Hardware (berlna) boot" "UNTESTED, not authorized"
 log "summary written to $SUM"

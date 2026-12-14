@@ -34,3 +34,9 @@ reject 'FAIL  ramoops must not set ecc-size'
 cp "$original" "$copy"
 fdtput -d "$copy" /reserved-memory/ramoops@ae000000 no-map
 reject 'FAIL  ramoops must be no-map'
+cp "$original" "$copy"
+fdtput -d "$copy" /soc@0/pinctrl@f100000 gpio-reserved-ranges
+reject 'FAIL  TLMM gpio-reserved-ranges'
+cp "$original" "$copy"
+fdtput -t u "$copy" /soc@0/clock-controller@100000 protected-clocks 166 167 168
+reject 'FAIL  GCC protected-clocks'

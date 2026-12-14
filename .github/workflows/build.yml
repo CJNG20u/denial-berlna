@@ -97,7 +97,7 @@ jobs:
           scripts/package-boot.sh --i-understand-this-is-unsafe
           scripts/package-chainload.sh --qemu-test
           scripts/package-chainload.sh --i-understand-this-is-unsafe
-          scripts/package-chainload.sh --i-understand-this-is-unsafe-diag-5g
+          scripts/package-chainload.sh --i-understand-this-is-unsafe-diag-5h
 
       - name: Validate chainload (structural + QEMU emulation; hardware UNTESTED)
         run: scripts/validate-chainload.sh

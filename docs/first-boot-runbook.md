@@ -18,6 +18,12 @@ The Phase 5G image corrects it. See
 [Phase 5G investigation](../reports/phase-5g-independent-investigation.md) and
 [Phase 5G progress](../reports/phase-5g-progress.md).
 
+The Phase 5G image was attempted (fourth boot). U-Boot completed the whole
+chainload and printed `Starting kernel ...`; ~30.4 s later the phone reset to
+Android without any Linux USB output. The Phase 5H image adds a firmware
+protection fix and Linux-side diagnostics. See
+[Phase 5H progress](../reports/phase-5h-progress.md).
+
 ## 0. Artifact identity
 
 The Phase 5C/5D production artifact (boot 1) is preserved unchanged. It
@@ -50,20 +56,29 @@ It stopped at state 21 because of the inverted check and must not be booted agai
 | U-Boot diagnostic binary (private copy) | `$OUT_DIR/preserved-phase5f/u-boot-berlna-diag-5f.bin`, SHA-256 `9d86c93292f1347452586c3c437e38f2be3d5a00222ac8427127b0e3601b3877` |
 | Status | Attempted by the owner; stopped at state 21 (`010101`); root cause identified in Phase 5G |
 
-The next attempt, if independently reviewed and explicitly approved, uses the
-**Phase 5G diagnostic image**. It is **UNREVIEWED and NOT AUTHORIZED**:
+The Phase 5G diagnostic image (boot 4) is preserved unchanged and must not be
+booted again:
 
 | Item | Value |
 |---|---|
-| Phase 5G diagnostic image | `$OUT_DIR/UNSAFE-chainload-diag-5g/chainload-diag-5g-UNSAFE.img` (private, outside the repo) |
-| Size | 19,456,000 bytes |
+| Phase 5G diagnostic image (preserved) | `$OUT_DIR/UNSAFE-chainload-diag-5g/chainload-diag-5g-UNSAFE.img`, copy in `$OUT_DIR/preserved-phase5g/UNSAFE-chainload-diag-5g/` (private) |
 | SHA-256 | `3ee083e32250450d1b5343360086fdf0034a104de16da0f4cf2dcd0f87bafa49` |
-| Payload FIT | identical to the Phase 5C/5F payload FIT (`6d10bfa1…f498`) |
-| U-Boot diagnostic binary | `$OUT_DIR/artifacts/u-boot-berlna-diag.bin`, SHA-256 `79890791ef32d39a273f3884c26fa7652f64f296a367def966fbee9da5070959` |
+| Status | Attempted; U-Boot complete, Linux silent, reset after ~30.4 s |
+
+The next attempt, if independently reviewed and explicitly approved, uses the
+**Phase 5H diagnostic image**. It is **UNREVIEWED and NOT AUTHORIZED**:
+
+| Item | Value |
+|---|---|
+| Phase 5H diagnostic image | `$OUT_DIR/UNSAFE-chainload-diag-5h/chainload-diag-5h-UNSAFE.img` (private, outside the repo) |
+| Size | 19,456,000 bytes |
+| SHA-256 | `f41bdd3a44926d0801cb1a18c63954cb6a15e81b3bdab252efba5436c8c77ae1` |
+| Payload FIT | `b3cf057e…ae721`: same kernel and initramfs as production; DTB with the console enabled and `BERLNA_DIAG_CMDLINE` |
+| U-Boot diagnostic binary | `$OUT_DIR/artifacts/u-boot-berlna-diag.bin`, SHA-256 `0f403ed2de8b83d6adf1be7326aaf87013fa856df230abe8feba242ff9ae2620` (code identical to boot 4; only the appended control DTB changed) |
 | Status | Host-side validation passed; independent review and explicit owner approval still required |
 
-The Phase 5G diagnostic image is the Phase 5F diagnostic image with the
-corrected allocation checks and one extra fatal code (48). Like Phase 5F, it keeps the same kernel, DTB, initramfs and
+The Phase 5G diagnostic image was the Phase 5F diagnostic image with the
+corrected allocation checks and one extra fatal code (48). Like Phase 5F, it kept the same kernel, DTB, initramfs and
 storage/memory safety gates. It changes only the U-Boot kernel slot: the
 diagnostic-only build adds six-band black/white state/fatal beacons around the
 relocation guards, MMU setup, driver-model bind/probe, board init and LMB
@@ -106,7 +121,8 @@ it, run the logger with `sudo` (the log file will be root-owned; `sudo chown
 ```fish
 cd <repo>
 set -gx OUT_DIR (dirname (git rev-parse --show-toplevel))/denial-berlna-out
-sha256sum $OUT_DIR/UNSAFE-chainload-diag-5g/chainload-diag-5g-UNSAFE.img
+sha256sum $OUT_DIR/UNSAFE-chainload-diag-5h/chainload-diag-5h-UNSAFE.img
+sha256sum $OUT_DIR/preserved-phase5g/UNSAFE-chainload-diag-5g/chainload-diag-5g-UNSAFE.img
 sha256sum $OUT_DIR/preserved-phase5f/UNSAFE-chainload-diag-5f/chainload-diag-5f-UNSAFE.img
 sha256sum $OUT_DIR/preserved-phase5f/UNSAFE-chainload-production-5c/chainload-boot-UNSAFE.img
 sha256sum $OUT_DIR/UNSAFE-chainload-diag/chainload-diag-UNSAFE.img
@@ -124,7 +140,8 @@ python3 -I -B scripts/host/acm-log.py --log $LOG --reconnect --forward-stdin
 ```bash
 cd <repo>
 export OUT_DIR="$(dirname "$(git rev-parse --show-toplevel)")/denial-berlna-out"
-sha256sum "$OUT_DIR/UNSAFE-chainload-diag-5g/chainload-diag-5g-UNSAFE.img"
+sha256sum "$OUT_DIR/UNSAFE-chainload-diag-5h/chainload-diag-5h-UNSAFE.img"
+sha256sum "$OUT_DIR/preserved-phase5g/UNSAFE-chainload-diag-5g/chainload-diag-5g-UNSAFE.img"
 sha256sum "$OUT_DIR/preserved-phase5f/UNSAFE-chainload-diag-5f/chainload-diag-5f-UNSAFE.img"
 sha256sum "$OUT_DIR/preserved-phase5f/UNSAFE-chainload-production-5c/chainload-boot-UNSAFE.img"
 sha256sum "$OUT_DIR/UNSAFE-chainload-diag/chainload-diag-UNSAFE.img"
@@ -137,8 +154,9 @@ python3 -I -B scripts/host/acm-log.py --log "$LOG" --reconnect --forward-stdin
 # sudo python3 -I -B scripts/host/acm-log.py --log "$LOG" --reconnect --forward-stdin
 ```
 
-Expected: the four hash lines (`3ee083e3…fa49` for the Phase 5G diagnostic
-image, `6a176ee5…c3c1` for the preserved Phase 5F image, `ed6300fd…bbba` for
+Expected: the five hash lines (`f41bdd3a…7ae1` for the Phase 5H diagnostic
+image, `3ee083e3…fa49` for the preserved Phase 5G image, `6a176ee5…c3c1` for
+the preserved Phase 5F image, `ed6300fd…bbba` for
 the preserved Phase 5C production image, `9bf87b07…005e` for the preserved
 Phase 5E image), `inactive`, a `uucp`
 line, then the logger waits for a `/dev/ttyACM*`. It timestamps every line,
@@ -202,13 +220,13 @@ nothing appears within 30 s, check the cable/driver and stop.
 **fish**
 
 ```fish
-fastboot boot $OUT_DIR/UNSAFE-chainload-diag-5g/chainload-diag-5g-UNSAFE.img
+fastboot boot $OUT_DIR/UNSAFE-chainload-diag-5h/chainload-diag-5h-UNSAFE.img
 ```
 
 **bash**
 
 ```bash
-fastboot boot "$OUT_DIR/UNSAFE-chainload-diag-5g/chainload-diag-5g-UNSAFE.img"
+fastboot boot "$OUT_DIR/UNSAFE-chainload-diag-5h/chainload-diag-5h-UNSAFE.img"
 ```
 
 Expected output, in order:
@@ -283,6 +301,36 @@ codes are:
 | 60 | `111100` | fatal: cmd-db base read failed |
 | 61 | `111101` | fatal: cmd-db magic invalid |
 | 62 | `111110` | fatal: generic `dm_init_and_scan()`/`dm_autoprobe()` failure |
+
+**Phase 5H: after `Starting kernel ...`.** The Phase 5H image continues the
+six-band code into Linux, then hands the panel to the kernel console:
+
+| Code | Bands | Meaning (Linux reached and passed this point) |
+|---:|---|---|
+| 33 | `100001` | kernel entered; FDT and memory map parsed (`setup_arch`) |
+| 34 | `100010` | `setup_arch` done (page tables, PSCI, CPU list) |
+| 35 | `100011` | memory management initialised |
+| 36 | `100100` | interrupt controller (GIC) initialised |
+| 37 | `100101` | timers initialised and calibrated |
+| 38 | `100110` | `kernel_init` thread running |
+| 39 | `100111` | secondary CPUs brought up (`smp_init`) |
+| 40 | `101000` | about to populate platform devices (ramoops, TLMM pinctrl) |
+| 41 | `101001` | platform devices populated, ramoops and TLMM probed |
+| 42 | `101010` | clocks/subsystems done (GCC); about to start drivers |
+| 43 | `101011` | all drivers initialised |
+| 44 | `101100` | starting the initramfs `/init` |
+
+- Bands drawn **magenta** instead of white: the kernel **panicked** after
+  that code. Photograph the screen.
+- Once the display driver (simpledrm) starts, normally between 42 and 43,
+  the screen switches to **scrolling kernel text**. Record a video; if it
+  stops, photograph the last screen. A panic then shows a panic screen with
+  the last kernel messages. Photograph it.
+- Timing: note when the phone resets. About **45 s** after `Starting kernel`
+  means a kernel panic (the diagnostic command line sets `panic=45`); about
+  30 s points to something else; no reset means Linux kept running.
+- If Linux reaches the initramfs, USB `1d6b:0104` appears and the logger
+  receives the `BERLNA-DIAG:` markers and a shell.
 
 **Phase 5G prediction.** With the corrected image, state 21 is followed by
 22–26, 28–30, 31 and 32, then solid green. If the screen still stops at
@@ -444,7 +492,7 @@ survived; cross-check it with the beacon stage and the host kernel USB log.
 
 | Gate | Status |
 |---|---|
-| Image identity | Phase 5C production image preserved (`ed6300fd…bbba`); Phase 5E diagnostic image preserved (`9bf87b07…005e`); Phase 5F diagnostic image preserved (`6a176ee5…c3c1`); Phase 5G diagnostic image pinned (`3ee083e3…fa49`), **UNREVIEWED / NOT AUTHORIZED** until independent review and owner approval |
+| Image identity | Phase 5C production image preserved (`ed6300fd…bbba`); Phase 5E diagnostic image preserved (`9bf87b07…005e`); Phase 5F diagnostic image preserved (`6a176ee5…c3c1`); Phase 5G diagnostic image preserved (`3ee083e3…fa49`); Phase 5H diagnostic image pinned (`f41bdd3a…7ae1`), **UNREVIEWED / NOT AUTHORIZED** until independent review and owner approval |
 | Storage isolation | unchanged: no storage drivers, no mass storage, no `/dev/mem`, no `dd`; diagnostic variants keep the same forbidden-option policy and add only `berlna_stage` and validated framebuffer beacon writes |
 | Memory safety | contract `GUARDED`; relocation guards compiled in; every beacon write re-validates the splash intersection (alignment, one DRAM bank, disjointness from ABL FDT, initrd, control DTB and U-Boot window) before writing |
 | Recovery readiness | **NO-GO** (unchanged) |
@@ -458,7 +506,7 @@ choose to approve, one at a time.
 | Operation | Description | Approved (owner, date) |
 |---|---|---|
 | OP-1 | Reboot the phone into the bootloader | |
-| OP-2 | One `fastboot boot` of the Phase 5G diagnostic image (after independent review) | |
+| OP-2 | One `fastboot boot` of the Phase 5H diagnostic image (after independent review) | |
 | OP-3 | Return to Android (reset / reboot / forced restart) | |
 | OP-4 | Read-only ADB verification after the experiment | |
 | OP-5 | Read-only root inspection of `/sys/fs/pstore` (and `/data/vendor/dontpanic` if present) | |

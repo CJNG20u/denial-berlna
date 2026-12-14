@@ -210,6 +210,51 @@ class RegressionTests(unittest.TestCase):
         self.assertIn("+#include <berlna_lmb.h>", emu)
         self.assertIn("berlna_alloc_load_addrs(", emu)
 
+    def test_firmware_owned_pins_and_clocks_are_protected(self):
+        """Phase 5H: never touch TrustZone-owned TLMM pins or GCC clocks.
+
+        Motorola's pinctrl-yupik.c reserves GPIOs 32, 33, 48-51 and 56-59, and
+        its gcc-yupik.c never registers the 13 clocks every mainline SM7325
+        Android phone lists as protected.
+        """
+        dts = (ROOT / "device/berlna/sm7325-motorola-berlna.dts").read_text()
+        self.assertRegex(dts, r"&tlmm \{\s*gpio-reserved-ranges = <32 2>, <48 4>, <56 4>;")
+        block = re.search(r"&gcc \{\s*protected-clocks = (.*?);", dts, re.S)
+        self.assertIsNotNone(block)
+        clocks = set(re.findall(r"<(GCC_[A-Z0-9_]+)>", block.group(1)))
+        self.assertEqual(clocks, {
+            "GCC_CFG_NOC_LPASS_CLK", "GCC_MSS_CFG_AHB_CLK", "GCC_MSS_OFFLINE_AXI_CLK",
+            "GCC_MSS_Q6SS_BOOT_CLK_SRC", "GCC_MSS_Q6_MEMNOC_AXI_CLK", "GCC_MSS_SNOC_AXI_CLK",
+            "GCC_QSPI_CNOC_PERIPH_AHB_CLK", "GCC_QSPI_CORE_CLK", "GCC_QSPI_CORE_CLK_SRC",
+            "GCC_SEC_CTRL_CLK_SRC", "GCC_WPSS_AHB_BDG_MST_CLK", "GCC_WPSS_AHB_CLK",
+            "GCC_WPSS_RSCP_CLK"})
+
+    def test_linux_diagnostics_are_opt_in(self):
+        """Phase 5H: breadcrumbs and the on-screen console are diagnostic-only."""
+        lib = (ROOT / "scripts/lib.sh").read_text()
+        prod = re.search(r'^BERLNA_CMDLINE="([^"]*)"', lib, re.M).group(1)
+        self.assertIn("panic=30", prod)
+        for diag_only in ("berlna.breadcrumb", "console=tty0", "fbcon="):
+            self.assertNotIn(diag_only, prod)
+        self.assertIn('BERLNA_DIAG_CMDLINE="${BERLNA_CMDLINE/panic=30/panic=45} '
+                      'console=tty0 fbcon=font:TER16x32 berlna.breadcrumb=1"', lib)
+        dts = (ROOT / "device/berlna/sm7325-motorola-berlna.dts").read_text()
+        fb = re.search(r"framebuffer0: framebuffer@e1000000 \{(.*?)\};", dts, re.S).group(1)
+        self.assertIn('status = "disabled";', fb)
+        pkg = (ROOT / "scripts/package-chainload.sh").read_text()
+        self.assertIn('fdtput -t s "$PKG/$DTB_NAME-payload.dtb" /chosen/framebuffer@e1000000 status okay', pkg)
+        patch = (ROOT / "kernel/patches/"
+                 "0003-arm64-add-denial-berlna-early-boot-framebuffer-breadcrumbs.patch").read_text()
+        for fragment in ('early_param("berlna.breadcrumb", bc_param);',
+                         "frame is not inside a no-map reserved-memory region",
+                         "frame overlaps the kernel, FDT, initrd or ramoops",
+                         "atomic_notifier_chain_register(&panic_notifier_list, &bc_panic_nb);",
+                         "if (bc_fb_owned())"):
+            self.assertIn(fragment, patch)
+        build = (ROOT / "scripts/build-kernel.sh").read_text()
+        self.assertIn('bootloader/include/berlna_diag.h', build)
+        self.assertIn('arch/arm64/kernel/berlna_breadcrumb.c', build)
+
     def test_fail_closed_patch_does_not_rereserve_carveouts(self):
         """Re-reserving a NOOVERWRITE region returns -EEXIST and would hang.
 

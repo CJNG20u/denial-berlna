@@ -211,6 +211,31 @@
 	};
 };
 
+/*
+ * Phase 5H: clocks the secure world owns. Motorola's downstream GCC driver
+ * (moto kernel-msm MMI-T1RM33.1-110-17-8-2, drivers/clk/qcom/gcc-yupik.c)
+ * does not register any of these, so the stock HLOS never touches their
+ * registers. Mainline gcc-sc7280 registers them unless they are listed here,
+ * and registration reads their RCG/branch registers. Same list as every
+ * mainline SM7325 phone with Android firmware (sm7325-motorola-dubai-common,
+ * sm7325-nothing-spacewar, sm7325-xiaomi-taoyao).
+ */
+&gcc {
+	protected-clocks = <GCC_CFG_NOC_LPASS_CLK>,
+			   <GCC_MSS_CFG_AHB_CLK>,
+			   <GCC_MSS_OFFLINE_AXI_CLK>,
+			   <GCC_MSS_Q6SS_BOOT_CLK_SRC>,
+			   <GCC_MSS_Q6_MEMNOC_AXI_CLK>,
+			   <GCC_MSS_SNOC_AXI_CLK>,
+			   <GCC_QSPI_CNOC_PERIPH_AHB_CLK>,
+			   <GCC_QSPI_CORE_CLK>,
+			   <GCC_QSPI_CORE_CLK_SRC>,
+			   <GCC_SEC_CTRL_CLK_SRC>,
+			   <GCC_WPSS_AHB_BDG_MST_CLK>,
+			   <GCC_WPSS_AHB_CLK>,
+			   <GCC_WPSS_RSCP_CLK>;
+};
+
 &pm7325_gpios {
 	/* yupik-pmic-overlay.dtsi:11-14 (+ bias/power-source as on dubai) */
 	key_vol_up_default: key-vol-up-default-state {
@@ -303,4 +328,18 @@
  */
 &lpass_audiocc {
 	status = "disabled";
+};
+
+/*
+ * Phase 5H: TLMM pins owned by the secure world. Motorola's downstream
+ * pinctrl driver hard-codes them (moto kernel-msm MMI-T1RM33.1-110-17-8-2 and
+ * LineageOS android_kernel_motorola_sm7325, drivers/pinctrl/qcom/
+ * pinctrl-yupik.c: yupik_reserved_gpios = 32, 33, 48-51, 56-59). Mainline
+ * pinctrl-sc7280 has no such list and relies on this property; without it,
+ * gpiochip registration reads the GPIO_CTL register of every pin, including
+ * these. Dubai and taoyao reserve <48 4>, <56 4> (eSE and fingerprint SPI);
+ * QCM6490 FP5 reserves <32 2>, <56 4>.
+ */
+&tlmm {
+	gpio-reserved-ranges = <32 2>, <48 4>, <56 4>;
 };

@@ -1,0 +1,479 @@
+From: denial-berlna <denial-berlna@users.noreply.github.com>
+Subject: [PATCH] arm64: add denial-berlna early-boot framebuffer breadcrumbs
+
+Diagnostic aid for the Motorola Edge (2021) port, which has no reachable
+UART. With CONFIG_BERLNA_BREADCRUMB=y and "berlna.breadcrumb=1" on the
+command line, draw the denial-berlna six-band state code (shared with U-Boot,
+<linux/berlna_diag.h>) into the /chosen simple-framebuffer at fixed points:
+setup_arch (FDT and memblock ready; end), mm_core_init, init_IRQ,
+calibrate_delay, kernel_init_freeable, smp_init, the arch and device initcall
+levels, the end of initcalls and the exec of the initramfs /init. A panic
+notifier redraws the last code with magenta bands.
+
+Nothing is drawn unless the frame is page aligned, a8r8g8b8/x8r8g8b8, inside
+one no-map /reserved-memory region, memblock memory outside the linear map,
+and clear of the kernel image, the FDT, the initrd and ramoops. Drawing stops
+once a framebuffer driver has registered, so simpledrm/fbcon and the DRM panic
+screen own the panel from then on.
+
+<linux/berlna_diag.h> and <linux/berlna_fb.h> are copied into the tree from
+the denial-berlna repository by scripts/build-kernel.sh.
+
+diff --git a/arch/arm64/Kconfig.debug b/arch/arm64/Kconfig.debug
+index 265c4461031f..91912cf4cddb 100644
+--- a/arch/arm64/Kconfig.debug
++++ b/arch/arm64/Kconfig.debug
+@@ -20,4 +20,18 @@ config ARM64_RELOC_TEST
+ 	depends on m
+ 	tristate "Relocation testing module"
+ 
++config BERLNA_BREADCRUMB
++	bool "denial-berlna early-boot framebuffer breadcrumbs"
++	depends on OF_FLATTREE && FB_CORE != m
++	help
++	  Diagnostic aid for the denial-berlna (Motorola Edge 2021) port. With
++	  "berlna.breadcrumb=1" on the command line, draw a six-band state code
++	  into the validated /chosen simple-framebuffer at fixed points of
++	  early boot, and redraw the last code in magenta on panic. The frame
++	  must lie inside a no-map /reserved-memory region and avoid the
++	  kernel, FDT, initrd and ramoops, or nothing is drawn. Stops once a
++	  framebuffer driver has registered.
++
++	  If unsure, say N.
++
+ source "drivers/hwtracing/coresight/Kconfig"
+diff --git a/arch/arm64/kernel/Makefile b/arch/arm64/kernel/Makefile
+index 2faf022e0db4..c6182dd4c119 100644
+--- a/arch/arm64/kernel/Makefile
++++ b/arch/arm64/kernel/Makefile
+@@ -74,6 +74,7 @@ obj-$(CONFIG_ARM_SDE_INTERFACE)		+= sdei.o
+ obj-$(CONFIG_ARM64_PTR_AUTH)		+= pointer_auth.o
+ obj-$(CONFIG_ARM64_MPAM)		+= mpam.o
+ obj-$(CONFIG_ARM64_MTE)			+= mte.o
++obj-$(CONFIG_BERLNA_BREADCRUMB)		+= berlna_breadcrumb.o
+ obj-y					+= vdso-wrap.o
+ obj-$(CONFIG_COMPAT_VDSO)		+= vdso32-wrap.o
+ 
+diff --git a/arch/arm64/kernel/berlna_breadcrumb.c b/arch/arm64/kernel/berlna_breadcrumb.c
+new file mode 100644
+index 000000000000..0a09287f27b6
+--- /dev/null
++++ b/arch/arm64/kernel/berlna_breadcrumb.c
+@@ -0,0 +1,283 @@
++// SPDX-License-Identifier: GPL-2.0
++/*
++ * denial-berlna diagnostic framebuffer breadcrumbs (Phase 5H).
++ *
++ * The phone has no reachable UART. U-Boot already writes six-band codes into
++ * the bootloader's splash framebuffer; this continues the same encoding
++ * through early Linux boot so a hang or panic before any console exists still
++ * leaves a readable code on the panel. A panic redraws the last code with
++ * magenta bands. See <linux/berlna_diag.h> for the table.
++ *
++ * Safety:
++ *  - Off unless the command line has "berlna.breadcrumb=1".
++ *  - The only target is the /chosen simple-framebuffer frame described by the
++ *    FDT. It is written only after checking that the frame is page aligned,
++ *    has a sane a8r8g8b8/x8r8g8b8 geometry, lies wholly inside one no-map
++ *    /reserved-memory region, is memblock memory but not in the linear map,
++ *    and does not overlap the kernel image, the initrd, the FDT or ramoops.
++ *    Anything else disables the breadcrumbs.
++ *  - Once a framebuffer driver has registered (simpledrm + fbcon), no more
++ *    breadcrumbs are drawn, so the console and the DRM panic screen own it.
++ */
++#include <linux/berlna_breadcrumb.h>
++#include <linux/berlna_fb.h>
++#include <linux/init.h>
++#include <linux/initrd.h>
++#include <linux/io.h>
++#include <linux/kernel.h>
++#include <linux/kstrtox.h>
++#include <linux/libfdt.h>
++#include <linux/memblock.h>
++#include <linux/minmax.h>
++#include <linux/notifier.h>
++#include <linux/of_fdt.h>
++#include <linux/panic_notifier.h>
++#include <linux/printk.h>
++#include <linux/sizes.h>
++#include <linux/slab.h>
++#include <linux/unaligned.h>
++
++#include <asm/early_ioremap.h>
++#include <asm/sections.h>
++
++#define BC_CHUNK	SZ_128K
++
++static bool bc_requested;
++static bool bc_ready;
++static u64 bc_base, bc_frame;
++static u32 bc_height, bc_stride;
++static unsigned int bc_last;
++static void __iomem *bc_map;
++
++#if IS_BUILTIN(CONFIG_FB_CORE)
++extern int num_registered_fb;
++#endif
++
++static int __init bc_param(char *arg)
++{
++	bool on;
++
++	if (arg && !kstrtobool(arg, &on))
++		bc_requested = on;
++	return 0;
++}
++early_param("berlna.breadcrumb", bc_param);
++
++static bool bc_fb_owned(void)
++{
++#if IS_BUILTIN(CONFIG_FB_CORE)
++	return READ_ONCE(num_registered_fb) > 0;
++#else
++	return false;
++#endif
++}
++
++static void bc_fill_io(void __iomem *p, u64 len, u32 word)
++{
++	u64 i, q = ((u64)word << 32) | word;
++
++	if (!(((unsigned long)p | len) & 7)) {
++		for (i = 0; i < len; i += 8)
++			__raw_writeq(q, p + i);
++	} else {
++		for (i = 0; i + 4 <= len; i += 4)
++			__raw_writel(word, p + i);
++	}
++}
++
++/* Early path (before the allocator exists) only runs while __init is intact. */
++static void __ref bc_fill(u64 off, u64 len, u32 word)
++{
++	if (bc_map) {
++		bc_fill_io(bc_map + off, len, word);
++		return;
++	}
++	while (len) {
++		u64 n = min_t(u64, len, BC_CHUNK);
++		void __iomem *p = early_ioremap(bc_base + off, n);
++
++		if (!p)
++			return;
++		bc_fill_io(p, n, word);
++		early_iounmap(p, n);
++		off += n;
++		len -= n;
++	}
++}
++
++static void bc_paint(unsigned int code, u32 on)
++{
++	u32 rows = bc_height / BERLNA_DIAG_BANDS;
++	unsigned int band;
++
++	for (band = 0; band < BERLNA_DIAG_BANDS; band++) {
++		u32 first = band * rows;
++		u32 n = band == BERLNA_DIAG_BANDS - 1 ? bc_height - first : rows;
++
++		bc_fill((u64)first * bc_stride, (u64)n * bc_stride,
++			berlna_diag_band_word_on(code, band, on));
++	}
++	wmb();
++}
++
++void berlna_bc_state(unsigned int code)
++{
++	if (!bc_ready || !berlna_diag_code_ok(code))
++		return;
++	bc_last = code;
++	if (bc_fb_owned()) {
++		pr_info("berlna-bc: state %u (framebuffer driver owns the panel; not drawn)\n",
++			code);
++		return;
++	}
++	if (!bc_map && slab_is_available()) {
++		bc_map = ioremap_wc(bc_base, bc_frame);
++		if (!bc_map) {
++			pr_err("berlna-bc: ioremap_wc failed; breadcrumbs off\n");
++			bc_ready = false;
++			return;
++		}
++	}
++	bc_paint(code, BERLNA_DIAG_WHITE);
++	pr_info("berlna-bc: state %u\n", code);
++}
++
++static int bc_panic(struct notifier_block *nb, unsigned long event, void *buf)
++{
++	if (bc_ready && bc_last && !bc_fb_owned())
++		bc_paint(bc_last, BERLNA_DIAG_PANIC_ON);
++	return NOTIFY_DONE;
++}
++
++static struct notifier_block bc_panic_nb = {
++	.notifier_call = bc_panic,
++};
++
++static bool __init bc_cells_ok(const void *fdt, int node)
++{
++	const fdt32_t *a = fdt_getprop(fdt, node, "#address-cells", NULL);
++	const fdt32_t *s = fdt_getprop(fdt, node, "#size-cells", NULL);
++
++	return a && s && fdt32_to_cpu(*a) == 2 && fdt32_to_cpu(*s) == 2;
++}
++
++static bool __init bc_u32(const void *fdt, int node, const char *name, u32 *out)
++{
++	int len;
++	const fdt32_t *p = fdt_getprop(fdt, node, name, &len);
++
++	if (!p || len != 4)
++		return false;
++	*out = fdt32_to_cpu(*p);
++	return true;
++}
++
++static const char *__init bc_check(const void *fdt, phys_addr_t fdt_phys)
++{
++	struct berlna_fb_range avoid[5], bank = { 0, 0 };
++	int chosen, rmem, node, fb = -1, len, navoid = 0;
++	u32 width, height, stride;
++	const char *format;
++	const u8 *reg;
++	u64 base, size;
++
++	chosen = fdt_path_offset(fdt, "/chosen");
++	if (chosen < 0 || !bc_cells_ok(fdt, chosen))
++		return "/chosen missing or not 2/2 cells";
++	fdt_for_each_subnode(node, fdt, chosen) {
++		if (fdt_node_check_compatible(fdt, node, "simple-framebuffer"))
++			continue;
++		if (fb >= 0)
++			return "more than one /chosen simple-framebuffer";
++		fb = node;
++	}
++	if (fb < 0)
++		return "no /chosen simple-framebuffer";
++	reg = fdt_getprop(fdt, fb, "reg", &len);
++	if (!reg || len != 16)
++		return "framebuffer reg is not one 2/2-cell pair";
++	base = get_unaligned_be64(reg);
++	size = get_unaligned_be64(reg + 8);
++	if (!bc_u32(fdt, fb, "width", &width) ||
++	    !bc_u32(fdt, fb, "height", &height) ||
++	    !bc_u32(fdt, fb, "stride", &stride))
++		return "framebuffer width/height/stride missing";
++	format = fdt_getprop(fdt, fb, "format", &len);
++	if (!format || (strcmp(format, "a8r8g8b8") && strcmp(format, "x8r8g8b8")))
++		return "framebuffer format is not a8r8g8b8/x8r8g8b8";
++	if (!width || height < BERLNA_DIAG_BANDS || stride % 4 ||
++	    stride / 4 < width)
++		return "framebuffer geometry invalid";
++	bc_frame = (u64)stride * height;
++	if (!size || bc_frame > size || !PAGE_ALIGNED(base) ||
++	    base + bc_frame < base)
++		return "framebuffer reg does not cover an aligned frame";
++
++	/* The frame must sit inside one no-map /reserved-memory region. */
++	rmem = fdt_path_offset(fdt, "/reserved-memory");
++	if (rmem < 0 || !bc_cells_ok(fdt, rmem))
++		return "/reserved-memory missing or not 2/2 cells";
++	fdt_for_each_subnode(node, fdt, rmem) {
++		int i;
++
++		reg = fdt_getprop(fdt, node, "reg", &len);
++		if (!reg || len <= 0 || len % 16)
++			continue;
++		for (i = 0; i < len; i += 16) {
++			u64 rb = get_unaligned_be64(reg + i);
++			u64 rs = get_unaligned_be64(reg + i + 8);
++			bool contains = rs && rb + rs > rb && base >= rb &&
++					base + bc_frame <= rb + rs;
++
++			if (!fdt_node_check_compatible(fdt, node, "ramoops")) {
++				if (navoid < ARRAY_SIZE(avoid))
++					avoid[navoid++] = (struct berlna_fb_range){ rb, rs };
++				continue;
++			}
++			if (contains && fdt_getprop(fdt, node, "no-map", NULL))
++				bank = (struct berlna_fb_range){ rb, rs };
++		}
++	}
++	if (!bank.size)
++		return "frame is not inside a no-map reserved-memory region";
++	if (!memblock_is_region_memory(base, bc_frame))
++		return "frame is not inside a memory bank";
++	if (memblock_is_map_memory(base) ||
++	    memblock_is_map_memory(base + bc_frame - 1))
++		return "frame is in the linear map (not no-map)";
++
++	avoid[navoid++] = (struct berlna_fb_range){ __pa_symbol(_text),
++						    (u64)(_end - _text) };
++	avoid[navoid++] = (struct berlna_fb_range){ fdt_phys, fdt_totalsize(fdt) };
++	if (phys_initrd_size)
++		avoid[navoid++] = (struct berlna_fb_range){ phys_initrd_start,
++							    phys_initrd_size };
++	if (!berlna_fb_range_ok(base, bc_frame, &bank, 1, avoid, navoid))
++		return "frame overlaps the kernel, FDT, initrd or ramoops";
++
++	bc_base = base;
++	bc_height = height;
++	bc_stride = stride;
++	return NULL;
++}
++
++void __init berlna_bc_setup(phys_addr_t fdt_phys)
++{
++	const char *err;
++
++	if (!bc_requested)
++		return;
++	if (!initial_boot_params) {
++		pr_err("berlna-bc: no FDT; breadcrumbs off\n");
++		return;
++	}
++	err = bc_check(initial_boot_params, fdt_phys);
++	if (err) {
++		pr_err("berlna-bc: %s; breadcrumbs off\n", err);
++		return;
++	}
++	bc_ready = true;
++	atomic_notifier_chain_register(&panic_notifier_list, &bc_panic_nb);
++	pr_info("berlna-bc: frame %#llx+%#llx height %u stride %u validated\n",
++		bc_base, bc_frame, bc_height, bc_stride);
++}
+diff --git a/arch/arm64/kernel/setup.c b/arch/arm64/kernel/setup.c
+index 3244804b8621..349e350fcc77 100644
+--- a/arch/arm64/kernel/setup.c
++++ b/arch/arm64/kernel/setup.c
+@@ -7,6 +7,7 @@
+  */
+ 
+ #include <linux/acpi.h>
++#include <linux/berlna_breadcrumb.h>
+ #include <linux/export.h>
+ #include <linux/kernel.h>
+ #include <linux/stddef.h>
+@@ -362,6 +363,8 @@ void __init __no_sanitize_address setup_arch(char **cmdline_p)
+ 	}
+ 
+ 	arm64_memblock_init();
++	berlna_bc_setup(__fdt_pointer);
++	berlna_bc_state(BERLNA_DIAG_LINUX_SETUP_ARCH);
+ 
+ 	paging_init();
+ 
+@@ -389,6 +392,7 @@ void __init __no_sanitize_address setup_arch(char **cmdline_p)
+ 	init_bootcpu_ops();
+ 	smp_init_cpus();
+ 	smp_build_mpidr_hash();
++	berlna_bc_state(BERLNA_DIAG_LINUX_SETUP_ARCH_DONE);
+ 
+ #ifdef CONFIG_ARM64_SW_TTBR0_PAN
+ 	/*
+diff --git a/include/linux/berlna_breadcrumb.h b/include/linux/berlna_breadcrumb.h
+new file mode 100644
+index 000000000000..fc229fd211d9
+--- /dev/null
++++ b/include/linux/berlna_breadcrumb.h
+@@ -0,0 +1,23 @@
++/* SPDX-License-Identifier: GPL-2.0 */
++/*
++ * denial-berlna diagnostic framebuffer breadcrumbs (Phase 5H).
++ *
++ * The state codes and the six-band encoding live in <linux/berlna_diag.h>,
++ * copied from the denial-berlna repository (bootloader/include/berlna_diag.h)
++ * by scripts/build-kernel.sh so U-Boot and Linux share one table.
++ */
++#ifndef _LINUX_BERLNA_BREADCRUMB_H
++#define _LINUX_BERLNA_BREADCRUMB_H
++
++#include <linux/types.h>
++#include <linux/berlna_diag.h>
++
++#ifdef CONFIG_BERLNA_BREADCRUMB
++void berlna_bc_setup(phys_addr_t fdt_phys);
++void berlna_bc_state(unsigned int code);
++#else
++static inline void berlna_bc_setup(phys_addr_t fdt_phys) { }
++static inline void berlna_bc_state(unsigned int code) { }
++#endif
++
++#endif /* _LINUX_BERLNA_BREADCRUMB_H */
+diff --git a/init/main.c b/init/main.c
+index 46c1fb7c04df..b4614ed888ba 100644
+--- a/init/main.c
++++ b/init/main.c
+@@ -117,6 +117,7 @@
+ 
+ #define CREATE_TRACE_POINTS
+ #include <trace/events/initcall.h>
++#include <linux/berlna_breadcrumb.h>
+ 
+ #include <kunit/test.h>
+ 
+@@ -1047,6 +1048,7 @@ void start_kernel(void)
+ 	sort_main_extable();
+ 	trap_init();
+ 	mm_core_init();
++	berlna_bc_state(BERLNA_DIAG_LINUX_MM_DONE);
+ 	maple_tree_init();
+ 	poking_init();
+ 	ftrace_init();
+@@ -1092,6 +1094,7 @@ void start_kernel(void)
+ 	/* init some links before init_ISA_irqs() */
+ 	early_irq_init();
+ 	init_IRQ();
++	berlna_bc_state(BERLNA_DIAG_LINUX_IRQ_DONE);
+ 	tick_init();
+ 	rcu_init_nohz();
+ 	timers_init();
+@@ -1154,6 +1157,7 @@ void start_kernel(void)
+ 		late_time_init();
+ 	sched_clock_init();
+ 	calibrate_delay();
++	berlna_bc_state(BERLNA_DIAG_LINUX_TIMER_DONE);
+ 
+ 	arch_cpu_finalize_init();
+ 
+@@ -1437,8 +1441,15 @@ static void __init do_initcalls(void)
+ 	for (level = 0; level < ARRAY_SIZE(initcall_levels) - 1; level++) {
+ 		/* Parser modifies command_line, restore it each time */
+ 		strcpy(command_line, saved_command_line);
++		if (level == 3)	/* arch: platform devices, ramoops, TLMM */
++			berlna_bc_state(BERLNA_DIAG_LINUX_ARCH_INITCALLS);
++		if (level == 6)	/* device: drivers, simpledrm */
++			berlna_bc_state(BERLNA_DIAG_LINUX_DEVICE_INITCALLS);
+ 		do_initcall_level(level, command_line);
++		if (level == 3)
++			berlna_bc_state(BERLNA_DIAG_LINUX_ARCH_INITCALLS_DONE);
+ 	}
++	berlna_bc_state(BERLNA_DIAG_LINUX_INITCALLS_DONE);
+ 
+ 	kfree(command_line);
+ }
+@@ -1588,6 +1599,7 @@ static int __ref kernel_init(void *unused)
+ 	do_sysctl_args();
+ 
+ 	if (ramdisk_execute_command) {
++		berlna_bc_state(BERLNA_DIAG_LINUX_RUN_INIT);
+ 		ret = run_init_process(ramdisk_execute_command);
+ 		if (!ret)
+ 			return 0;
+@@ -1645,6 +1657,7 @@ void __init console_on_rootfs(void)
+ 
+ static noinline void __init kernel_init_freeable(void)
+ {
++	berlna_bc_state(BERLNA_DIAG_LINUX_KERNEL_INIT);
+ 	/* Now the scheduler is fully set up and can do blocking allocations */
+ 	gfp_allowed_mask = __GFP_BITS_MASK;
+ 
+@@ -1665,6 +1678,7 @@ static noinline void __init kernel_init_freeable(void)
+ 	lockup_detector_init();
+ 
+ 	smp_init();
++	berlna_bc_state(BERLNA_DIAG_LINUX_SMP_DONE);
+ 	sched_init_smp();
+ 
+ 	workqueue_init_topology();

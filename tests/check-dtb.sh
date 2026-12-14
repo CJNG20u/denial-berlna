@@ -132,6 +132,21 @@ for pair in vdda33:/soc@0/rsc@18200000/regulators-0/ldo2 vdda18:/soc@0/rsc@18200
 	fi
 done
 
+# Phase 5H: firmware-owned TLMM pins and GCC clocks must never be touched.
+# Motorola's pinctrl-yupik.c reserves GPIOs 32, 33, 48-51 and 56-59.
+tlmm=$(node pinctrl@f100000)
+got=$(fdtget -t u "$DTB" "$tlmm" gpio-reserved-ranges 2>/dev/null || true)
+[[ "$got" == "32 2 48 4 56 4" ]] && ok "TLMM gpio-reserved-ranges = <32 2>, <48 4>, <56 4>" \
+	|| bad "TLMM gpio-reserved-ranges = '$got' (expected 32 2 48 4 56 4)"
+# GCC_{CFG_NOC_LPASS,MSS_*,QSPI_*,SEC_CTRL_CLK_SRC,WPSS_*} (qcom,gcc-sc7280.h),
+# the list every mainline SM7325 Android phone protects; none is registered by
+# Motorola's gcc-yupik.c.
+gcc=$(node clock-controller@100000)
+got=$(fdtget -t u "$DTB" "$gcc" protected-clocks 2>/dev/null | tr ' ' '\n' | sort -n | tr '\n' ' ')
+want="166 167 168 169 171 172 173 174 175 180 181 182 184 "
+[[ "$got" == "$want" ]] && ok "GCC protected-clocks = the 13 firmware-owned clocks" \
+	|| bad "GCC protected-clocks = '$got' (expected $want)"
+
 # Every downstream firmware carveout covered by an enabled reserved region
 python3 -I "$HERE/check-reserved-memory.py" "$DTB" --quiet && ok "downstream carveouts covered" || bad "reserved-memory coverage"
 

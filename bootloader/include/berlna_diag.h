@@ -78,6 +78,31 @@ enum berlna_diag_fatal {
 	BERLNA_DIAG_FATAL_DM_INIT		= 62,
 };
 
+/*
+ * Phase 5H: Linux early-boot breadcrumbs (kernel patch
+ * kernel/patches/0003-*), written with the same six-band encoding after
+ * U-Boot hands over. Off unless the kernel command line has
+ * "berlna.breadcrumb=1". Codes 33-44 are disjoint from U-Boot's 1-32 and
+ * 48-62. A kernel panic redraws the last code with magenta instead of white
+ * bands (magenta is the same colour if the panel swaps red and blue).
+ */
+enum berlna_diag_linux {
+	BERLNA_DIAG_LINUX_SETUP_ARCH		= 33,	/* entered; FDT + memblock ready */
+	BERLNA_DIAG_LINUX_SETUP_ARCH_DONE	= 34,	/* paging, unflatten, PSCI, CPUs */
+	BERLNA_DIAG_LINUX_MM_DONE		= 35,	/* mm_core_init() */
+	BERLNA_DIAG_LINUX_IRQ_DONE		= 36,	/* init_IRQ() (GIC) */
+	BERLNA_DIAG_LINUX_TIMER_DONE		= 37,	/* time_init() + calibrate_delay() */
+	BERLNA_DIAG_LINUX_KERNEL_INIT		= 38,	/* kernel_init_freeable() entry */
+	BERLNA_DIAG_LINUX_SMP_DONE		= 39,	/* smp_init(): secondary CPUs */
+	BERLNA_DIAG_LINUX_ARCH_INITCALLS	= 40,	/* before arch initcalls */
+	BERLNA_DIAG_LINUX_ARCH_INITCALLS_DONE	= 41,	/* platform devices (ramoops, TLMM) */
+	BERLNA_DIAG_LINUX_DEVICE_INITCALLS	= 42,	/* subsys/fs done (GCC); before drivers */
+	BERLNA_DIAG_LINUX_INITCALLS_DONE	= 43,	/* all initcalls done */
+	BERLNA_DIAG_LINUX_RUN_INIT		= 44,	/* executing the initramfs /init */
+};
+
+#define BERLNA_DIAG_PANIC_ON		0xffff00ffu	/* magenta (a8r8g8b8) */
+
 static inline int berlna_diag_code_ok(unsigned int code)
 {
 	return code > 0 && code < 63;
@@ -94,6 +119,15 @@ static inline unsigned int berlna_diag_band_word(unsigned int code,
 	shift = BERLNA_DIAG_BANDS - 1 - band;
 	return (code & (1u << shift)) ? BERLNA_DIAG_WHITE :
 					BERLNA_DIAG_BLACK;
+}
+
+/* Same, with @on drawn for the 1 bands (Linux panic: BERLNA_DIAG_PANIC_ON). */
+static inline unsigned int berlna_diag_band_word_on(unsigned int code,
+						    unsigned int band,
+						    unsigned int on)
+{
+	return berlna_diag_band_word(code, band) == BERLNA_DIAG_WHITE ?
+		on : BERLNA_DIAG_BLACK;
 }
 
 #ifdef CONFIG_BERLNA_DIAG

@@ -19,9 +19,14 @@
 #       Legacy Phase 5F path. Refused: that image was physically booted and is
 #       preserved (it carries the inverted lmb_alloc() check).
 #   scripts/package-chainload.sh --i-understand-this-is-unsafe-diag-5g
-#       Phase 5G corrected diagnostic image (fixed board_late_init() allocation
-#       checks + Phase 5F state beacons) in UNSAFE-chainload-diag-5g/.
-#       Keeps the Phase 5E and 5F images untouched. UNREVIEWED; NOT approved.
+#       Legacy Phase 5G path. Refused: that image ran on the fourth boot and is
+#       preserved.
+#   scripts/package-chainload.sh --i-understand-this-is-unsafe-diag-5h
+#       Phase 5H diagnostic image in UNSAFE-chainload-diag-5h/: diagnostic
+#       U-Boot (state beacons) + a payload whose DTB enables the simple-
+#       framebuffer console and whose command line is BERLNA_DIAG_CMDLINE
+#       (scripts/lib.sh: on-screen log, Linux breadcrumbs, panic=45).
+#       Keeps the Phase 5E/5F/5G images untouched. UNREVIEWED; NOT approved.
 #
 # ┌──────────────────────────────────────────────────────────────────────────┐
 # │ The berlna output is for HOST-SIDE INSPECTION ONLY. Running it on the    │
@@ -37,10 +42,10 @@ need sha256sum fdtput fdtget cmp dtc python3 gzip realpath
 MODE="${1:-}"
 OUT_DIR=$(realpath -m "$OUT_DIR")
 if [[ "$MODE" == "--i-understand-this-is-unsafe-diag" ]]; then
-	die "the Phase 5E diagnostic image path is preserved; use --i-understand-this-is-unsafe-diag-5g"
+	die "the Phase 5E diagnostic image path is preserved; use --i-understand-this-is-unsafe-diag-5h"
 fi
-if [[ "$MODE" == "--i-understand-this-is-unsafe-diag-5f" ]]; then
-	die "the Phase 5F diagnostic image path is preserved; use --i-understand-this-is-unsafe-diag-5g"
+if [[ "$MODE" == "--i-understand-this-is-unsafe-diag-5f" || "$MODE" == "--i-understand-this-is-unsafe-diag-5g" ]]; then
+	die "the ${MODE##*-diag-} diagnostic image path is preserved; use --i-understand-this-is-unsafe-diag-5h"
 fi
 ART="$OUT_DIR/artifacts"
 MKIMAGE="$OUT_DIR/uboot-berlna/tools/mkimage"
@@ -51,7 +56,7 @@ MKIMAGE="$OUT_DIR/uboot-berlna/tools/mkimage"
 FIT_DESC="denial-berlna chainload payload v1"
 grep -qxF "berlna_desc=$FIT_DESC" "$REPO_ROOT/bootloader/configs/denial-berlna.env" \
 	|| die "FIT description out of sync with bootloader/configs/denial-berlna.env"
-if [[ "$MODE" == "--i-understand-this-is-unsafe-diag-5g" ]]; then
+if [[ "$MODE" == "--i-understand-this-is-unsafe-diag-5h" ]]; then
 	grep -qxF "berlna_desc=$FIT_DESC" "$REPO_ROOT/bootloader/configs/denial-berlna-diag.env" \
 		|| die "FIT description out of sync with bootloader/configs/denial-berlna-diag.env"
 fi
@@ -133,8 +138,8 @@ done
 case "$MODE" in
 	--qemu-test) cfg="$OUT_DIR/uboot-qemu/.config" ;;
 	--i-understand-this-is-unsafe) cfg="$ART/config-u-boot-berlna" ;;
-	--i-understand-this-is-unsafe-diag-5g) cfg="$ART/config-u-boot-berlna-diag" ;;
-	*) die "usage: $0 --qemu-test | --i-understand-this-is-unsafe | --i-understand-this-is-unsafe-diag-5g" ;;
+	--i-understand-this-is-unsafe-diag-5h) cfg="$ART/config-u-boot-berlna-diag" ;;
+	*) die "usage: $0 --qemu-test | --i-understand-this-is-unsafe | --i-understand-this-is-unsafe-diag-5h" ;;
 esac
 ximg_limit=$(sed -n 's/^CONFIG_SYS_XIMG_LEN=//p' "$cfg")
 [[ "$ximg_limit" =~ ^0x[0-9a-fA-F]+$ ]] || die "invalid U-Boot extraction limit"
@@ -223,19 +228,23 @@ for offset in range(0, size, 32):
 	log "emulation payload ready in $PKG"
 	;;
 
---i-understand-this-is-unsafe|--i-understand-this-is-unsafe-diag-5g)
-	if [[ "$MODE" == *-diag-5g ]]; then
+--i-understand-this-is-unsafe|--i-understand-this-is-unsafe-diag-5h)
+	if [[ "$MODE" == *-diag-5h ]]; then
 		UBIN="$ART/u-boot-berlna-diag.bin"
-		PKG="$OUT_DIR/UNSAFE-chainload-diag-5g"
-		IMG_NAME="chainload-diag-5g-UNSAFE.img"
+		PKG="$OUT_DIR/UNSAFE-chainload-diag-5h"
+		IMG_NAME="chainload-diag-5h-UNSAFE.img"
 		BUILD_TARGET="berlna-diag"
-		VARIANT="Phase 5G corrected allocation + Phase 5F diagnostic state beacons"
+		VARIANT="Phase 5H diagnostic: U-Boot state beacons, on-screen Linux console, Linux breadcrumbs"
+		CMDLINE="$BERLNA_DIAG_CMDLINE"
+		FB_CONSOLE=1
 	else
 		UBIN="$ART/u-boot-berlna.bin"
 		PKG="$OUT_DIR/UNSAFE-chainload"
 		IMG_NAME="chainload-boot-UNSAFE.img"
 		BUILD_TARGET="berlna"
 		VARIANT="production chainload"
+		CMDLINE="$BERLNA_CMDLINE"
+		FB_CONSOLE=0
 	fi
 	check_bootimg_tools
 	# Package into a scratch directory first. An existing image is replaced
@@ -250,10 +259,16 @@ for offset in range(0, size, 32):
 	# Payload DTB: the validated kernel DTB plus the kernel command line in
 	# /chosen/bootargs (U-Boot's "bootargs" is unset, so this is kept).
 	# No qcom,msm-id/board-id: ABL never sees this DTB.
-	# The command line is defined once in scripts/lib.sh (BERLNA_CMDLINE).
-	CMDLINE="$BERLNA_CMDLINE"
+	# The command lines are defined once in scripts/lib.sh (BERLNA_CMDLINE,
+	# BERLNA_DIAG_CMDLINE).
 	cp "$ART/$DTB_NAME.dtb" "$PKG/$DTB_NAME-payload.dtb"
 	fdtput -t s "$PKG/$DTB_NAME-payload.dtb" /chosen bootargs "$CMDLINE"
+	if ((FB_CONSOLE)); then
+		# Diagnostic only: hand the bootloader's splash frame to simpledrm.
+		# The node is the one the U-Boot beacons already validated on the
+		# phone (1080x2460, stride 4320, inside no-map splash@e1000000).
+		fdtput -t s "$PKG/$DTB_NAME-payload.dtb" /chosen/framebuffer@e1000000 status okay
+	fi
 	make_fit "$PKG/$DTB_NAME-payload.dtb" "$PKG/payload.itb"
 
 	# Header v3 boot image, as berlna's ABL expects (BoardConfigCommon.mk:

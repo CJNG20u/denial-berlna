@@ -88,6 +88,17 @@ int main(void)
     CHECK(berlna_diag_band_word(1, BERLNA_DIAG_BANDS) == BERLNA_DIAG_BLACK);
     CHECK(berlna_diag_band_word(0, 0) == BERLNA_DIAG_BLACK);
 
+    /* Phase 5H Linux breadcrumbs: 33 = 100001; panic draws magenta 1 bands. */
+    CHECK(berlna_diag_band_word_on(33, 0, BERLNA_DIAG_PANIC_ON) == BERLNA_DIAG_PANIC_ON);
+    CHECK(berlna_diag_band_word_on(33, 1, BERLNA_DIAG_PANIC_ON) == BERLNA_DIAG_BLACK);
+    CHECK(berlna_diag_band_word_on(33, 5, BERLNA_DIAG_PANIC_ON) == BERLNA_DIAG_PANIC_ON);
+    CHECK(berlna_diag_band_word_on(33, 5, BERLNA_DIAG_WHITE) == BERLNA_DIAG_WHITE);
+    /* Magenta is unchanged by a red/blue swap and differs from every other beacon colour. */
+    CHECK(((BERLNA_DIAG_PANIC_ON >> 16) & 0xff) == (BERLNA_DIAG_PANIC_ON & 0xff));
+    CHECK(BERLNA_DIAG_PANIC_ON != BERLNA_DIAG_WHITE && BERLNA_DIAG_PANIC_ON != 0xff00ff00u &&
+          BERLNA_DIAG_PANIC_ON != 0xaaaaaaaau && BERLNA_DIAG_PANIC_ON != 0x55555555u);
+    CHECK(BERLNA_DIAG_LINUX_SETUP_ARCH == 33 && BERLNA_DIAG_LINUX_RUN_INIT == 44);
+
     return fails ? 1 : 0;
 }
 """
@@ -131,6 +142,21 @@ class BerlnaDiagTests(unittest.TestCase):
             "BERLNA_DIAG_FATAL_LATE_ALLOC",
         ):
             self.assertIn(required, values)
+
+    def test_linux_breadcrumb_codes(self):
+        """Phase 5H: Linux codes are 33-44, consecutive, unique, and disjoint from U-Boot's."""
+        text = HEADER.read_text()
+        match = re.search(r"enum berlna_diag_linux\s*\{(.*?)\};", text, re.S)
+        self.assertIsNotNone(match)
+        linux = [int(v) for _, v in re.findall(
+            r"\b(BERLNA_DIAG_LINUX_[A-Z0-9_]+)\s*=\s*(\d+)", match.group(1))]
+        self.assertEqual(linux, list(range(33, 45)))
+        uboot = set()
+        for block in ("berlna_diag_state", "berlna_diag_fatal"):
+            body = re.search(r"enum " + block + r"\s*\{(.*?)\};", text, re.S).group(1)
+            uboot |= {int(v) for v in re.findall(r"=\s*(\d+)", body)}
+        self.assertFalse(uboot & set(linux))
+        self.assertTrue(all(0 < v < 63 for v in linux))
 
     @unittest.skipUnless(CC, "host C compiler not installed")
     def test_geometry_and_band_words(self):

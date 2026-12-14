@@ -62,3 +62,15 @@ the compiled binaries, by the memory model, and by real LMB under QEMU,
 including a fail-closed negative case. All earlier boot images are preserved.
 The corrected diagnostic image is **UNREVIEWED / NOT AUTHORIZED**. Recovery
 readiness remains **NO-GO**; no device operation is authorized.
+
+## Phase 5H handoff
+
+[`phase-5h-progress.md`](phase-5h-progress.md): the fourth boot completed the
+U-Boot chainload. Linux then stayed silent and the phone reset ~30.4 s later.
+A kernel panic (`panic=30`) is the only reset mechanism found; the watchdog,
+regulator cleanup and init are excluded. The berlna DT lacked the
+firmware-owned TLMM `gpio-reserved-ranges` and GCC `protected-clocks` that
+Motorola's own kernel and every mainline SM7325 phone respect; both are now
+added. Linux breadcrumbs (codes 33–44, magenta on panic) and an on-screen
+console are in the diagnostic payload only. The new diagnostic image is
+**UNREVIEWED / NOT AUTHORIZED**; recovery readiness remains **NO-GO**.

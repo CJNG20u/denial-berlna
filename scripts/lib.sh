@@ -30,6 +30,13 @@ DTB_NAME="sm7325-motorola-berlna"
 #  panic_on_oops=1        an oops is fatal too, instead of a half-dead kernel
 #  loglevel=8, initcall_debug   ramoops keeps the last initcall before a hang
 BERLNA_CMDLINE="rdinit=/init loglevel=8 printk.devkmsg=on clk_ignore_unused pd_ignore_unused panic=30 panic_on_oops=1 initcall_debug"
+# Phase 5H diagnostic payload only (package-chainload.sh -diag-5h), which also
+# enables /chosen/framebuffer@e1000000 in its payload DTB:
+#  console=tty0 fbcon=font:TER16x32   kernel log on the panel via simpledrm
+#  berlna.breadcrumb=1                six-band codes 33-44 through early boot
+#  panic=45                           a reset ~45 s after "Starting kernel"
+#                                     means a panic; ~30 s means something else
+BERLNA_DIAG_CMDLINE="${BERLNA_CMDLINE/panic=30/panic=45} console=tty0 fbcon=font:TER16x32 berlna.breadcrumb=1"
 
 # Reproducibility knobs
 export SOURCE_DATE_EPOCH="${SOURCE_DATE_EPOCH:-1765584000}"   # 2025-12-13T00:00:00Z

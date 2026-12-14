@@ -74,8 +74,13 @@ A RAM-booted kernel has full hardware privileges. What Phase 3 changed:
 
 ## P5: Display handoff
 
-The simple-framebuffer at `0xe1000000` stays **disabled.** Phase 3.5 verified
-from firmware:
+The simple-framebuffer at `0xe1000000` stays **disabled** in the base DTB and
+the production payload. Phase 5H enables it only in the diagnostic payload:
+the U-Boot six-band beacons (boots 3 and 4) rendered as level, equal
+horizontal bands, which verifies on hardware the address, the 2460-row height
+and the 4320-byte stride. The red/blue order is still unverified (it only
+swaps colours; the panic marker uses magenta, which is the same either way).
+Phase 3.5 verified from firmware:
 - The **address**: XBL `uefiplat.cfg` "Display Reserved" 0xE1000000+0x2400000 equals stock `splash_region` + `dfps_data`.
 - The **resolution**: 1080×2460, from both the stock panel node `mipi_mot_vid_tianma_1080p_dsc_678` and XBL's panel table.
 

@@ -185,8 +185,8 @@ hdr "STRUCTURAL: diagnostic beacon variant (UNSAFE, inspection only)"
 DIAG_CFG="$ART/config-u-boot-berlna-diag"
 DIAG_UBO="$OUT_DIR/uboot-berlna-diag"
 DIAG_UBIN="$ART/u-boot-berlna-diag.bin"
-DIAG_PKG="$OUT_DIR/UNSAFE-chainload-diag-5g"
-DIAG_IMG="$DIAG_PKG/chainload-diag-5g-UNSAFE.img"
+DIAG_PKG="$OUT_DIR/UNSAFE-chainload-diag-5h"
+DIAG_IMG="$DIAG_PKG/chainload-diag-5h-UNSAFE.img"
 # Images that ran on the phone are evidence: they must stay byte-identical.
 # (Private workspace only; CI has none of them.)
 check_preserved() { # path sha256 label
@@ -201,6 +201,8 @@ check_preserved "$OUT_DIR/UNSAFE-chainload-diag/chainload-diag-UNSAFE.img" \
 	9bf87b079063f9aea9290a6adb7ca147ed69fb3121a7b526b29920d15a27005e "Phase 5E diagnostic image (boot 2)"
 check_preserved "$OUT_DIR/preserved-phase5f/UNSAFE-chainload-diag-5f/chainload-diag-5f-UNSAFE.img" \
 	6a176ee5c55fe54cd6e92fd52c194f3a8a335805d5c7bcca8a328ad5d70cc3c1 "Phase 5F diagnostic image (boot 3)"
+check_preserved "$OUT_DIR/preserved-phase5g/UNSAFE-chainload-diag-5g/chainload-diag-5g-UNSAFE.img" \
+	3ee083e32250450d1b5343360086fdf0034a104de16da0f4cf2dcd0f87bafa49 "Phase 5G diagnostic image (boot 4)"
 check_preserved "$OUT_DIR/preserved-phase5f/UNSAFE-chainload-production-5c/chainload-boot-UNSAFE.img" \
 	ed6300fdf6d54926b5d6c650e121c9ec2ce69b6d146f4ed570978b215116bbba "Phase 5C production image (boot 1)"
 if [[ -f "$DIAG_CFG" && -f "$DIAG_UBIN" && -f "$DIAG_UBO/u-boot" && -f "$DIAG_IMG" ]]; then
@@ -326,8 +328,46 @@ EOF
 	grep -q 'boot image header version: 3' "$DU/info.txt" && ok "diag boot image header v3" || bad "diag header not v3"
 	cmp -s "$DU/kernel" "$DIAG_UBIN" && ok "diag kernel slot == u-boot-berlna-diag.bin" || bad "diag kernel slot mismatch"
 	cmp -s "$DU/ramdisk" "$DIAG_PKG/payload.itb" && ok "diag ramdisk slot == payload.itb (FIT)" || bad "diag ramdisk slot mismatch"
-	cmp -s "$DIAG_PKG/payload.itb" "$PKG/payload.itb" \
-		&& ok "diag payload FIT == validated production payload FIT" || bad "diag payload FIT differs from production"
+	# Phase 5H: the diagnostic FIT carries the same kernel and initramfs as
+	# production; only its DTB differs (bootargs + framebuffer status).
+	DD=$(mktemp -d)
+	i=0
+	for n in kernel-1 fdt-1 ramdisk-1; do
+		"$UBO/tools/dumpimage" -T flat_dt -p $i -o "$DD/diag-$n" "$DIAG_PKG/payload.itb" >/dev/null
+		"$UBO/tools/dumpimage" -T flat_dt -p $i -o "$DD/prod-$n" "$PKG/payload.itb" >/dev/null
+		i=$((i + 1))
+	done
+	cmp -s "$DD/diag-kernel-1" "$DD/prod-kernel-1" && cmp -s "$DD/diag-kernel-1" "$ART/Image.gz" \
+		&& ok "diag FIT kernel == production FIT kernel == built Image.gz" || bad "diag FIT kernel differs"
+	cmp -s "$DD/diag-ramdisk-1" "$DD/prod-ramdisk-1" && cmp -s "$DD/diag-ramdisk-1" "$ART/initramfs-berlna-stage1.cpio.gz" \
+		&& ok "diag FIT initramfs == production FIT initramfs == built initramfs" || bad "diag FIT initramfs differs"
+	cmp -s "$DD/diag-fdt-1" "$DIAG_PKG/$DTB_NAME-payload.dtb" \
+		&& ok "diag FIT DTB == diag payload DTB" || bad "diag FIT DTB differs from diag payload DTB"
+	[[ "$(fdtget -t s "$DIAG_PKG/$DTB_NAME-payload.dtb" /chosen bootargs)" == "$BERLNA_DIAG_CMDLINE" ]] \
+		&& ok "diag bootargs == BERLNA_DIAG_CMDLINE" || bad "diag bootargs differ from BERLNA_DIAG_CMDLINE"
+	cp "$DIAG_PKG/$DTB_NAME-payload.dtb" "$DD/reverted.dtb"
+	fdtput -d "$DD/reverted.dtb" /chosen bootargs
+	fdtput -t s "$DD/reverted.dtb" /chosen/framebuffer@e1000000 status disabled
+	dtc -q -s -I dtb -O dts -o "$DD/original.dts" "$DTB"
+	dtc -q -s -I dtb -O dts -o "$DD/reverted.dts" "$DD/reverted.dtb"
+	cmp -s "$DD/original.dts" "$DD/reverted.dts" \
+		&& ok "diag payload DTB == validated DTB except /chosen/bootargs and framebuffer status" \
+		|| bad "diag payload DTB differs from the validated DTB beyond bootargs/framebuffer status"
+	rm -rf "$DD"
+	# The frame simpledrm and the breadcrumbs will use, under the kernel's own
+	# rules, clear of the FDT and initrd placements printed on the fourth boot.
+	if python3 -I -B "$REPO_ROOT/tests/check-breadcrumb-frame.py" "$DIAG_PKG/$DTB_NAME-payload.dtb" \
+		--expect-status okay --avoid boot4-fdt:0xb96dd000+0x229b0 \
+		--avoid boot4-initrd:0x2590f0000+0x10fbf4 | tee -a "$SUM"; then
+		ok "diag payload frame passes the breadcrumb/simpledrm placement rules"
+	else
+		bad "diag payload frame fails the breadcrumb/simpledrm placement rules"
+	fi
+	python3 -I -B "$REPO_ROOT/tests/check-breadcrumb-frame.py" "$PKG/$DTB_NAME-payload.dtb" \
+		--expect-status disabled > /dev/null \
+		&& ok "production payload keeps the framebuffer disabled" || bad "production payload framebuffer must stay disabled"
+	grep -qE '(^| )(berlna\.breadcrumb|console=tty0)' <<<"$(fdtget -t s "$PKG/$DTB_NAME-payload.dtb" /chosen bootargs)" \
+		&& bad "production bootargs enable diagnostics" || ok "production bootargs carry no breadcrumb/fbcon diagnostics"
 	rm -rf "$DU"
 	if python3 -I -B "$REPO_ROOT/tests/test-berlna-fb.py" > "$LOGS/berlna-fb-test.txt" 2>&1; then
 		ok "framebuffer range helper host tests passed (bounds, bank containment, overlap)"
@@ -390,6 +430,22 @@ for elf in "$OUT_DIR/preserved-phase5f/u-boot-berlna-5c.elf" "$OUT_DIR/preserved
 done
 grep -aqF 'BERLNA-LMB:' "$UBIN" && bad "production U-Boot contains the QEMU LMB harness" \
 	|| ok "production U-Boot does not contain the QEMU-only LMB harness"
+
+hdr "STRUCTURAL: Phase 5H kernel diagnostics (compiled in, inert unless the payload enables them)"
+KCFG="$ART/config-berlna-stage1"
+for want in CONFIG_BERLNA_BREADCRUMB=y CONFIG_DRM_PANIC=y 'CONFIG_DRM_PANIC_SCREEN="kmsg"' \
+            CONFIG_DRM_SIMPLEDRM=y CONFIG_FRAMEBUFFER_CONSOLE=y CONFIG_FONT_TER16x32=y CONFIG_PSTORE_RAM=y; do
+	grep -qxF "$want" "$KCFG" && ok "kernel $want" || bad "kernel config missing $want"
+done
+if [[ -f "$OUT_DIR/kbuild/System.map" ]]; then
+	for sym in berlna_bc_setup berlna_bc_state; do
+		grep -qE " T $sym\$" "$OUT_DIR/kbuild/System.map" && ok "kernel has $sym" || bad "kernel lacks $sym"
+	done
+else
+	bad "kernel System.map missing"
+fi
+grep -aqF 'berlna-bc: %s; breadcrumbs off' "$ART/Image" && ok "kernel Image carries the breadcrumb validation messages" \
+	|| bad "kernel Image lacks the breadcrumb code"
 
 hdr "STRUCTURAL: ABL memory placement contract (host-only)"
 if OUT_DIR="$OUT_DIR" python3 -I -B "$REPO_ROOT/tests/test-memory-contract.py" \
