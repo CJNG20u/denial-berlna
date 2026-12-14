@@ -24,7 +24,7 @@
 - **Verified.** Rebuilt ARM64 kernel and both U-Boot variants. DT schema, content checks, static initramfs safety and generic QEMU Linux boot passed. The updated DT assertions passed after correcting regulator node parent paths, and the changed L2B minimum fixture failed as expected.
 - **Verified.** Legacy packaging, Android v3 chainload packaging, structural validation and 25 QEMU assertions passed. Cases covered valid payload, ABL-like FDT, wrong description, hash corruption and a truncated FIT. Generic memory assertions checked the unaligned source offset and aligned, disjoint RAM copy.
 - **Verified.** The offline capture checker accepted all 39 expected files with two matching recorded hashes and confirmed sizes. The offline verifier returned zero unexpected failures and noted the active Magisk boot mismatch.
-- **Outstanding.** Full malformed-handoff bounds, forced relocation failures, target USB failure/abort behavior and authenticated recovery evidence lack verified coverage. See [progress](phase-4-progress.md) for current hosted CI.
+- **Outstanding.** Full malformed-handoff bounds, forced relocation failures, target USB failure/abort behavior and authenticated recovery evidence lack verified coverage. Hosted [run 49198495998](https://github.com/CJNG20u/denial-berlna/actions/runs/49198495998) passed all stages, including the five pre-build regression groups and 25 QEMU chainload assertions. See [progress](phase-4-progress.md) for commands and artifact locations.
 
 ## GO/NO-GO
 
