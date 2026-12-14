@@ -166,6 +166,50 @@ class RegressionTests(unittest.TestCase):
             with self.subTest(fragment=fragment):
                 self.assertIn(fragment, text)
 
+    def test_lmb_return_values_are_not_inverted(self):
+        """Phase 5G: lmb_alloc_mem() returns 0 on success.
+
+        Patch 0004 once wrote "if (!lmb_alloc(...) || ...) return -ENOMEM;",
+        which fails on every successful allocation and hung all three physical
+        boots. No added line of any patch may negate an LMB allocation result,
+        and board_late_init() must allocate only through berlna_lmb.h.
+        """
+        negated = re.compile(r"!\s*\(?\s*(?:lmb_alloc\w*|berlna_alloc_\w+|"
+                             r"berlna_lmb_alloc_any)\s*\(")
+        patches = sorted((ROOT / "bootloader/patches").rglob("*.patch"))
+        self.assertTrue(patches)
+        for patch in patches:
+            for number, line in enumerate(patch.read_text().splitlines(), 1):
+                if line.startswith("+") and not line.startswith("+++"):
+                    with self.subTest(patch=patch.name, line=number):
+                        self.assertIsNone(negated.search(line), line)
+                        self.assertNotIn("#define lmb_alloc(", line)
+        header = (ROOT / "bootloader/include/berlna_lmb.h").read_text()
+        self.assertIsNone(negated.search(header))
+        text = (ROOT / "bootloader/patches/"
+                "0004-mach-snapdragon-fail-closed-memory-map-and-relocation.patch").read_text()
+        self.assertIn("-#define lmb_alloc(size, addr)", text)
+        self.assertIn("+#include <berlna_lmb.h>", text)
+        self.assertIn("+\tif (berlna_alloc_load_addrs(", text)
+        # Every lmb_alloc_mem() result added by 0004 is tested as nonzero = failure.
+        added = "\n".join(l[1:] for l in text.splitlines()
+                          if l.startswith("+") and not l.startswith("+++"))
+        for m in re.finditer(r"(\w+\s*=\s*)?lmb_alloc_mem\(LMB_", added):
+            before = added[max(0, m.start() - 8):m.start()]
+            self.assertTrue(m.group(1) or before.rstrip().endswith("if ("),
+                            added[m.start() - 40:m.end() + 40])
+        build = (ROOT / "scripts/build-bootloader.sh").read_text()
+        self.assertIn('bootloader/include/berlna_lmb.h', build)
+
+    def test_qemu_runs_the_real_allocation_sequence(self):
+        """Phase 5G: the QEMU env must not hide board_late_init() behind fixed addresses."""
+        build = (ROOT / "scripts/build-bootloader.sh").read_text()
+        self.assertNotRegex(build, r"(?m)^\s*(kernel_addr_r|fdt_addr_r|ramdisk_addr_r)=0x")
+        emu = "\n".join(p.read_text() for p in
+                        sorted((ROOT / "bootloader/patches/emulation").glob("*.patch")))
+        self.assertIn("+#include <berlna_lmb.h>", emu)
+        self.assertIn("berlna_alloc_load_addrs(", emu)
+
     def test_fail_closed_patch_does_not_rereserve_carveouts(self):
         """Re-reserving a NOOVERWRITE region returns -EEXIST and would hang.
 

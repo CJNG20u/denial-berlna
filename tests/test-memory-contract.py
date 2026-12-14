@@ -242,6 +242,41 @@ class AllocationTests(unittest.TestCase):
         for allocation in plan.allocations:
             self.assertFalse(plan.fdt_final.overlaps(allocation.region))
 
+    def test_lmb_alloc_mem_returns_zero_on_success(self):
+        """Phase 5G: the C contract. 0 is success, nonzero is failure."""
+        ret, addr, rest = mc.lmb_alloc_mem_any([(0x80000000, 0x10000000)],
+                                               0x200000, mc.LMB_ALIGN)
+        self.assertEqual(ret, 0)
+        self.assertEqual(addr, 0x8FE00000)
+        ret, addr, rest2 = mc.lmb_alloc_mem_any([(0x80000000, 0x100000)],
+                                                0x200000, mc.LMB_ALIGN)
+        self.assertEqual((ret, addr), (-1, 0))   # LMB_ALLOC_ANYWHERE stays 0
+        self.assertEqual(rest2, [(0x80000000, 0x100000)])
+
+    def test_berlna_alloc_env_rejects_unsafe_results(self):
+        banks = [mc.Region("bank", 0x80000000, 0x10000000)]
+        addr, _ = mc.berlna_alloc_env([(0x80000000, 0x10000000)], banks,
+                                      "loadaddr", 0x200000)
+        self.assertEqual(addr, 0x8FE00000)
+        with self.assertRaisesRegex(mc.ContractError, "lmb_alloc_mem\\(\\) failed"):
+            mc.berlna_alloc_env([(0x80000000, 0x100000)], banks, "x", 0x200000)
+        with self.assertRaisesRegex(mc.ContractError, "zero-size"):
+            mc.berlna_alloc_env([(0x80000000, 0x100000)], banks, "x", 0)
+        # Free space outside every ABL bank is never published.
+        with self.assertRaisesRegex(mc.ContractError, "rejects"):
+            mc.berlna_alloc_env([(0x90000000, 0x400000)], banks, "x", 0x200000)
+
+    def test_uboot_estimate_splits_window_and_stack(self):
+        plan = self.plan(stack_size=0x1000000)
+        self.assertEqual(plan.stack.base, plan.reloc.base)
+        self.assertEqual(plan.stack.size, 0x1000000)
+        self.assertEqual(plan.window.base, plan.reloc.base + 0x1000000)
+        self.assertEqual(plan.window.end, plan.reloc.end)
+        for allocation in plan.allocations:
+            self.assertFalse(allocation.region.overlaps(plan.stack))
+        with self.assertRaisesRegex(mc.ContractError, "stack"):
+            self.plan(stack_size=0x2000000)
+
     def test_dtb_relocation_searches_below_carveouts(self):
         # A 1 MiB free gap at the top of the bank, with a carveout above it.
         free = [(0x0, 0xF0000)]

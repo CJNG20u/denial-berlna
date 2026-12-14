@@ -39,13 +39,14 @@ stock boot flow, because no partition, slot or environment store was changed.
 | `abl_fit` command | `patches/0001-cmd-add-abl_fit-to-find-a-FIT-payload-in-ABL-ramdisk.patch` |
 | Reserve ABL ramdisk + FDT in LMB | `patches/0002-mach-snapdragon-reserve-ABL-ramdisk-and-FDT-in-LMB.patch` |
 | Fail closed on malformed memory maps, failed reservations and a relocation window that overlaps ABL's FDT/ramdisk | `patches/0004-mach-snapdragon-fail-closed-memory-map-and-relocation.patch` |
+| Load-address allocation (`lmb_alloc_mem()` == 0 is success; Phase 5G fix), shared with the QEMU harness | `include/berlna_lmb.h` (used by patch 0004 and `patches/emulation/0002-*`) |
 | Make the Image header `text_offset` base settable (used to match the stock kernel's 0x80000) | `patches/0003-arm-make-LNX_KRNL_IMG_TEXT_OFFSET_BASE-settable.patch` |
 | Phase 5E diagnostic beacon variant (config-gated) | `patches/0005-mach-snapdragon-add-diagnostic-beacon.patch`, `configs/berlna-diag.config`, `configs/denial-berlna-diag.env` |
 | Phase 5F granular state/fatal beacons (diagnostic-only patch) | `patches/diag/0006-berlna-diag-granular-state-beacons.patch`, `include/berlna_diag.h`; applied only for the `berlna-diag` target and reverted before QEMU/production |
 | Emulation-only harness | `patches/emulation/`, `configs/qemu-chainload-test.config` (never in the berlna image) |
 | Build | `scripts/build-bootloader.sh` |
-| Package | `scripts/package-chainload.sh` (`--i-understand-this-is-unsafe-diag-5f` keeps the Phase 5E image untouched) |
-| Validate | `scripts/validate-chainload.sh`, `tests/qemu-chainload.sh` |
+| Package | `scripts/package-chainload.sh` (`--i-understand-this-is-unsafe-diag-5g`; the Phase 5E/5F paths are refused, and an image is replaced only if identical or preserved) |
+| Validate | `scripts/validate-chainload.sh`, `tests/qemu-chainload.sh`, `tests/check-lmb-calls.py` (compiled LMB result handling) |
 | Host memory contract | `scripts/firmware/memory_contract.py`, `docs/abl-memory-contract.md` |
 
 ### Why U-Boot uses its own copy of our DTB

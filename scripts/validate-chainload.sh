@@ -11,7 +11,7 @@
 source "$(dirname "$0")/lib.sh"
 assert_no_device_ops
 source "$REPO_ROOT/scripts/mkbootimg-toolchain.sh"
-need python3 dtc fdtget cmp sha256sum fdtput aarch64-linux-gnu-nm aarch64-linux-gnu-readelf
+need python3 dtc fdtget cmp sha256sum fdtput aarch64-linux-gnu-nm aarch64-linux-gnu-readelf aarch64-linux-gnu-objdump
 
 check_bootimg_tools
 ART="$OUT_DIR/artifacts"
@@ -185,16 +185,25 @@ hdr "STRUCTURAL: diagnostic beacon variant (UNSAFE, inspection only)"
 DIAG_CFG="$ART/config-u-boot-berlna-diag"
 DIAG_UBO="$OUT_DIR/uboot-berlna-diag"
 DIAG_UBIN="$ART/u-boot-berlna-diag.bin"
-DIAG_PKG="$OUT_DIR/UNSAFE-chainload-diag-5f"
-LEGACY5E_IMG="$OUT_DIR/UNSAFE-chainload-diag/chainload-diag-UNSAFE.img"
-if [[ -f "$LEGACY5E_IMG" ]]; then
-	[[ "$(sha256sum "$LEGACY5E_IMG" | cut -d' ' -f1)" == 9bf87b079063f9aea9290a6adb7ca147ed69fb3121a7b526b29920d15a27005e ]] \
-		&& ok "preserved Phase 5E diagnostic image hash unchanged" \
-		|| bad "preserved Phase 5E diagnostic image was modified"
-else
-	echo "note  preserved Phase 5E image not present in this workspace" >> "$SUM"
-fi
-if [[ -f "$DIAG_CFG" && -f "$DIAG_UBIN" && -f "$DIAG_UBO/u-boot" && -f "$DIAG_PKG/chainload-diag-5f-UNSAFE.img" ]]; then
+DIAG_PKG="$OUT_DIR/UNSAFE-chainload-diag-5g"
+DIAG_IMG="$DIAG_PKG/chainload-diag-5g-UNSAFE.img"
+# Images that ran on the phone are evidence: they must stay byte-identical.
+# (Private workspace only; CI has none of them.)
+check_preserved() { # path sha256 label
+	if [[ -f "$1" ]]; then
+		[[ "$(sha256sum "$1" | cut -d' ' -f1)" == "$2" ]] \
+			&& ok "preserved $3 hash unchanged" || bad "preserved $3 was modified"
+	else
+		echo "note  preserved $3 not present in this workspace" >> "$SUM"
+	fi
+}
+check_preserved "$OUT_DIR/UNSAFE-chainload-diag/chainload-diag-UNSAFE.img" \
+	9bf87b079063f9aea9290a6adb7ca147ed69fb3121a7b526b29920d15a27005e "Phase 5E diagnostic image (boot 2)"
+check_preserved "$OUT_DIR/preserved-phase5f/UNSAFE-chainload-diag-5f/chainload-diag-5f-UNSAFE.img" \
+	6a176ee5c55fe54cd6e92fd52c194f3a8a335805d5c7bcca8a328ad5d70cc3c1 "Phase 5F diagnostic image (boot 3)"
+check_preserved "$OUT_DIR/preserved-phase5f/UNSAFE-chainload-production-5c/chainload-boot-UNSAFE.img" \
+	ed6300fdf6d54926b5d6c650e121c9ec2ce69b6d146f4ed570978b215116bbba "Phase 5C production image (boot 1)"
+if [[ -f "$DIAG_CFG" && -f "$DIAG_UBIN" && -f "$DIAG_UBO/u-boot" && -f "$DIAG_IMG" ]]; then
 	for want in CONFIG_BERLNA_DIAG=y CONFIG_CLK_STUB=y CONFIG_USB_FUNCTION_ACM=y \
 	            CONFIG_USB_GADGET=y CONFIG_CLK_QCOM_SC7280=y CONFIG_ENV_IS_NOWHERE=y \
 	            CONFIG_POSITION_INDEPENDENT=y CONFIG_LINUX_KERNEL_IMAGE_HEADER=y; do
@@ -310,10 +319,10 @@ EOF
 	cmp -s "$OUT_DIR/chainload-validate/u-boot-berlna-diag-control.dtb" "$DTB" \
 		&& ok "diag control DTB embedded in U-Boot == validated kernel DTB" \
 		|| bad "diag embedded control DTB differs"
-	python3 -I -S "$REPO_ROOT/tests/check-bootimg-v3.py" boot "$DIAG_PKG/chainload-diag-5f-UNSAFE.img" \
+	python3 -I -S "$REPO_ROOT/tests/check-bootimg-v3.py" boot "$DIAG_IMG" \
 		"$DIAG_UBIN" "$DIAG_PKG/payload.itb" | tee -a "$SUM"
 	DU=$(mktemp -d)
-	run_bootimg_tool unpack_bootimg --boot_img "$DIAG_PKG/chainload-diag-5f-UNSAFE.img" --out "$DU" > "$DU/info.txt"
+	run_bootimg_tool unpack_bootimg --boot_img "$DIAG_IMG" --out "$DU" > "$DU/info.txt"
 	grep -q 'boot image header version: 3' "$DU/info.txt" && ok "diag boot image header v3" || bad "diag header not v3"
 	cmp -s "$DU/kernel" "$DIAG_UBIN" && ok "diag kernel slot == u-boot-berlna-diag.bin" || bad "diag kernel slot mismatch"
 	cmp -s "$DU/ramdisk" "$DIAG_PKG/payload.itb" && ok "diag ramdisk slot == payload.itb (FIT)" || bad "diag ramdisk slot mismatch"
@@ -339,10 +348,48 @@ EOF
 	else
 		bad "control DTB framebuffer geometry no longer matches the Phase 5F beacon constants"
 	fi
-	echo "diag image sha256: $(sha256sum "$DIAG_PKG/chainload-diag-5f-UNSAFE.img" | cut -d' ' -f1)" >> "$SUM"
+	echo "diag image sha256: $(sha256sum "$DIAG_IMG" | cut -d' ' -f1)" >> "$SUM"
 else
 	bad "diagnostic variant artifacts or image missing"
 fi
+
+hdr "STRUCTURAL: Phase 5G LMB return-value checks (source, host C, compiled binaries)"
+# lmb_alloc_mem() returns 0 on success. The Phase 5C-5F builds treated success
+# as failure in board_late_init() and hung every physical boot at state 21.
+if python3 -I -B "$REPO_ROOT/tests/test-berlna-lmb.py" > "$LOGS/berlna-lmb-test.txt" 2>&1; then
+	ok "berlna_lmb.h host tests passed (0 = success, failures stop, quirk/alignment/bank checks)"
+else
+	bad "berlna_lmb.h host tests failed (see $LOGS/berlna-lmb-test.txt)"
+fi
+if python3 -I -B "$REPO_ROOT/tests/test-lmb-calls.py" > "$LOGS/lmb-calls-unit.txt" 2>&1; then
+	ok "binary checker unit tests passed (inverted-check fixture rejected)"
+else
+	bad "binary checker unit tests failed (see $LOGS/lmb-calls-unit.txt)"
+fi
+for elf in "$UBO/u-boot" "$OUT_DIR/uboot-berlna-diag/u-boot"; do
+	name=$(basename "$(dirname "$elf")")
+	if [[ ! -f "$elf" ]]; then
+		bad "$name ELF missing for the binary LMB check"
+	elif python3 -I -B "$REPO_ROOT/tests/check-lmb-calls.py" "$elf" \
+		--expect board_late_init:berlna_alloc_env=6 \
+		--expect board_late_init:lmb_alloc_mem=2 \
+		--expect berlna_alloc_env:lmb_alloc_mem=1 > "$LOGS/lmb-calls-$name.txt" 2>&1; then
+		ok "$name: every lmb_alloc_mem/berlna_alloc_env result is tested with 0 = success in the compiled code ($(grep -c '^PASS' "$LOGS/lmb-calls-$name.txt") checks)"
+	else
+		bad "$name: compiled LMB result handling is wrong (see $LOGS/lmb-calls-$name.txt)"
+	fi
+done
+# Self-test against the preserved defective binaries, when this workspace has them.
+for elf in "$OUT_DIR/preserved-phase5f/u-boot-berlna-5c.elf" "$OUT_DIR/preserved-phase5f/u-boot-berlna-diag-5f.elf"; do
+	[[ -f "$elf" ]] || { echo "note  $(basename "$elf") not present in this workspace" >> "$SUM"; continue; }
+	if python3 -I -B "$REPO_ROOT/tests/check-lmb-calls.py" "$elf" > "$LOGS/lmb-calls-$(basename "$elf").txt" 2>&1; then
+		bad "binary check did NOT detect the inverted check in preserved $(basename "$elf")"
+	else
+		ok "binary check detects the inverted check in preserved $(basename "$elf")"
+	fi
+done
+grep -aqF 'BERLNA-LMB:' "$UBIN" && bad "production U-Boot contains the QEMU LMB harness" \
+	|| ok "production U-Boot does not contain the QEMU-only LMB harness"
 
 hdr "STRUCTURAL: ABL memory placement contract (host-only)"
 if OUT_DIR="$OUT_DIR" python3 -I -B "$REPO_ROOT/tests/test-memory-contract.py" \

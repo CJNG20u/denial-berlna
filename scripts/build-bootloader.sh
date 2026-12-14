@@ -45,6 +45,8 @@ done
 # Repo-owned helpers (host-tested; copied into the U-Boot tree like the env).
 cp "$REPO_ROOT/bootloader/include/berlna_fb.h" "$UB_SRC/arch/arm/mach-snapdragon/berlna_fb.h"
 cp "$REPO_ROOT/bootloader/include/berlna_diag.h" "$UB_SRC/include/berlna_diag.h"
+# Phase 5G: the load-address allocator shared by the berlna board and the QEMU harness.
+cp "$REPO_ROOT/bootloader/include/berlna_lmb.h" "$UB_SRC/include/berlna_lmb.h"
 # No SCM suffix in the version string, so the build is reproducible.
 : > "$UB_SRC/.scmversion"
 
@@ -187,15 +189,12 @@ for t in "${targets[@]}"; do
 			skip && /^[ \t]/ { next }
 			{ skip=0; print }
 		' "$REPO_ROOT/bootloader/configs/denial-berlna.env" > "$OUT_DIR/denial-berlna-qemu.env"
-		# On Snapdragon these come from LMB in board_late_init(); qemu-arm has no
-		# such code, so give fixed addresses clear of QEMU's initrd (0x48000000).
-		cat >> "$OUT_DIR/denial-berlna-qemu.env" <<-'EOF'
-
-		# emulation only: fixed load addresses (RAM 0x40000000..0xbfffffff)
-		kernel_addr_r=0x50000000
-		fdt_addr_r=0x5c000000
-		ramdisk_addr_r=0x5c200000
-		EOF
+		# No fixed load addresses: emulation patch 0002 makes qemu-arm's
+		# board_late_init() allocate them with the same <berlna_lmb.h> code and
+		# real lib/lmb.c as the Snapdragon board (Phase 5G).
+		if grep -qE '^(loadaddr|kernel_addr_r|fdt_addr_r|ramdisk_addr_r)=' "$OUT_DIR/denial-berlna-qemu.env"; then
+			die "QEMU env must not set load addresses; board_late_init allocates them"
+		fi
 		build_variant qemu qemu_arm64_defconfig "$REPO_ROOT/bootloader/configs/qemu-chainload-test.config" \
 			"$OUT_DIR/denial-berlna-qemu.env"
 		cp "$OUT_DIR/uboot-qemu/u-boot.bin" "$ART/u-boot-qemu-chainload-test.bin"
@@ -217,6 +216,7 @@ done
 	echo "control_dtb=$DTB_NAME.dtb sha256=$(sha256sum "$DTB" | cut -d' ' -f1)"
 	echo "berlna_fb_header=$(sha256sum "$REPO_ROOT/bootloader/include/berlna_fb.h" | cut -d' ' -f1)"
 	echo "berlna_diag_header=$(sha256sum "$REPO_ROOT/bootloader/include/berlna_diag.h" | cut -d' ' -f1)"
+	echo "berlna_lmb_header=$(sha256sum "$REPO_ROOT/bootloader/include/berlna_lmb.h" | cut -d' ' -f1)"
 	if compgen -G "$REPO_ROOT/bootloader/patches/diag/*.patch" >/dev/null; then
 		echo "diag_patches=$(cd "$REPO_ROOT/bootloader/patches/diag" && sha256sum *.patch | sha256sum | cut -d' ' -f1)"
 	fi

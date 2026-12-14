@@ -13,6 +13,18 @@ allocation failed. Both are fatal for a chainload: the payload or FDT may be
 overwritten. Reserve first, then require every allocation and env update to
 succeed.
 
+The load-address sequence lives in <berlna_lmb.h> (bootloader/include, copied
+into the tree by scripts/build-bootloader.sh) so the QEMU emulation harness
+runs the same code. berlna_alloc_env() is the only place that interprets
+lmb_alloc_mem(): 0 is success, anything else is failure. It also rejects a zero,
+unaligned, overflowing or out-of-bank address before publishing it.
+
+Phase 5G correction: the first version of this patch tested
+"!lmb_alloc(...) || env_set_hex(...)" as the failure condition. lmb_alloc_mem()
+returns 0 on success, so every successful allocation made board_late_init()
+return -ENOMEM, and INITCALL() hung U-Boot before bootcmd. That is the stop
+seen on hardware at diagnostic state 21.
+
 U-Boot relocates in board_init_f(), before board_late_init() reserves the ABL
 regions at all, so a relocation window that overlaps them is already corrupt
 by the time the reservation runs. Add board_check_relocation(), called after
@@ -20,7 +32,7 @@ every reservation initcall, and reject a window that is not inside one DRAM
 bank or that overlaps ABL's FDT or ramdisk. The weak default keeps other
 boards unchanged.
 diff --git a/arch/arm/mach-snapdragon/board.c b/arch/arm/mach-snapdragon/board.c
-index c003b5eb..72ad6911 100644
+index c003b5eb..0fbc8b94 100644
 --- a/arch/arm/mach-snapdragon/board.c
 +++ b/arch/arm/mach-snapdragon/board.c
 @@ -64,12 +64,11 @@ static int ddr_bank_cmp(const void *v1, const void *v2)
@@ -128,10 +140,18 @@ index c003b5eb..72ad6911 100644
  	gd->ram_base = prevbl_ddr_banks[0].start;
  	gd->ram_size = ram_end - gd->ram_base;
  
-@@ -519,12 +548,117 @@ void __weak qcom_late_init(void)
+@@ -510,21 +539,157 @@ void __weak qcom_late_init(void)
+ {
+ }
  
- #define lmb_alloc(size, addr) lmb_alloc_mem(LMB_MEM_ALLOC_ANY, SZ_2M, addr, size, LMB_NONE)
+-#define KERNEL_COMP_SIZE	SZ_64M
+ #ifdef CONFIG_FASTBOOT_BUF_SIZE
+ #define FASTBOOT_BUF_SIZE CONFIG_FASTBOOT_BUF_SIZE
+ #else
+ #define FASTBOOT_BUF_SIZE 0
+ #endif
  
+-#define lmb_alloc(size, addr) lmb_alloc_mem(LMB_MEM_ALLOC_ANY, SZ_2M, addr, size, LMB_NONE)
 +/*
 + * True when [start, start + size) is wholly inside one of the DRAM banks that
 + * ABL reported. Rejects gaps between banks and 64-bit overflow.
@@ -161,6 +181,40 @@ index c003b5eb..72ad6911 100644
 +{
 +	return a < b + b_size && b < a + a_size;
 +}
++
++/*
++ * Primitives for <berlna_lmb.h>, the load-address allocator shared with the
++ * QEMU emulation harness. lmb_alloc_mem() returns 0 on success and a negative
++ * errno on failure; berlna_alloc_env() is the only place that tests it.
++ */
++static inline __attribute__((__always_inline__)) int
++berlna_lmb_alloc_any(unsigned long long size, unsigned long long align,
++		     unsigned long long *addr)
++{
++	phys_addr_t base = LMB_ALLOC_ANYWHERE;
++	int ret;
++
++	ret = lmb_alloc_mem(LMB_MEM_ALLOC_ANY, align, &base, size, LMB_NONE);
++	*addr = base;
++	return ret;
++}
++
++static inline int berlna_lmb_set_hex(const char *var, unsigned long long value)
++{
++	return env_set_hex(var, value);
++}
++
++static inline int berlna_lmb_range_ok(unsigned long long base,
++				      unsigned long long size)
++{
++	return qcom_range_in_dram(base, size);
++}
++
++static inline void berlna_lmb_progress(unsigned int state)
++{
++}
++
++#include <berlna_lmb.h>
 +
 +/*
 + * U-Boot relocates itself in board_init_f(), before board_late_init() gets a
@@ -234,7 +288,7 @@ index c003b5eb..72ad6911 100644
 +
 +	return 0;
 +}
-+
+ 
  /*
   * When chainloaded by ABL, the ramdisk (which may carry a FIT payload for
   * abl_fit) and ABL's FDT sit in otherwise "free" DRAM. Reserve them before
@@ -248,7 +302,7 @@ index c003b5eb..72ad6911 100644
  {
  	const void *fdt = (const void *)get_prev_bl_fdt_addr();
  	const fdt32_t *p;
-@@ -532,18 +666,27 @@ static void qcom_reserve_prevbl_regions(void)
+@@ -532,18 +697,27 @@ static void qcom_reserve_prevbl_regions(void)
  	u64 s = 0, e = 0;
  	int node, len;
  
@@ -282,7 +336,7 @@ index c003b5eb..72ad6911 100644
  
  	p = fdt_getprop(fdt, node, "linux,initrd-start", &len);
  	if (p && (len == 4 || len == 8))
-@@ -553,67 +696,78 @@ static void qcom_reserve_prevbl_regions(void)
+@@ -553,67 +727,44 @@ static void qcom_reserve_prevbl_regions(void)
  		e = len == 8 ? get_unaligned_be64(p) : get_unaligned_be32(p);
  
  	if (!s || e <= s)
@@ -306,20 +360,15 @@ index c003b5eb..72ad6911 100644
  int board_late_init(void)
  {
 -	u32 status = 0, fdt_status = 0;
- 	phys_addr_t addr;
-+	phys_addr_t fdt_addr;
+-	phys_addr_t addr;
++	unsigned long long fdt_addr = 0;
  	struct fdt_header *fdt_blob = (struct fdt_header *)gd->fdt_blob;
  
 -	qcom_reserve_prevbl_regions();
 +	if (qcom_reserve_prevbl_regions())
 +		return -ENOMEM;
  
-+	/*
-+	 * Every address below is consumed by the boot flow. On failure there is
-+	 * no safe stale value to fall back to, so stop instead of publishing an
-+	 * address that was never reserved.
-+	 */
- 	/* We need to be fairly conservative here as we support boards with just 1G of TOTAL RAM */
+-	/* We need to be fairly conservative here as we support boards with just 1G of TOTAL RAM */
 -	status |= !lmb_alloc(SZ_128M, &addr) ?
 -		env_set_hex("loadaddr", addr) : 1;
 -	status |= env_set_hex("kernel_addr_r", addr);
@@ -332,57 +381,43 @@ index c003b5eb..72ad6911 100644
 -		env_set_hex("scriptaddr", addr) : 1;
 -	status |= !lmb_alloc(SZ_4M, &addr) ?
 -		env_set_hex("pxefile_addr_r", addr) : 1;
-+	if (!lmb_alloc(SZ_128M, &addr) || env_set_hex("loadaddr", addr))
-+		return -ENOMEM;
-+	if (env_set_hex("kernel_addr_r", addr))
-+		return -ENOMEM;
-+	if (!lmb_alloc(SZ_128M, &addr) ||
-+	    env_set_hex("ramdisk_addr_r", addr))
-+		return -ENOMEM;
-+	if (!lmb_alloc(KERNEL_COMP_SIZE, &addr) ||
-+	    env_set_hex("kernel_comp_addr_r", addr))
-+		return -ENOMEM;
-+	if (env_set_hex("kernel_comp_size", KERNEL_COMP_SIZE))
-+		return -ENOMEM;
-+	if (!lmb_alloc(SZ_4M, &addr) || env_set_hex("scriptaddr", addr))
-+		return -ENOMEM;
-+	if (!lmb_alloc(SZ_4M, &addr) || env_set_hex("pxefile_addr_r", addr))
-+		return -ENOMEM;
- 
- 	if (IS_ENABLED(CONFIG_FASTBOOT)) {
+-
+-	if (IS_ENABLED(CONFIG_FASTBOOT)) {
 -		status |= !lmb_alloc(FASTBOOT_BUF_SIZE, &addr) ?
 -			env_set_hex("fastboot_addr_r", addr) : 1;
-+		if (!lmb_alloc(FASTBOOT_BUF_SIZE, &addr) ||
-+		    env_set_hex("fastboot_addr_r", addr))
-+			return -ENOMEM;
- 		/*
- 		 * Override loadaddr for memory rich soc since ${loadaddr} and
- 		 * ${kernel_addr_r} need to be different for the Android boot image
- 		 * flow. It's typically safe for ${loadaddr} to be the same address
- 		 * as the fastboot buffer.
- 		 */
+-		/*
+-		 * Override loadaddr for memory rich soc since ${loadaddr} and
+-		 * ${kernel_addr_r} need to be different for the Android boot image
+-		 * flow. It's typically safe for ${loadaddr} to be the same address
+-		 * as the fastboot buffer.
+-		 */
 -		status |= env_set_hex("loadaddr", addr);
-+		if (env_set_hex("loadaddr", addr))
-+			return -ENOMEM;
- 	}
- 
+-	}
+-
 -	fdt_status |= !lmb_alloc(SZ_2M, &addr) ?
 -		env_set_hex("fdt_addr_r", addr) : 1;
-+	if (!lmb_alloc(SZ_2M, &fdt_addr) ||
-+	    env_set_hex("fdt_addr_r", fdt_addr))
-+		return -ENOMEM;
- 
- 	if (IS_ENABLED(CONFIG_OF_LIBFDT_OVERLAY)) {
+-
+-	if (IS_ENABLED(CONFIG_OF_LIBFDT_OVERLAY)) {
 -		status |= !lmb_alloc(SZ_1M, &addr) ?
 -			env_set_hex("fdtoverlay_addr_r", addr) : 1;
-+		if (!lmb_alloc(SZ_1M, &addr) ||
-+		    env_set_hex("fdtoverlay_addr_r", addr))
-+			return -ENOMEM;
- 	}
- 
+-	}
+-
 -	if (status || fdt_status)
 -		log_warning("%s: Failed to set run time variables\n", __func__);
--
++	/*
++	 * Every address below is consumed by the boot flow. On failure there is
++	 * no safe stale value to fall back to, so stop instead of publishing an
++	 * address that was never reserved. berlna_alloc_load_addrs() keeps the
++	 * upstream order and sizes (128M kernel, 128M ramdisk, 64M compressed
++	 * kernel, 4M script, 4M pxefile, 2M FDT), conservative enough for boards
++	 * with 1G of total RAM.
++	 */
++	if (berlna_alloc_load_addrs(IS_ENABLED(CONFIG_FASTBOOT),
++				    FASTBOOT_BUF_SIZE,
++				    IS_ENABLED(CONFIG_OF_LIBFDT_OVERLAY),
++				    &fdt_addr))
++		return -ENOMEM;
+ 
  	/* By default copy U-Boots FDT, it will be used as a fallback */
 -	if (fdt_status)
 -		log_warning("%s: Failed to reserve memory for copying FDT\n",
@@ -390,7 +425,7 @@ index c003b5eb..72ad6911 100644
 -	else
 -		memcpy((void *)addr, (void *)gd->fdt_blob,
 -		       fdt32_to_cpu(fdt_blob->totalsize));
-+	memcpy((void *)fdt_addr, (void *)gd->fdt_blob,
++	memcpy((void *)(uintptr_t)fdt_addr, (void *)gd->fdt_blob,
 +	       fdt32_to_cpu(fdt_blob->totalsize));
  
  	configure_env();

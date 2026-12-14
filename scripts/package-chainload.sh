@@ -16,8 +16,12 @@
 #       Legacy Phase 5E diagnostic image path in UNSAFE-chainload-diag/.
 #       Also UNREVIEWED and NOT approved for fastboot boot.
 #   scripts/package-chainload.sh --i-understand-this-is-unsafe-diag-5f
-#       Phase 5F granular state-beacon variant in UNSAFE-chainload-diag-5f/.
-#       Keeps the pinned Phase 5E image untouched. UNREVIEWED; NOT approved.
+#       Legacy Phase 5F path. Refused: that image was physically booted and is
+#       preserved (it carries the inverted lmb_alloc() check).
+#   scripts/package-chainload.sh --i-understand-this-is-unsafe-diag-5g
+#       Phase 5G corrected diagnostic image (fixed board_late_init() allocation
+#       checks + Phase 5F state beacons) in UNSAFE-chainload-diag-5g/.
+#       Keeps the Phase 5E and 5F images untouched. UNREVIEWED; NOT approved.
 #
 # ┌──────────────────────────────────────────────────────────────────────────┐
 # │ The berlna output is for HOST-SIDE INSPECTION ONLY. Running it on the    │
@@ -33,7 +37,10 @@ need sha256sum fdtput fdtget cmp dtc python3 gzip realpath
 MODE="${1:-}"
 OUT_DIR=$(realpath -m "$OUT_DIR")
 if [[ "$MODE" == "--i-understand-this-is-unsafe-diag" ]]; then
-	die "the Phase 5E diagnostic image path is preserved; use --i-understand-this-is-unsafe-diag-5f"
+	die "the Phase 5E diagnostic image path is preserved; use --i-understand-this-is-unsafe-diag-5g"
+fi
+if [[ "$MODE" == "--i-understand-this-is-unsafe-diag-5f" ]]; then
+	die "the Phase 5F diagnostic image path is preserved; use --i-understand-this-is-unsafe-diag-5g"
 fi
 ART="$OUT_DIR/artifacts"
 MKIMAGE="$OUT_DIR/uboot-berlna/tools/mkimage"
@@ -44,7 +51,7 @@ MKIMAGE="$OUT_DIR/uboot-berlna/tools/mkimage"
 FIT_DESC="denial-berlna chainload payload v1"
 grep -qxF "berlna_desc=$FIT_DESC" "$REPO_ROOT/bootloader/configs/denial-berlna.env" \
 	|| die "FIT description out of sync with bootloader/configs/denial-berlna.env"
-if [[ "$MODE" == "--i-understand-this-is-unsafe-diag" || "$MODE" == "--i-understand-this-is-unsafe-diag-5f" ]]; then
+if [[ "$MODE" == "--i-understand-this-is-unsafe-diag-5g" ]]; then
 	grep -qxF "berlna_desc=$FIT_DESC" "$REPO_ROOT/bootloader/configs/denial-berlna-diag.env" \
 		|| die "FIT description out of sync with bootloader/configs/denial-berlna-diag.env"
 fi
@@ -126,8 +133,8 @@ done
 case "$MODE" in
 	--qemu-test) cfg="$OUT_DIR/uboot-qemu/.config" ;;
 	--i-understand-this-is-unsafe) cfg="$ART/config-u-boot-berlna" ;;
-	--i-understand-this-is-unsafe-diag|--i-understand-this-is-unsafe-diag-5f) cfg="$ART/config-u-boot-berlna-diag" ;;
-	*) die "usage: $0 --qemu-test | --i-understand-this-is-unsafe | --i-understand-this-is-unsafe-diag | --i-understand-this-is-unsafe-diag-5f" ;;
+	--i-understand-this-is-unsafe-diag-5g) cfg="$ART/config-u-boot-berlna-diag" ;;
+	*) die "usage: $0 --qemu-test | --i-understand-this-is-unsafe | --i-understand-this-is-unsafe-diag-5g" ;;
 esac
 ximg_limit=$(sed -n 's/^CONFIG_SYS_XIMG_LEN=//p' "$cfg")
 [[ "$ximg_limit" =~ ^0x[0-9a-fA-F]+$ ]] || die "invalid U-Boot extraction limit"
@@ -216,19 +223,13 @@ for offset in range(0, size, 32):
 	log "emulation payload ready in $PKG"
 	;;
 
---i-understand-this-is-unsafe|--i-understand-this-is-unsafe-diag|--i-understand-this-is-unsafe-diag-5f)
-	if [[ "$MODE" == *-diag-5f ]]; then
+--i-understand-this-is-unsafe|--i-understand-this-is-unsafe-diag-5g)
+	if [[ "$MODE" == *-diag-5g ]]; then
 		UBIN="$ART/u-boot-berlna-diag.bin"
-		PKG="$OUT_DIR/UNSAFE-chainload-diag-5f"
-		IMG_NAME="chainload-diag-5f-UNSAFE.img"
+		PKG="$OUT_DIR/UNSAFE-chainload-diag-5g"
+		IMG_NAME="chainload-diag-5g-UNSAFE.img"
 		BUILD_TARGET="berlna-diag"
-		VARIANT="Phase 5F granular diagnostic state beacons"
-	elif [[ "$MODE" == *-diag ]]; then
-		UBIN="$ART/u-boot-berlna-diag.bin"
-		PKG="$OUT_DIR/UNSAFE-chainload-diag"
-		IMG_NAME="chainload-diag-UNSAFE.img"
-		BUILD_TARGET="berlna-diag"
-		VARIANT="diagnostic beacon"
+		VARIANT="Phase 5G corrected allocation + Phase 5F diagnostic state beacons"
 	else
 		UBIN="$ART/u-boot-berlna.bin"
 		PKG="$OUT_DIR/UNSAFE-chainload"
@@ -237,6 +238,12 @@ for offset in range(0, size, 32):
 		VARIANT="production chainload"
 	fi
 	check_bootimg_tools
+	# Package into a scratch directory first. An existing image is replaced
+	# only if the new one is byte-identical or a copy of the old one is
+	# preserved under $OUT_DIR/preserved-*/ (images that ran on the phone are
+	# evidence).
+	FINAL_PKG="$PKG"
+	PKG="$FINAL_PKG.partial"
 	rm -rf "$PKG"; mkdir -p "$PKG"
 	[[ -f "$UBIN" ]] || die "run scripts/build-bootloader.sh $BUILD_TARGET first"
 
@@ -275,6 +282,20 @@ for offset in range(0, size, 32):
 	operation. Recovery prerequisites: docs/recovery-plan.md.
 	EOF
 	(cd "$PKG" && sha256sum "$IMG_NAME" payload.itb "$DTB_NAME-payload.dtb" > SHA256SUMS)
+	if [[ -f "$FINAL_PKG/$IMG_NAME" ]] && ! cmp -s "$FINAL_PKG/$IMG_NAME" "$PKG/$IMG_NAME"; then
+		old_sha=$(sha256sum "$FINAL_PKG/$IMG_NAME" | cut -d' ' -f1)
+		kept=0
+		while IFS= read -r -d '' f; do
+			[[ "$(sha256sum "$f" | cut -d' ' -f1)" == "$old_sha" ]] && { kept=1; break; }
+		done < <(find "$OUT_DIR" -path "$OUT_DIR/preserved-*" -type f -name '*.img' -print0 2>/dev/null)
+		if ((kept == 0)); then
+			rm -rf "$PKG"
+			die "$FINAL_PKG/$IMG_NAME ($old_sha) differs from the new image and has no preserved copy under $OUT_DIR/preserved-*/; copy it there first"
+		fi
+	fi
+	rm -rf "$FINAL_PKG"
+	mv "$PKG" "$FINAL_PKG"
+	PKG="$FINAL_PKG"
 	log "packaged (UNSAFE, inspection only):"; (cd "$PKG" && ls -l ./*.img ./*.itb && cat SHA256SUMS) >&2
 	;;
 esac

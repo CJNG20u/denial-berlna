@@ -55,6 +55,8 @@ jobs:
           python3 -I -B tests/test-ramoops.py
           python3 -I -B tests/test-berlna-fb.py
           python3 -I -B tests/test-berlna-diag.py
+          python3 -I -B tests/test-berlna-lmb.py
+          python3 -I -B tests/test-lmb-calls.py
           python3 -I -B tests/test-recovery-audit.py
           python3 -I -B tests/test-stock-image.py
           python3 -I -B tests/test-acm-log.py
@@ -95,7 +97,7 @@ jobs:
           scripts/package-boot.sh --i-understand-this-is-unsafe
           scripts/package-chainload.sh --qemu-test
           scripts/package-chainload.sh --i-understand-this-is-unsafe
-          scripts/package-chainload.sh --i-understand-this-is-unsafe-diag-5f
+          scripts/package-chainload.sh --i-understand-this-is-unsafe-diag-5g
 
       - name: Validate chainload (structural + QEMU emulation; hardware UNTESTED)
         run: scripts/validate-chainload.sh

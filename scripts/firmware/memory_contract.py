@@ -22,6 +22,25 @@ Evidence model
   `arch/arm/lib/image.c`).
 * The kernel/initramfs/DTB/FIT sizes come from our own build artifacts.
 
+What the model is (Phase 5G)
+----------------------------
+A *placement* model: it proves that the boot-path buffers can be placed
+without overlap for the supplied inputs. It reproduces lib/lmb.c's top-down,
+2 MiB-aligned search and the C return contract (lmb_alloc_mem() == 0 means
+success; berlna_alloc_env() also rejects an address of 0, a misaligned address
+and an address outside the banks). It cannot prove that compiled C code tests
+that result correctly. tests/check-lmb-calls.py checks the compiled branches,
+and tests/qemu-chainload.sh runs the same sequence against the real lib/lmb.c.
+
+The U-Boot footprint is estimated from the image size, CONFIG_SYS_MALLOC_LEN,
+CONFIG_STACK_SIZE and an 8 MiB margin, so concrete addresses are approximate
+(probably a few MiB lower than on hardware). The estimate is split as
+lib/lmb.c's lmb_reserve_uboot_region() does: the relocation window
+[start_addr_sp, ram_top), which board_check_relocation() guards at runtime,
+and the CONFIG_STACK_SIZE stack reservation below start_addr_sp. That second
+part is covered at runtime only by LMB: an overlapping ABL FDT/initrd
+reservation fails with -EEXIST (fatal beacon 56/57).
+
 The tool distinguishes:
 
   PASS        statically proven for the supplied inputs
@@ -602,6 +621,34 @@ def lmb_alloc(free: list[tuple[int, int]], size: int,
     raise ContractError(f"insufficient contiguous memory for {size:#x} bytes")
 
 
+def lmb_alloc_mem_any(free: list[tuple[int, int]], size: int,
+                     align: int) -> tuple[int, int, list[tuple[int, int]]]:
+    """lmb_alloc_mem(LMB_MEM_ALLOC_ANY, ...) with U-Boot's return contract.
+
+    Returns (ret, addr, free): ret is 0 on success and -1 on failure; addr
+    stays LMB_ALLOC_ANYWHERE (0) on failure, as in lib/lmb.c.
+    """
+    try:
+        base, rest = lmb_alloc(free, size, align)
+    except ContractError:
+        return -1, 0, free
+    return 0, base, rest
+
+
+def berlna_alloc_env(free: list[tuple[int, int]], banks: list[Region],
+                     name: str, size: int) -> tuple[int, list[tuple[int, int]]]:
+    """Model of berlna_alloc_env() in bootloader/include/berlna_lmb.h."""
+    if size <= 0:
+        raise ContractError(f"{name}: zero-size allocation")
+    ret, addr, free = lmb_alloc_mem_any(free, size, LMB_ALIGN)
+    if ret != 0:  # nonzero is failure; 0 is success
+        raise ContractError(f"{name}: lmb_alloc_mem() failed for {size:#x} bytes")
+    region = Region(name, addr, size)
+    if addr == 0 or addr % LMB_ALIGN or not any(region.contained_in(b) for b in banks):
+        raise ContractError(f"{name}: berlna_alloc_env() rejects {region}")
+    return addr, free
+
+
 def lmb_alloc_max(free: list[tuple[int, int]], addr: int,
                   size: int) -> int | None:
     """Model lmb_alloc_mem(LMB_MEM_ALLOC_MAX, PAGE, &addr, size).
@@ -651,6 +698,8 @@ class Plan:
     allocations: list[Allocation]
     free: list[tuple[int, int]]
     fdt_final: Region | None = None
+    window: Region | None = None
+    stack: Region | None = None
 
 
 def plan_placement(banks: list[Region], reservations: list[Region],
@@ -660,7 +709,8 @@ def plan_placement(banks: list[Region], reservations: list[Region],
                    ramdisk_size: int,
                    abl_fdt: Region | None = None,
                    ximg_limit: int | None = None,
-                   fdt_pad: int = 0x3000) -> Plan:
+                   fdt_pad: int = 0x3000,
+                   stack_size: int = 0) -> Plan:
     """Reproduce the chainload's allocator sequence and check every range."""
     ordered = validate_banks(banks)
     enabled = validate_reservations(ordered, reservations, "reserved-memory")
@@ -689,6 +739,13 @@ def plan_placement(banks: list[Region], reservations: list[Region],
     if uboot_reserve <= 0 or uboot_reserve >= ram_top:
         raise ContractError(f"invalid U-Boot relocation reserve {uboot_reserve:#x}")
     reloc = Region("u-boot-relocation", ram_top - uboot_reserve, uboot_reserve)
+    if stack_size < 0 or stack_size >= uboot_reserve:
+        raise ContractError(f"invalid U-Boot stack reservation {stack_size:#x}")
+    # lmb_reserve_uboot_region(): [start_addr_sp - CONFIG_STACK_SIZE, ram_top).
+    # The lowest stack_size bytes are the stack below start_addr_sp, which
+    # board_check_relocation() does not cover; LMB does.
+    stack = Region("u-boot-stack", reloc.base, stack_size) if stack_size else None
+    window = Region("u-boot-window", reloc.base + stack_size, uboot_reserve - stack_size)
     check_contained(reloc, ordered, "U-Boot relocation window")
     check_no_overlap(reloc, enabled, "U-Boot relocation window")
     if initrd is not None and reloc.overlaps(initrd):
@@ -722,7 +779,14 @@ def plan_placement(banks: list[Region], reservations: list[Region],
     for allocation in sequence:
         if not allocation.allocate:
             continue
-        allocation.base, free = lmb_alloc(free, allocation.size, allocation.align)
+        if allocation.name == "fit-copy":
+            # abl_fit: lmb_alloc_mem(LMB_MEM_ALLOC_ANY, SZ_2M, ...), ret != 0 fails.
+            ret, allocation.base, free = lmb_alloc_mem_any(free, allocation.size, allocation.align)
+            if ret != 0:
+                raise ContractError(f"abl_fit cannot allocate {allocation.size:#x} bytes")
+        else:
+            allocation.base, free = berlna_alloc_env(free, ordered, allocation.name,
+                                                     allocation.size)
         allocation.final_base = allocation.base
         allocation.final_size = allocation.size
 
@@ -809,7 +873,8 @@ def plan_placement(banks: list[Region], reservations: list[Region],
     if fdt_final.overlaps(reloc):
         raise ContractError(f"relocated DTB {fdt_final} overlaps U-Boot relocation")
 
-    return Plan(ordered, enabled, reloc, sequence, free, fdt_final)
+    return Plan(ordered, enabled, reloc, sequence, free, fdt_final,
+                window=window, stack=stack)
 
 
 # ---------------------------------------------------------------------------
@@ -1086,12 +1151,14 @@ def main(argv: list[str] | None = None) -> int:
             raise InputError("cannot plan without Image headers")
         ximg_limit = None
         fdt_pad = 0x3000
+        stack_size = 0
         if args.uboot_reserve is not None:
             reserve = args.uboot_reserve
         elif args.uboot_config is not None:
             config = parse_uboot_config(args.uboot_config)
             reserve = (uboot_image.image_size + config["CONFIG_SYS_MALLOC_LEN"]
                        + config["CONFIG_STACK_SIZE"] + (8 << 20))
+            stack_size = config["CONFIG_STACK_SIZE"]
             ximg_limit = config.get("CONFIG_SYS_XIMG_LEN")
             fdt_pad = config.get("CONFIG_SYS_FDT_PAD", fdt_pad)
         else:
@@ -1106,8 +1173,12 @@ def main(argv: list[str] | None = None) -> int:
             ordered, reservations, initrd, splash, reserve,
             len(inputs["fit"]), kernel_image,
             len(inputs["payload_dtb"]), len(inputs["initramfs"]),
-            abl_fdt=abl_fdt_region, ximg_limit=ximg_limit, fdt_pad=fdt_pad)
-        detail = (f"reloc {plan.reloc}; " +
+            abl_fdt=abl_fdt_region, ximg_limit=ximg_limit, fdt_pad=fdt_pad,
+            stack_size=stack_size)
+        detail = f"reloc {plan.reloc}"
+        if plan.stack is not None:
+            detail += f" (= stack {plan.stack} + window {plan.window}; approximate)"
+        detail += ("; " +
                   ", ".join(f"{a.name}={a.region.base:#x}" for a in plan.allocations))
         if plan.fdt_final is not None:
             detail += f"; DTB handed to Linux at {plan.fdt_final.base:#x}"
@@ -1123,7 +1194,10 @@ def main(argv: list[str] | None = None) -> int:
     if args.runtime_reloc_guard:
         report.add("runtime relocation guard", "GUARDED",
                    "ABL FDT address is not statically known; the built U-Boot "
-                   "must reject a relocation window overlapping it")
+                   "must reject a relocation window overlapping it "
+                   "(board_check_relocation), and an ABL FDT/initrd in the "
+                   "stack reservation below the window fails its LMB "
+                   "reservation (-EEXIST, fatal 56/57)")
     if args.abl_fdt_address is None:
         # Keep the limitation visible even when the guard allows the plan.
         if not args.runtime_reloc_guard:

@@ -1,5 +1,5 @@
 diff --git a/arch/arm/mach-snapdragon/board.c b/arch/arm/mach-snapdragon/board.c
-index a7f6f771..b5d7d277 100644
+index 839e998c..de566c22 100644
 --- a/arch/arm/mach-snapdragon/board.c
 +++ b/arch/arm/mach-snapdragon/board.c
 @@ -342,8 +342,10 @@ void __weak qcom_board_init(void)
@@ -13,7 +13,15 @@ index a7f6f771..b5d7d277 100644
  	return 0;
  }
  
-@@ -596,15 +598,18 @@ int board_check_relocation(void)
+@@ -605,6 +607,7 @@ static inline int berlna_lmb_range_ok(unsigned long long base,
+ 
+ static inline void berlna_lmb_progress(unsigned int state)
+ {
++	berlna_diag_state(state);
+ }
+ 
+ #include <berlna_lmb.h>
+@@ -627,15 +630,18 @@ int board_check_relocation(void)
  	phys_addr_t window;
  	int node, len;
  
@@ -34,7 +42,7 @@ index a7f6f771..b5d7d277 100644
  		log_err("U-Boot relocation window is empty (%#llx..%#llx)\n",
  			(unsigned long long)bottom,
  			(unsigned long long)gd->ram_top);
-@@ -613,6 +618,7 @@ int board_check_relocation(void)
+@@ -644,6 +650,7 @@ int board_check_relocation(void)
  	window = gd->ram_top - bottom;
  
  	if (!window || !qcom_range_in_dram(bottom, window)) {
@@ -42,7 +50,7 @@ index a7f6f771..b5d7d277 100644
  		log_err("U-Boot relocation window %#llx..%#llx is not inside one DRAM bank\n",
  			(unsigned long long)bottom,
  			(unsigned long long)gd->ram_top);
-@@ -621,6 +627,7 @@ int board_check_relocation(void)
+@@ -652,6 +659,7 @@ int board_check_relocation(void)
  
  	if (qcom_ranges_overlap((phys_addr_t)fdt, fdt_totalsize(fdt),
  				bottom, window)) {
@@ -50,7 +58,7 @@ index a7f6f771..b5d7d277 100644
  		log_err("U-Boot relocation window %#llx..%#llx overlaps ABL FDT at %#llx\n",
  			(unsigned long long)bottom,
  			(unsigned long long)gd->ram_top,
-@@ -641,6 +648,7 @@ int board_check_relocation(void)
+@@ -672,6 +680,7 @@ int board_check_relocation(void)
  	}
  
  	if (s && e > s && qcom_ranges_overlap(s, e - s, bottom, window)) {
@@ -58,7 +66,7 @@ index a7f6f771..b5d7d277 100644
  		log_err("U-Boot relocation window %#llx..%#llx overlaps ABL ramdisk %#llx..%#llx\n",
  			(unsigned long long)bottom,
  			(unsigned long long)gd->ram_top,
-@@ -648,6 +656,7 @@ int board_check_relocation(void)
+@@ -679,6 +688,7 @@ int board_check_relocation(void)
  		return -EINVAL;
  	}
  
@@ -66,7 +74,7 @@ index a7f6f771..b5d7d277 100644
  	return 0;
  }
  
-@@ -670,6 +679,7 @@ static int qcom_reserve_prevbl_regions(void)
+@@ -701,6 +711,7 @@ static int qcom_reserve_prevbl_regions(void)
  		return 0;
  
  	if (!fdt || fdt_check_header(fdt)) {
@@ -74,7 +82,7 @@ index a7f6f771..b5d7d277 100644
  		log_err("ABL FDT is missing or invalid; cannot reserve it\n");
  		return -EINVAL;
  	}
-@@ -677,6 +687,7 @@ static int qcom_reserve_prevbl_regions(void)
+@@ -708,6 +719,7 @@ static int qcom_reserve_prevbl_regions(void)
  	addr = (phys_addr_t)fdt;
  	if (lmb_alloc_mem(LMB_MEM_ALLOC_ADDR, 0, &addr, fdt_totalsize(fdt),
  			  LMB_NONE)) {
@@ -82,7 +90,7 @@ index a7f6f771..b5d7d277 100644
  		log_err("Could not reserve ABL FDT %#llx..%#llx\n",
  			(unsigned long long)(phys_addr_t)fdt,
  			(unsigned long long)((phys_addr_t)fdt +
-@@ -700,6 +711,7 @@ static int qcom_reserve_prevbl_regions(void)
+@@ -731,6 +743,7 @@ static int qcom_reserve_prevbl_regions(void)
  
  	addr = s;
  	if (lmb_alloc_mem(LMB_MEM_ALLOC_ADDR, 0, &addr, e - s, LMB_NONE)) {
@@ -90,8 +98,8 @@ index a7f6f771..b5d7d277 100644
  		log_err("Could not reserve ABL ramdisk %#llx..%#llx\n",
  			(unsigned long long)s, (unsigned long long)e);
  		return -ENOMEM;
-@@ -715,8 +727,10 @@ int board_late_init(void)
- 	phys_addr_t fdt_addr;
+@@ -745,8 +758,10 @@ int board_late_init(void)
+ 	unsigned long long fdt_addr = 0;
  	struct fdt_header *fdt_blob = (struct fdt_header *)gd->fdt_blob;
  
 +	berlna_diag_state(BERLNA_DIAG_STATE_LATE_ENTRY);
@@ -101,52 +109,19 @@ index a7f6f771..b5d7d277 100644
  
  	/*
  	 * Every address below is consumed by the boot flow. On failure there is
-@@ -728,18 +742,23 @@ int board_late_init(void)
+@@ -759,8 +774,10 @@ int board_late_init(void)
+ 	if (berlna_alloc_load_addrs(IS_ENABLED(CONFIG_FASTBOOT),
+ 				    FASTBOOT_BUF_SIZE,
+ 				    IS_ENABLED(CONFIG_OF_LIBFDT_OVERLAY),
+-				    &fdt_addr))
++				    &fdt_addr)) {
++		berlna_diag_fatal(BERLNA_DIAG_FATAL_LATE_ALLOC);
  		return -ENOMEM;
- 	if (env_set_hex("kernel_addr_r", addr))
- 		return -ENOMEM;
-+	berlna_diag_state(BERLNA_DIAG_STATE_LOADADDR_DONE);
- 	if (!lmb_alloc(SZ_128M, &addr) ||
- 	    env_set_hex("ramdisk_addr_r", addr))
- 		return -ENOMEM;
-+	berlna_diag_state(BERLNA_DIAG_STATE_RAMDISK_DONE);
- 	if (!lmb_alloc(KERNEL_COMP_SIZE, &addr) ||
- 	    env_set_hex("kernel_comp_addr_r", addr))
- 		return -ENOMEM;
- 	if (env_set_hex("kernel_comp_size", KERNEL_COMP_SIZE))
- 		return -ENOMEM;
-+	berlna_diag_state(BERLNA_DIAG_STATE_KERNEL_COMP_DONE);
- 	if (!lmb_alloc(SZ_4M, &addr) || env_set_hex("scriptaddr", addr))
- 		return -ENOMEM;
-+	berlna_diag_state(BERLNA_DIAG_STATE_SCRIPTADDR_DONE);
- 	if (!lmb_alloc(SZ_4M, &addr) || env_set_hex("pxefile_addr_r", addr))
- 		return -ENOMEM;
-+	berlna_diag_state(BERLNA_DIAG_STATE_PXEFILE_DONE);
- 
- 	if (IS_ENABLED(CONFIG_FASTBOOT)) {
- 		if (!lmb_alloc(FASTBOOT_BUF_SIZE, &addr) ||
-@@ -753,17 +772,20 @@ int board_late_init(void)
- 		 */
- 		if (env_set_hex("loadaddr", addr))
- 			return -ENOMEM;
-+		berlna_diag_state(BERLNA_DIAG_STATE_FASTBOOT_DONE);
- 	}
- 
- 	if (!lmb_alloc(SZ_2M, &fdt_addr) ||
- 	    env_set_hex("fdt_addr_r", fdt_addr))
- 		return -ENOMEM;
-+	berlna_diag_state(BERLNA_DIAG_STATE_FDT_ADDR_DONE);
- 
- 	if (IS_ENABLED(CONFIG_OF_LIBFDT_OVERLAY)) {
- 		if (!lmb_alloc(SZ_1M, &addr) ||
- 		    env_set_hex("fdtoverlay_addr_r", addr))
- 			return -ENOMEM;
- 	}
-+	berlna_diag_state(BERLNA_DIAG_STATE_OVERLAY_DONE);
++	}
  
  	/* By default copy U-Boots FDT, it will be used as a fallback */
- 	memcpy((void *)fdt_addr, (void *)gd->fdt_blob,
-@@ -775,6 +797,7 @@ int board_late_init(void)
+ 	memcpy((void *)(uintptr_t)fdt_addr, (void *)gd->fdt_blob,
+@@ -772,6 +789,7 @@ int board_late_init(void)
  	qcom_show_boot_source();
  	/* Configure the dfu_string for capsule updates */
  	qcom_configure_capsule_updates();
@@ -154,7 +129,7 @@ index a7f6f771..b5d7d277 100644
  
  	return 0;
  }
-@@ -922,6 +945,7 @@ void enable_caches(void)
+@@ -919,6 +937,7 @@ void enable_caches(void)
  	u64 pt_size;
  	ulong carveout_start;
  
@@ -162,7 +137,7 @@ index a7f6f771..b5d7d277 100644
  	gd->arch.tlb_fillptr = tlb_addr;
  
  	build_mem_map();
-@@ -951,17 +975,20 @@ void enable_caches(void)
+@@ -948,17 +967,20 @@ void enable_caches(void)
  		debug("carveout time: %lums\n", get_timer(carveout_start));
  	}
  	dcache_enable();
@@ -183,7 +158,7 @@ index a7f6f771..b5d7d277 100644
  
  /*
   * Locate the unique enabled "splash*" node under /reserved-memory. Both our
-@@ -1036,39 +1063,21 @@ static int berlna_fdt_initrd(const void *fdt, u64 *start, u64 *end)
+@@ -1033,39 +1055,21 @@ static int berlna_fdt_initrd(const void *fdt, u64 *start, u64 *end)
  }
  
  /*
@@ -230,7 +205,7 @@ index a7f6f771..b5d7d277 100644
  	if (qcom_boot_source != QCOM_BOOT_SOURCE_ANDROID)
  		return -ENODEV;
  	if (!abl || fdt_check_header(abl) || !ctrl || fdt_check_header(ctrl))
-@@ -1103,16 +1112,117 @@ static int berlna_diag_beacon(unsigned int stage)
+@@ -1100,16 +1104,117 @@ static int berlna_diag_beacon(unsigned int stage)
  				avoid_count))
  		return -EPERM;
  
@@ -350,7 +325,7 @@ index a7f6f771..b5d7d277 100644
  int berlna_diag_early(void)
  {
  	int ret = berlna_diag_beacon(1);
-@@ -1123,6 +1233,21 @@ int berlna_diag_early(void)
+@@ -1120,6 +1225,21 @@ int berlna_diag_early(void)
  	return ret;
  }
  

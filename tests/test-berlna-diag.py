@@ -110,9 +110,10 @@ class BerlnaDiagTests(unittest.TestCase):
                 values[name] = int(value)
                 if block == "berlna_diag_state":
                     self.assertGreaterEqual(int(value), 1)
-                    self.assertLessEqual(int(value), 49)
+                    self.assertLessEqual(int(value), 47)
                 else:
-                    self.assertGreaterEqual(int(value), 50)
+                    # 48 is the Phase 5G late-allocation fatal code.
+                    self.assertGreaterEqual(int(value), 48)
                     self.assertLessEqual(int(value), 62)
         self.assertEqual(len(values), len(set(values.values())))
         self.assertNotIn(0, values.values())
@@ -127,6 +128,7 @@ class BerlnaDiagTests(unittest.TestCase):
             "BERLNA_DIAG_FATAL_GUARD_OVERLAP_FDT",
             "BERLNA_DIAG_FATAL_GUARD_OVERLAP_INITRD",
             "BERLNA_DIAG_FATAL_CMD_DB_MAGIC",
+            "BERLNA_DIAG_FATAL_LATE_ALLOC",
         ):
             self.assertIn(required, values)
 

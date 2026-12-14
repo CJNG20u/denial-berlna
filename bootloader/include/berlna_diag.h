@@ -61,6 +61,8 @@ enum berlna_diag_state {
 
 /* Fatal states. The first fatal code written wins. */
 enum berlna_diag_fatal {
+	/* Phase 5G: board_late_init() load-address allocation/env failure. */
+	BERLNA_DIAG_FATAL_LATE_ALLOC		= 48,
 	BERLNA_DIAG_FATAL_GUARD_ABL_FDT		= 50,
 	BERLNA_DIAG_FATAL_GUARD_EMPTY_WINDOW	= 51,
 	BERLNA_DIAG_FATAL_GUARD_OUTSIDE_BANK	= 52,

@@ -6,8 +6,12 @@
 #
 # Proves: abl_fit locates/validates the payload, FIT hashes are enforced,
 # the payload kernel + initramfs boot, and bad payloads fail closed.
+# Phase 5G: the load addresses come from <berlna_lmb.h>, the board_late_init()
+# allocation sequence the Snapdragon board uses, run against the real
+# lib/lmb.c (emulation patch 0002). The "lmbfail" case shows a real LMB
+# failure stops U-Boot before bootcmd.
 # Does NOT prove anything about berlna hardware, Motorola ABL behaviour, or
-# the snapdragon board code (memory map, LMB reservation from ABL's FDT).
+# the snapdragon memory map / ABL FDT reservation code.
 #
 # Usage: tests/qemu-chainload.sh <u-boot-qemu.bin> <chainload-qemu dir> <initramfs.cpio.gz>
 set -euo pipefail
@@ -35,6 +39,75 @@ run() { # name initrd [extra qemu args...]
 		cp "$TMP/$name.log" "$QEMU_CHAINLOAD_LOGDIR/qemu-chainload-$name.log"
 	fi
 }
+run_hang() { # name initrd seconds [extra qemu args...]: U-Boot must hang (fail closed)
+	local name=$1 rd=$2 secs=$3 status=0; shift 3
+	LD_LIBRARY_PATH="${DENIAL_TOOLS_LIBDIR:-}${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}" \
+		timeout "$secs" qemu-system-aarch64 -M virt -cpu max -smp 2 \
+		-nographic -no-reboot -nic none -kernel "$UB" -initrd "$rd" "$@" \
+		> "$TMP/$name.log" 2>&1 || status=$?
+	if ((status == 124)); then
+		echo "PASS  [$name] U-Boot stayed stopped until the ${secs}s timeout"
+	else
+		echo "FAIL  [$name] expected a hang (timeout), QEMU exited with status $status"
+		fail=1
+	fi
+	if [[ -n "${QEMU_CHAINLOAD_LOGDIR:-}" ]]; then
+		cp "$TMP/$name.log" "$QEMU_CHAINLOAD_LOGDIR/qemu-chainload-$name.log"
+	fi
+}
+# check_lmb <name>: the real board_late_init() allocation sequence ran.
+check_lmb() {
+	if python3 -I -S - "$TMP/$1.log" <<'PYTHON'
+import re
+import sys
+from pathlib import Path
+
+log = Path(sys.argv[1]).read_text()
+states = [int(s) for s in re.findall(r"^BERLNA-LMB: state (\d+)\r?$", log, re.M)]
+if states != [22, 23, 24, 25, 26, 28, 29]:
+    sys.exit(f"unexpected allocation states {states}")
+addrs = dict(re.findall(r"^BERLNA-LMB: (\w+)=([0-9a-f]+)\r?$", log, re.M))
+sizes = {"loadaddr": 128 << 20, "ramdisk_addr_r": 128 << 20,
+         "kernel_comp_addr_r": 64 << 20, "scriptaddr": 4 << 20,
+         "pxefile_addr_r": 4 << 20, "fdt_addr_r": 2 << 20}
+if set(addrs) != set(sizes) | {"kernel_addr_r"}:
+    sys.exit(f"unexpected variables {sorted(addrs)}")
+a = {k: int(v, 16) for k, v in addrs.items()}
+if a["loadaddr"] != a["kernel_addr_r"]:
+    sys.exit("loadaddr and kernel_addr_r differ")
+ram_start, ram_end = 0x40000000, 0xc0000000
+ranges = []
+for name, size in sizes.items():
+    base = a[name]
+    if base % (2 << 20) or not ram_start <= base < base + size <= ram_end:
+        sys.exit(f"{name}={base:#x} is unaligned or outside QEMU RAM")
+    ranges.append((base, base + size, name))
+src = re.search(r"previous-bootloader initrd (0x[0-9a-f]+)\.\.(0x[0-9a-f]+)", log)
+copy = re.search(r"copied to (0x[0-9a-f]+)", log)
+fit = re.search(r"at offset 0x[0-9a-f]+, (\d+) bytes", log)
+if not (src and copy and fit):
+    sys.exit("missing abl_fit ranges")
+ranges.append((int(src[1], 16), int(src[2], 16), "abl-initrd"))
+ranges.append((int(copy[1], 16), int(copy[1], 16) + int(fit[1]), "fit-copy"))
+splash = re.search(r"splash_region (0x[0-9a-f]+)\+(0x[0-9a-f]+)", log)
+if splash:  # a /reserved-memory region LMB must allocate around
+    ranges.append((int(splash[1], 16), int(splash[1], 16) + int(splash[2], 16), "splash_region"))
+ranges.sort()
+for (s1, e1, n1), (s2, e2, n2) in zip(ranges, ranges[1:]):
+    if s2 < e1:
+        sys.exit(f"{n1} overlaps {n2}")
+# lib/lmb.c allocates top-down: the first buffer is the highest. Later ones
+# may sit above earlier ones when a reserved hole splits the free space.
+if a["loadaddr"] != max(a[k] for k in sizes):
+    sys.exit("first allocation is not the highest (lib/lmb.c is top-down)")
+PYTHON
+	then
+		echo "PASS  [$1] board_late_init allocated every load address with real LMB (aligned, disjoint, top-down)"
+	else
+		echo "FAIL  [$1] board_late_init LMB allocation check"
+		fail=1
+	fi
+}
 expect() { # name pattern description
 	if grep -qE "$2" "$TMP/$1.log"; then echo "PASS  [$1] $3"; else echo "FAIL  [$1] $3"; fail=1; fi
 }
@@ -43,6 +116,8 @@ expect_not() {
 }
 
 run good "$PKG/initrd-combined.bin"
+check_lmb good
+expect_not good 'BERLNA-LMB: allocation failed|initcall board_late_init\(\) failed' "board_late_init did not fail"
 expect good 'abl_fit: previous-bootloader splash_region: none' "previous-bootloader splash report runs (QEMU has none)"
 expect good "abl_fit: found \"denial-berlna chainload payload v1\" at offset $fit_offset, $fit_bytes bytes" "payload located at the expected unaligned offset"
 if python3 -I -S - "$TMP/good.log" "$filler_bytes" "$fit_bytes" <<'PYTHON'
@@ -96,6 +171,7 @@ expect_not good 'Kernel panic|chainload failed' "no panic, no chainload failure"
 run ablfdt "$PKG/initrd-combined.bin" -dtb "$PKG/prevbl-abl-like.dtb"
 expect ablfdt 'abl_fit: previous-bootloader splash_region 0xb0000000\+0x100000' "splash_region read from an ABL-like FDT"
 expect ablfdt 'abl_fit: found "denial-berlna chainload payload v1"' "payload located despite dtc-invalid /chosen property names"
+check_lmb ablfdt
 expect ablfdt 'BERLNA-DIAG: KERNEL-OK' "payload kernel reached userspace"
 expect_not ablfdt 'Kernel panic|chainload failed' "no panic, no chainload failure"
 
@@ -113,5 +189,15 @@ run truncated "$PKG/initrd-truncated.bin"
 expect truncated 'abl_fit: no FIT with description' "truncated FIT extent rejected"
 expect truncated 'BERLNA-UBOOT: ERROR chainload failed' "failure path taken"
 expect_not truncated 'Starting kernel' "nothing executed"
+
+# Real LMB failure: with 256 MiB of RAM the 128 MiB kernel buffer fits but the
+# 128 MiB ramdisk buffer cannot. board_late_init() must stop U-Boot (INITCALL
+# hang) before bootcmd, after publishing only the address it really reserved.
+run_hang lmbfail "$PKG/initrd-combined.bin" 30 -m 256
+expect lmbfail '^BERLNA-LMB: state 22' "first allocation (loadaddr/kernel_addr_r) succeeded"
+expect lmbfail '^BERLNA-LMB: allocation failed: -' "second allocation failed in real lib/lmb.c"
+expect lmbfail 'initcall board_late_init\(\) failed' "board_late_init failure stops U-Boot (fail closed)"
+expect_not lmbfail 'BERLNA-LMB: state 23|ramdisk_addr_r=' "nothing published after the failure"
+expect_not lmbfail 'BERLNA-UBOOT: stage=|abl_fit:|Starting kernel' "bootcmd never ran"
 
 exit $fail

@@ -49,3 +49,16 @@ tests, and a re-check of official recovery channels. Host development remains
 address is runtime-guarded, not statically known). Recovery, temporary hardware
 boot, persistent install and Denial Mobile integration remain **NO-GO**; the
 first-boot review gate is unchanged and no device operation is authorized.
+
+## Phase 5G handoff
+
+Phase 5G is recorded in [`phase-5g-progress.md`](phase-5g-progress.md) and the
+[independent investigation](phase-5g-independent-investigation.md). The third
+physical boot stopped at diagnostic state 21. The cause was an inverted
+`lmb_alloc()` result check in patch 0004: `lmb_alloc_mem()` returns 0 on
+success. Every physical boot so far carried it. The fix
+(`bootloader/include/berlna_lmb.h`) is checked in source, in host C tests, in
+the compiled binaries, by the memory model, and by real LMB under QEMU,
+including a fail-closed negative case. All earlier boot images are preserved.
+The corrected diagnostic image is **UNREVIEWED / NOT AUTHORIZED**. Recovery
+readiness remains **NO-GO**; no device operation is authorized.

@@ -1,0 +1,110 @@
+From: denial-berlna <denial-berlna@users.noreply.github.com>
+Subject: [PATCH] EMULATION ONLY: qemu-arm: allocate load addresses with the
+ berlna LMB sequence
+
+Test-harness patch, applied only to the qemu_arm64 emulation build of
+denial-berlna (never to the berlna image). Before Phase 5G the QEMU
+environment set kernel_addr_r, fdt_addr_r and ramdisk_addr_r to fixed
+addresses, so the Snapdragon board_late_init() allocation code never ran
+before hardware. Its inverted lmb_alloc() check then hung every physical boot.
+
+board_late_init() now runs berlna_alloc_load_addrs() from <berlna_lmb.h>, the
+same code the Snapdragon board uses, against the real lib/lmb.c. It prints
+each state and address for tests/qemu-chainload.sh and fails closed (INITCALL
+hang) exactly like the berlna build.
+
+diff --git a/board/emulation/qemu-arm/qemu-arm.c b/board/emulation/qemu-arm/qemu-arm.c
+index 4ef54e11..5b7a3c9a 100644
+--- a/board/emulation/qemu-arm/qemu-arm.c
++++ b/board/emulation/qemu-arm/qemu-arm.c
+@@ -10,6 +10,8 @@
+ #include <efi_loader.h>
+ #include <fdtdec.h>
+ #include <linux/libfdt.h>
++#include <env.h>
++#include <lmb.h>
+ #include <init.h>
+ #include <log.h>
+ #include <usb.h>
+@@ -103,8 +105,81 @@ static struct mm_region qemu_arm64_mem_map[] = {
+ struct mm_region *mem_map = qemu_arm64_mem_map;
+ #endif
+ 
++#if IS_ENABLED(CONFIG_CMD_ABL_FIT)
++/*
++ * EMULATION ONLY: run the denial-berlna load-address allocation from
++ * <berlna_lmb.h>, the code the Snapdragon board_late_init() uses, against
++ * the real lib/lmb.c, instead of fixed addresses in the environment.
++ */
++static inline __attribute__((__always_inline__)) int
++berlna_lmb_alloc_any(unsigned long long size, unsigned long long align,
++		     unsigned long long *addr)
++{
++	phys_addr_t base = LMB_ALLOC_ANYWHERE;
++	int ret;
++
++	ret = lmb_alloc_mem(LMB_MEM_ALLOC_ANY, align, &base, size, LMB_NONE);
++	*addr = base;
++	return ret;
++}
++
++static inline int berlna_lmb_set_hex(const char *var, unsigned long long value)
++{
++	return env_set_hex(var, value);
++}
++
++static inline int berlna_lmb_range_ok(unsigned long long base,
++				      unsigned long long size)
++{
++	int i;
++
++	if (!size || size > ~0ULL - base)
++		return 0;
++	for (i = 0; i < CONFIG_NR_DRAM_BANKS; i++) {
++		unsigned long long start = gd->dram[i].start;
++		unsigned long long bank = gd->dram[i].size;
++
++		if (bank && base >= start && base + size <= start + bank)
++			return 1;
++	}
++	return 0;
++}
++
++static inline void berlna_lmb_progress(unsigned int state)
++{
++	printf("BERLNA-LMB: state %u\n", state);
++}
++
++#include <berlna_lmb.h>
++
++static int berlna_qemu_alloc(void)
++{
++	static const char *const vars[] = {
++		"loadaddr", "kernel_addr_r", "ramdisk_addr_r",
++		"kernel_comp_addr_r", "scriptaddr", "pxefile_addr_r",
++		"fdt_addr_r",
++	};
++	unsigned long long fdt_addr = 0;
++	int i, ret;
++
++	ret = berlna_alloc_load_addrs(0, 0, 0, &fdt_addr);
++	if (ret) {
++		printf("BERLNA-LMB: allocation failed: %d\n", ret);
++		return -ENOMEM;
++	}
++	for (i = 0; i < ARRAY_SIZE(vars); i++)
++		printf("BERLNA-LMB: %s=%s\n", vars[i], env_get(vars[i]));
++	return 0;
++}
++#endif
++
+ int board_late_init(void)
+ {
++#if IS_ENABLED(CONFIG_CMD_ABL_FIT)
++	/* Fail closed like the Snapdragon board: INITCALL() hangs. */
++	if (berlna_qemu_alloc())
++		return -ENOMEM;
++#endif
+ 	/*
+ 	 * Make sure virtio bus is enumerated so that peripherals
+ 	 * on the virtio bus can be discovered by their drivers

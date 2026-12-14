@@ -10,16 +10,22 @@ automatic retry.
 
 The Phase 5E diagnostic image (white Stage 1 only) was attempted by the owner
 and stopped before `bootcmd` (white screen, no green/gray stage, no USB
-enumeration). The Phase 5F image adds granular six-band state/fatal beacons so
-one further RAM-only boot can localize the stop.
+enumeration). The Phase 5F image (granular six-band state/fatal beacons) was
+then attempted and stopped at state 21 (`010101`). Phase 5G traced that stop to
+a defect, not a hardware fault: board_late_init() treated a successful
+`lmb_alloc_mem()` (return 0) as failure. Phases 5C to 5F all carry it.
+The Phase 5G image corrects it. See
+[Phase 5G investigation](../reports/phase-5g-independent-investigation.md) and
+[Phase 5G progress](../reports/phase-5g-progress.md).
 
 ## 0. Artifact identity
 
-The Phase 5C/5D production artifact is preserved unchanged:
+The Phase 5C/5D production artifact (boot 1) is preserved unchanged. It
+carries the inverted `lmb_alloc()` check and must not be booted again:
 
 | Item | Value |
 |---|---|
-| Phase 5C image (preserved) | `$OUT_DIR/UNSAFE-chainload/chainload-boot-UNSAFE.img` (private, outside the repo) |
+| Phase 5C image (preserved) | `$OUT_DIR/preserved-phase5f/UNSAFE-chainload-production-5c/chainload-boot-UNSAFE.img` (private, outside the repo; `$OUT_DIR/UNSAFE-chainload/` now holds the corrected Phase 5G production build) |
 | Size | 19,456,000 bytes |
 | SHA-256 | `ed6300fdf6d54926b5d6c650e121c9ec2ce69b6d146f4ed570978b215116bbba` |
 | Reviewed in | Phase 5C (`reports/phase-5c-final-review.md`) |
@@ -34,19 +40,30 @@ The Phase 5E diagnostic image is preserved unchanged for the record:
 | Phase 5E diagnostic U-Boot (private copy) | `$OUT_DIR/preserved-phase5e/u-boot-berlna-diag-5e.bin`, SHA-256 `289dc0f8767e6d1950d93ae83f370c1a8d6bf741e5d60b7b940ac335ae385026` |
 | Status | Attempted by the owner; white Stage 1, stopped before `bootcmd`; root cause not yet proven |
 
-The next attempt, if independently reviewed and explicitly approved, uses the
-**Phase 5F diagnostic image**. It is **UNREVIEWED and NOT AUTHORIZED**:
+The Phase 5F diagnostic image (boot 3) is preserved unchanged for the record.
+It stopped at state 21 because of the inverted check and must not be booted again:
 
 | Item | Value |
 |---|---|
-| Phase 5F diagnostic image | `$OUT_DIR/UNSAFE-chainload-diag-5f/chainload-diag-5f-UNSAFE.img` (private, outside the repo) |
-| Size | 19,456,000 bytes |
+| Phase 5F diagnostic image (preserved) | `$OUT_DIR/UNSAFE-chainload-diag-5f/chainload-diag-5f-UNSAFE.img`, copy in `$OUT_DIR/preserved-phase5f/UNSAFE-chainload-diag-5f/` (private) |
 | SHA-256 | `6a176ee5c55fe54cd6e92fd52c194f3a8a335805d5c7bcca8a328ad5d70cc3c1` |
-| Payload FIT | identical to the Phase 5C payload FIT (`6d10bfa1…f498`) |
-| U-Boot diagnostic binary | `$OUT_DIR/artifacts/u-boot-berlna-diag.bin`, SHA-256 `9d86c93292f1347452586c3c437e38f2be3d5a00222ac8427127b0e3601b3877` |
+| U-Boot diagnostic binary (private copy) | `$OUT_DIR/preserved-phase5f/u-boot-berlna-diag-5f.bin`, SHA-256 `9d86c93292f1347452586c3c437e38f2be3d5a00222ac8427127b0e3601b3877` |
+| Status | Attempted by the owner; stopped at state 21 (`010101`); root cause identified in Phase 5G |
+
+The next attempt, if independently reviewed and explicitly approved, uses the
+**Phase 5G diagnostic image**. It is **UNREVIEWED and NOT AUTHORIZED**:
+
+| Item | Value |
+|---|---|
+| Phase 5G diagnostic image | `$OUT_DIR/UNSAFE-chainload-diag-5g/chainload-diag-5g-UNSAFE.img` (private, outside the repo) |
+| Size | 19,456,000 bytes |
+| SHA-256 | `3ee083e32250450d1b5343360086fdf0034a104de16da0f4cf2dcd0f87bafa49` |
+| Payload FIT | identical to the Phase 5C/5F payload FIT (`6d10bfa1…f498`) |
+| U-Boot diagnostic binary | `$OUT_DIR/artifacts/u-boot-berlna-diag.bin`, SHA-256 `79890791ef32d39a273f3884c26fa7652f64f296a367def966fbee9da5070959` |
 | Status | Host-side validation passed; independent review and explicit owner approval still required |
 
-The Phase 5F diagnostic image keeps the same kernel, DTB, initramfs and
+The Phase 5G diagnostic image is the Phase 5F diagnostic image with the
+corrected allocation checks and one extra fatal code (48). Like Phase 5F, it keeps the same kernel, DTB, initramfs and
 storage/memory safety gates. It changes only the U-Boot kernel slot: the
 diagnostic-only build adds six-band black/white state/fatal beacons around the
 relocation guards, MMU setup, driver-model bind/probe, board init and LMB
@@ -89,8 +106,9 @@ it, run the logger with `sudo` (the log file will be root-owned; `sudo chown
 ```fish
 cd <repo>
 set -gx OUT_DIR (dirname (git rev-parse --show-toplevel))/denial-berlna-out
-sha256sum $OUT_DIR/UNSAFE-chainload-diag-5f/chainload-diag-5f-UNSAFE.img
-sha256sum $OUT_DIR/UNSAFE-chainload/chainload-boot-UNSAFE.img
+sha256sum $OUT_DIR/UNSAFE-chainload-diag-5g/chainload-diag-5g-UNSAFE.img
+sha256sum $OUT_DIR/preserved-phase5f/UNSAFE-chainload-diag-5f/chainload-diag-5f-UNSAFE.img
+sha256sum $OUT_DIR/preserved-phase5f/UNSAFE-chainload-production-5c/chainload-boot-UNSAFE.img
 sha256sum $OUT_DIR/UNSAFE-chainload-diag/chainload-diag-UNSAFE.img
 systemctl is-active ModemManager
 id -nG | grep -w uucp
@@ -106,8 +124,9 @@ python3 -I -B scripts/host/acm-log.py --log $LOG --reconnect --forward-stdin
 ```bash
 cd <repo>
 export OUT_DIR="$(dirname "$(git rev-parse --show-toplevel)")/denial-berlna-out"
-sha256sum "$OUT_DIR/UNSAFE-chainload-diag-5f/chainload-diag-5f-UNSAFE.img"
-sha256sum "$OUT_DIR/UNSAFE-chainload/chainload-boot-UNSAFE.img"
+sha256sum "$OUT_DIR/UNSAFE-chainload-diag-5g/chainload-diag-5g-UNSAFE.img"
+sha256sum "$OUT_DIR/preserved-phase5f/UNSAFE-chainload-diag-5f/chainload-diag-5f-UNSAFE.img"
+sha256sum "$OUT_DIR/preserved-phase5f/UNSAFE-chainload-production-5c/chainload-boot-UNSAFE.img"
 sha256sum "$OUT_DIR/UNSAFE-chainload-diag/chainload-diag-UNSAFE.img"
 systemctl is-active ModemManager
 id -nG | grep -qw uucp
@@ -118,9 +137,10 @@ python3 -I -B scripts/host/acm-log.py --log "$LOG" --reconnect --forward-stdin
 # sudo python3 -I -B scripts/host/acm-log.py --log "$LOG" --reconnect --forward-stdin
 ```
 
-Expected: the three hash lines (`6a176ee5…c3c1` for the Phase 5F diagnostic
-image, `ed6300fd…bbba` for the preserved production image, `9bf87b07…005e`
-for the preserved Phase 5E image), `inactive`, a `uucp`
+Expected: the four hash lines (`3ee083e3…fa49` for the Phase 5G diagnostic
+image, `6a176ee5…c3c1` for the preserved Phase 5F image, `ed6300fd…bbba` for
+the preserved Phase 5C production image, `9bf87b07…005e` for the preserved
+Phase 5E image), `inactive`, a `uucp`
 line, then the logger waits for a `/dev/ttyACM*`. It timestamps every line,
 records the USB identity of each stage, follows the gadget across the
 U-Boot → Linux handover, and logs typed input as `>>>` lines. It occupies this
@@ -182,13 +202,13 @@ nothing appears within 30 s, check the cable/driver and stop.
 **fish**
 
 ```fish
-fastboot boot $OUT_DIR/UNSAFE-chainload-diag-5f/chainload-diag-5f-UNSAFE.img
+fastboot boot $OUT_DIR/UNSAFE-chainload-diag-5g/chainload-diag-5g-UNSAFE.img
 ```
 
 **bash**
 
 ```bash
-fastboot boot "$OUT_DIR/UNSAFE-chainload-diag-5f/chainload-diag-5f-UNSAFE.img"
+fastboot boot "$OUT_DIR/UNSAFE-chainload-diag-5g/chainload-diag-5g-UNSAFE.img"
 ```
 
 Expected output, in order:
@@ -249,6 +269,7 @@ codes are:
 | 28–30 | `011100`, `011101`, `011110` | fdt_addr, overlay block, late init done |
 | 31 | `011111` | `EVT_LAST_STAGE_INIT` fired |
 | 32 | `100000` | `EVT_MAIN_LOOP` fired (before `main_loop`) |
+| 48 | `110000` | fatal (Phase 5G): a `board_late_init()` load-address allocation, address check or env update failed |
 | 50 | `110010` | fatal: guard 1 — ABL FDT missing/invalid |
 | 51 | `110011` | fatal: guard 2 — empty relocation window |
 | 52 | `110100` | fatal: guard 3 — relocation window not in one DRAM bank |
@@ -262,6 +283,11 @@ codes are:
 | 60 | `111100` | fatal: cmd-db base read failed |
 | 61 | `111101` | fatal: cmd-db magic invalid |
 | 62 | `111110` | fatal: generic `dm_init_and_scan()`/`dm_autoprobe()` failure |
+
+**Phase 5G prediction.** With the corrected image, state 21 is followed by
+22–26, 28–30, 31 and 32, then solid green. If the screen still stops at
+21, `lmb_alloc_mem()` itself hung or faulted. That is new information which the
+Phase 5F image could not provide. Code 48 means a real allocation failure.
 
 If the screen never changes from the logo, U-Boot did not reach the first
 white beacon (or the splash validation failed). If it stays solid white, the
@@ -418,7 +444,7 @@ survived; cross-check it with the beacon stage and the host kernel USB log.
 
 | Gate | Status |
 |---|---|
-| Image identity | Phase 5C production image preserved (`ed6300fd…bbba`); Phase 5E diagnostic image preserved (`9bf87b07…005e`); Phase 5F diagnostic image pinned (`6a176ee5…c3c1`), **UNREVIEWED / NOT AUTHORIZED** until independent review and owner approval |
+| Image identity | Phase 5C production image preserved (`ed6300fd…bbba`); Phase 5E diagnostic image preserved (`9bf87b07…005e`); Phase 5F diagnostic image preserved (`6a176ee5…c3c1`); Phase 5G diagnostic image pinned (`3ee083e3…fa49`), **UNREVIEWED / NOT AUTHORIZED** until independent review and owner approval |
 | Storage isolation | unchanged: no storage drivers, no mass storage, no `/dev/mem`, no `dd`; diagnostic variants keep the same forbidden-option policy and add only `berlna_stage` and validated framebuffer beacon writes |
 | Memory safety | contract `GUARDED`; relocation guards compiled in; every beacon write re-validates the splash intersection (alignment, one DRAM bank, disjointness from ABL FDT, initrd, control DTB and U-Boot window) before writing |
 | Recovery readiness | **NO-GO** (unchanged) |
@@ -432,7 +458,7 @@ choose to approve, one at a time.
 | Operation | Description | Approved (owner, date) |
 |---|---|---|
 | OP-1 | Reboot the phone into the bootloader | |
-| OP-2 | One `fastboot boot` of the Phase 5F diagnostic image (after independent review) | |
+| OP-2 | One `fastboot boot` of the Phase 5G diagnostic image (after independent review) | |
 | OP-3 | Return to Android (reset / reboot / forced restart) | |
 | OP-4 | Read-only ADB verification after the experiment | |
 | OP-5 | Read-only root inspection of `/sys/fs/pstore` (and `/data/vendor/dontpanic` if present) | |
