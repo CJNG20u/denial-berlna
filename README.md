@@ -54,6 +54,7 @@ Key findings:
 | [docs/host-monitoring.md](docs/host-monitoring.md) | USB ACM identities, host requirements and the timestamped logger for the first boot |
 | [reports/phase-4.5-progress.md](reports/phase-4.5-progress.md) | Phase 4.5 placement verification, hardening and recovery re-check |
 | [reports/phase-4.6-progress.md](reports/phase-4.6-progress.md) | Phase 4.6 offline audit of the official `T1RMS33.1-110-17-12` recovery package |
+| [reports/phase-5c-final-review.md](reports/phase-5c-final-review.md) | Phase 5C independent safety review and conditional first-boot decision |
 
 ## Rules for contributors and AI agents
 
