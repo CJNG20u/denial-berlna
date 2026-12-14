@@ -74,6 +74,11 @@ real built images (`OUT_DIR`).
 **Added `bootloader/patches/0004-mach-snapdragon-fail-closed-memory-map-and-relocation.patch`**
 (241 added / 69 removed), applied after 0001–0003.
 
+Failure path (**Verified**): the new hook runs through `INITCALL`, whose failure
+branch prints the function and calls `hang()`, so U-Boot never relocates with a
+bad window. A hung phone needs a forced reset; that is the P7 assumption, not a
+recovery guarantee.
+
 Confirmed defects it fixes:
 
 1. `qcom_parse_memory()` truncated more than 24 banks, and accepted zero-size,
@@ -137,10 +142,16 @@ Re-checked the legitimate channels only. **No download, no execution.**
   QEMU chainload assertions.
 - `.github/workflows/build.yml` runs `tests/test-memory-contract.py` in the same
   step as the other tool-independent regressions.
-- `tests/phase4-regressions.py` gained two checks: every bootloader patch uses
-  `a/`/`b/` headers that `git apply` accepts, and patch 0004 still contains its
-  guards (`board_check_relocation`, `qcom_reserve_prevbl_regions`,
-  `return -ENOMEM`, the `common/board_f.c` and `include/init.h` hunks).
+- `tests/phase4-regressions.py` gained three checks (8 tests total): every
+  bootloader patch uses `a/`/`b/` headers that `git apply` accepts, patch 0004
+  still contains its guards (`board_check_relocation`,
+  `qcom_reserve_prevbl_regions`, `qcom_reserve_abl_carveouts`,
+  `qcom_range_in_dram`, `return -ENOMEM`, the `common/board_f.c` and
+  `include/init.h` hunks), and the repo-owned U-Boot config fragment never
+  enables storage, an environment store or fastboot. The effective config is
+  re-checked post-build by `scripts/validate-chainload.sh`, which forbids MMC,
+  UFS, SCSI, NVMe, USB storage, flash/update, network and hardware-write
+  options.
 
 ## Open blockers (unchanged)
 

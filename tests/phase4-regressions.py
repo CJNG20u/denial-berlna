@@ -2,6 +2,7 @@
 """Small host-only negative tests for release gates and evidence verification."""
 
 import hashlib
+import re
 import importlib.util
 from pathlib import Path
 import struct
@@ -164,6 +165,21 @@ class RegressionTests(unittest.TestCase):
                          "include/init.h"):
             with self.subTest(fragment=fragment):
                 self.assertIn(fragment, text)
+
+    def test_chainload_config_never_enables_storage(self):
+        """The repo-owned fragment must not add storage or an env store.
+
+        scripts/validate-chainload.sh re-checks the effective config after the
+        build; this catches a regression at the source, before anything is
+        compiled.
+        """
+        fragment = (ROOT / "bootloader/configs/berlna.config").read_text()
+        forbidden = re.compile(
+            r"^(?:CONFIG_(?:MMC|SCSI|UFS|UFS_QCOM|NVME|AHCI|USB_STORAGE|USB_UAS|"
+            r"USB_MASS_STORAGE|FASTBOOT|USB_FUNCTION_FASTBOOT|"
+            r"USB_FUNCTION_MASS_STORAGE|CMD_MMC|CMD_SCSI|CMD_NVME|"
+            r"ENV_IS_IN_[A-Z0-9_]+)|CONFIG_CMD_UFS)=[ym]$", re.M)
+        self.assertEqual(forbidden.findall(fragment), [])
 
 
 if __name__ == "__main__":

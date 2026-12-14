@@ -131,6 +131,9 @@ Static modeling is not enough for facts that only exist on the phone. Patch
   (`[gd->start_addr_sp, gd->ram_top)`) that is not wholly inside one DRAM bank
   or that overlaps ABL's FDT or initrd. The weak default keeps other boards
   unchanged; it only acts when U-Boot was chainloaded from Android ABL.
+  Failure goes through `INITCALL`, which prints the failing function and calls
+  `hang()`; U-Boot never continues to relocate. That means a failure leaves the
+  phone spinning until a forced reset, which is the behavior P7 assumes.
 
 These guards turn the one offline unknown (the ABL FDT address) into a
 `GUARDED` result, and make the runtime allocator as conservative as the model. They do not prove ABL will accept the image, that the phone's
