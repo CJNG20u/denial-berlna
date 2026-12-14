@@ -123,6 +123,9 @@ def run(device: str | None, log: Path, idle_timeout: float, reconnect: bool,
                 ready, _, _ = select.select(watch, [], [], 0.5)
                 if stdin_fd is not None and stdin_fd in ready:
                     typed = os.read(stdin_fd, 256)
+                    if b"\x1d" in typed:  # Ctrl-] leaves the logger
+                        out.write(f"# quit on Ctrl-] {stamp()}\n")
+                        return 0
                     if typed:
                         try:
                             os.write(fd, typed)

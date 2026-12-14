@@ -32,7 +32,7 @@ The artifact the owner will boot is the independently reviewed one.
 the read-only diagnostics into the same terminal while every line is
 timestamped in the private log; input is recorded as `>>>` lines. The tool
 refuses log paths inside the repository and follows the U-Boot → Linux
-handover with `--reconnect`. Four PTY-based tests pass (formatting, refusal,
+handover with `--reconnect`. Five PTY-based tests pass (formatting, refusal,
 no-device path, forwarding).
 
 `fastboot` and `adb` are present on the host; ModemManager is inactive.

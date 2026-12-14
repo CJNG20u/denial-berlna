@@ -39,6 +39,7 @@ sha256sum "$OUT_DIR/UNSAFE-chainload/chainload-boot-UNSAFE.img"
 # expected: ed6300fdf6d54926b5d6c650e121c9ec2ce69b6d146f4ed570978b215116bbba
 
 systemctl is-active ModemManager        # must print: inactive
+# if active: sudo systemctl stop ModemManager
 mkdir -p "$HOME/denial-berlna-logs"
 
 python3 -I -B scripts/host/acm-log.py \
@@ -48,7 +49,9 @@ python3 -I -B scripts/host/acm-log.py \
 
 The logger waits for a `/dev/ttyACM*`. It timestamps every line, records the
 USB identity of each stage, follows the gadget across the U-Boot → Linux
-handover, and logs typed input as `>>>` lines. Leave it running.
+handover, and logs typed input as `>>>` lines. It occupies this terminal:
+keep it open and use a second terminal for the `fastboot` steps. Press
+**Ctrl-]** to stop it and release the port.
 
 Do **not** open the port with another program while the logger runs.
 

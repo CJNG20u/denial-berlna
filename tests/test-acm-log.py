@@ -78,6 +78,24 @@ class AcmLogTests(unittest.TestCase):
         self.assertIn(">>> cat /run/markers", text)
         self.assertIn("BERLNA-DIAG: KERNEL-OK", text)
 
+    def test_ctrl_bracket_stops_the_logger(self):
+        master, slave = pty.openpty()
+        self.addCleanup(os.close, master)
+        self.addCleanup(os.close, slave)
+        device = os.ttyname(slave)
+        log = self.root / "acm.log"
+        process = subprocess.Popen(
+            [sys.executable, "-I", "-B", str(SCRIPT), "--device", device,
+             "--log", str(log), "--idle-timeout", "30", "--forward-stdin"],
+            stdin=subprocess.PIPE, stdout=subprocess.DEVNULL,
+            stderr=subprocess.PIPE)
+        time.sleep(0.4)
+        process.stdin.write(b"\x1d")
+        process.stdin.flush()
+        process.wait(timeout=10)
+        self.assertEqual(process.returncode, 0)
+        self.assertIn("quit on Ctrl-]", log.read_text())
+
     def test_idle_timeout_without_a_device(self):
         log = self.root / "acm.log"
         result = subprocess.run(
