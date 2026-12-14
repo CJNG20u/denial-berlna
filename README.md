@@ -57,6 +57,7 @@ Key findings:
 | [reports/phase-5c-final-review.md](reports/phase-5c-final-review.md) | Phase 5C independent safety review and conditional first-boot decision |
 | [docs/first-boot-runbook.md](docs/first-boot-runbook.md) | Owner-operated first-boot commands, timeouts, abort and return plan |
 | [reports/phase-5d-progress.md](reports/phase-5d-progress.md) | Phase 5D preparation: artifact re-verification and runbook |
+| [reports/phase-5d-first-boot-results.md](reports/phase-5d-first-boot-results.md) | First physical boot attempt results, host USB evidence and Phase 5E debugging plan |
 
 ## Rules for contributors and AI agents
 
