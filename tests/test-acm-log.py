@@ -3,6 +3,7 @@
 
 import os
 import pty
+import select
 import re
 import subprocess
 import sys
@@ -50,6 +51,32 @@ class AcmLogTests(unittest.TestCase):
             cwd=ROOT, capture_output=True, text=True)
         self.assertEqual(result.returncode, 2)
         self.assertIn("inside the working tree", result.stderr)
+
+    def test_forward_stdin_writes_and_logs_input(self):
+        master, slave = pty.openpty()
+        self.addCleanup(os.close, master)
+        self.addCleanup(os.close, slave)
+        device = os.ttyname(slave)
+        log = self.root / "acm.log"
+        process = subprocess.Popen(
+            [sys.executable, "-I", "-B", str(SCRIPT), "--device", device,
+             "--log", str(log), "--idle-timeout", "2", "--forward-stdin"],
+            stdin=subprocess.PIPE, stdout=subprocess.DEVNULL,
+            stderr=subprocess.PIPE)
+        time.sleep(0.4)
+        process.stdin.write(b"cat /run/markers\n")
+        process.stdin.flush()
+        time.sleep(0.3)
+        ready, _, _ = select.select([master], [], [], 5)
+        self.assertTrue(ready, "logger did not forward the typed line")
+        self.assertEqual(os.read(master, 1024), b"cat /run/markers\n")
+        os.write(master, b"BERLNA-DIAG: KERNEL-OK\n")
+        time.sleep(0.3)
+        process.stdin.close()
+        process.wait(timeout=10)
+        text = log.read_text()
+        self.assertIn(">>> cat /run/markers", text)
+        self.assertIn("BERLNA-DIAG: KERNEL-OK", text)
 
     def test_idle_timeout_without_a_device(self):
         log = self.root / "acm.log"

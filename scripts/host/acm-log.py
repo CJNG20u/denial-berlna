@@ -54,8 +54,9 @@ def usb_identity(device: str) -> str:
     return "unknown"
 
 
-def open_port(device: str) -> int:
-    fd = os.open(device, os.O_RDONLY | os.O_NOCTTY | os.O_NONBLOCK)
+def open_port(device: str, writable: bool = False) -> int:
+    flags = os.O_RDWR if writable else os.O_RDONLY
+    fd = os.open(device, flags | os.O_NOCTTY | os.O_NONBLOCK)
     attrs = termios.tcgetattr(fd)
     attrs[0] = 0  # iflag: raw
     attrs[1] = 0  # oflag
@@ -73,10 +74,24 @@ def stamp() -> str:
     return now.strftime("%Y-%m-%dT%H:%M:%S.") + f"{now.microsecond // 1000:03d}Z"
 
 
-def run(device: str | None, log: Path, idle_timeout: float, reconnect: bool) -> int:
+def run(device: str | None, log: Path, idle_timeout: float, reconnect: bool,
+        forward_stdin: bool = False) -> int:
     log.parent.mkdir(parents=True, exist_ok=True)
     buffer = b""
+    input_buffer = b""
     last = time.monotonic()
+    stdin_fd = sys.stdin.fileno() if forward_stdin else None
+    saved_term = None
+    if stdin_fd is not None and sys.stdin.isatty():
+        saved_term = termios.tcgetattr(stdin_fd)
+        raw = termios.tcgetattr(stdin_fd)
+        raw[0] = 0
+        raw[1] = 0
+        raw[2] = termios.CS8
+        raw[3] = 0
+        raw[6][termios.VMIN] = 1
+        raw[6][termios.VTIME] = 0
+        termios.tcsetattr(stdin_fd, termios.TCSANOW, raw)
     with log.open("a", buffering=1) as out:
         out.write(f"# acm-log start {stamp()} device={device or 'auto'}\n")
         fd = None
@@ -94,7 +109,7 @@ def run(device: str | None, log: Path, idle_timeout: float, reconnect: bool) -> 
                             continue
                         target = found[-1]
                     try:
-                        fd = open_port(target)
+                        fd = open_port(target, writable=forward_stdin)
                     except OSError as error:
                         if not reconnect:
                             out.write(f"# cannot open {target}: {error}\n")
@@ -104,8 +119,26 @@ def run(device: str | None, log: Path, idle_timeout: float, reconnect: bool) -> 
                     out.write(f"# opened {target} usb={usb_identity(target)} {stamp()}\n")
                     last = time.monotonic()
 
-                ready, _, _ = select.select([fd], [], [], 0.5)
-                if not ready:
+                watch = [fd] + ([stdin_fd] if stdin_fd is not None else [])
+                ready, _, _ = select.select(watch, [], [], 0.5)
+                if stdin_fd is not None and stdin_fd in ready:
+                    typed = os.read(stdin_fd, 256)
+                    if typed:
+                        try:
+                            os.write(fd, typed)
+                        except OSError as error:
+                            out.write(f"# write error: {error}\n")
+                            stdin_fd = None
+                            continue
+                        last = time.monotonic()
+                        input_buffer += typed
+                        while b"\n" in input_buffer:
+                            line, input_buffer = input_buffer.split(b"\n", 1)
+                            out.write(f"[{stamp()}] >>> "
+                                      f"{line.decode('utf-8', 'replace').rstrip()}\n")
+                    else:
+                        stdin_fd = None  # EOF on stdin: stop watching it
+                if fd not in ready:
                     if time.monotonic() - last > idle_timeout:
                         out.write(f"# idle timeout after {idle_timeout:.0f}s\n")
                         return 0
@@ -132,6 +165,8 @@ def run(device: str | None, log: Path, idle_timeout: float, reconnect: bool) -> 
                     out.write(f"[{stamp()}] {line.decode('utf-8', 'replace').rstrip()}\n")
                     sys.stdout.write(line.decode("utf-8", "replace").rstrip() + "\n")
         finally:
+            if saved_term is not None:
+                termios.tcsetattr(stdin_fd, termios.TCSANOW, saved_term)
             if fd is not None:
                 os.close(fd)
 
@@ -142,6 +177,8 @@ def main(argv=None) -> int:
     parser.add_argument("--log", type=Path, required=False)
     parser.add_argument("--idle-timeout", type=float, default=900.0)
     parser.add_argument("--reconnect", action="store_true")
+    parser.add_argument("--forward-stdin", action="store_true",
+                        help="forward typed input to the port (logged as >>> lines)")
     parser.add_argument("--list", action="store_true")
     args = parser.parse_args(argv)
 
@@ -160,7 +197,8 @@ def main(argv=None) -> int:
     if Path(args.log).resolve().is_relative_to(Path.cwd().resolve()):
         print("refusing to write the log inside the working tree", file=sys.stderr)
         return 2
-    return run(args.device, args.log, args.idle_timeout, args.reconnect)
+    return run(args.device, args.log, args.idle_timeout, args.reconnect,
+               args.forward_stdin)
 
 
 if __name__ == "__main__":

@@ -55,6 +55,8 @@ Key findings:
 | [reports/phase-4.5-progress.md](reports/phase-4.5-progress.md) | Phase 4.5 placement verification, hardening and recovery re-check |
 | [reports/phase-4.6-progress.md](reports/phase-4.6-progress.md) | Phase 4.6 offline audit of the official `T1RMS33.1-110-17-12` recovery package |
 | [reports/phase-5c-final-review.md](reports/phase-5c-final-review.md) | Phase 5C independent safety review and conditional first-boot decision |
+| [docs/first-boot-runbook.md](docs/first-boot-runbook.md) | Owner-operated first-boot commands, timeouts, abort and return plan |
+| [reports/phase-5d-progress.md](reports/phase-5d-progress.md) | Phase 5D preparation: artifact re-verification and runbook |
 
 ## Rules for contributors and AI agents
 

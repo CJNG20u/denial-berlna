@@ -6,6 +6,9 @@
 operation on this device in writing. Nothing here may be executed by an agent.
 This document deliberately contains no runnable command line.
 
+The executable, owner-operated version of this plan is
+[the first-boot runbook](first-boot-runbook.md).
+
 ## Preconditions
 
 | Condition | Evidence required |

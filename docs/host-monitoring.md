@@ -36,7 +36,12 @@ tree and never writes to the phone.
 ```sh
 scripts/host/acm-log.py --list
 scripts/host/acm-log.py --log /path/outside/repo/acm-firstboot.log --reconnect
+scripts/host/acm-log.py --log /path/outside/repo/acm.log --reconnect --forward-stdin
 ```
+
+`--forward-stdin` makes the logger interactive: typed input goes to the port
+and is recorded in the log as `>>>` lines, so the read-only diagnostics are
+captured with the device output.
 
 `--reconnect` follows the handover to the new tty. `--idle-timeout` (default
 900 s) stops an unattended capture. The log starts with the device and USB ID
