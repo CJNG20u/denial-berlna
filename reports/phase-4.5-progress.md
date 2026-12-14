@@ -230,3 +230,8 @@ reading and the model caught it. Green CI is not hardware evidence.
 
 The Phase 4.5 gate is now **closed pending human owner review**. No device
 operation is authorized by this document, and no agent may approve one.
+
+Phase 4.6 continues in [`phase-4.6-progress.md`](phase-4.6-progress.md): an
+official Motorola Software Fix package (`T1RMS33.1-110-17-12`) was audited
+offline and closes the complete-restore *artifact* gap for that build. The DTBs
+are byte-identical to the installed build; the ABL is not.

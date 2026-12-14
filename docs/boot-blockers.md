@@ -8,9 +8,9 @@ UNSAFE / UNREVIEWED and were built for host-side inspection only.
 | P1 | DTB can't be delivered without writing `vendor_boot` | **Addressed by design, unproven on hardware:** RAM-only U-Boot chainload (`bootloader/`) |
 | P2 | ABL DTB/DTBO selection | **Avoided** by the chainload; still unknown for any vendor_boot route |
 | P3 | `fastboot boot` is not risk-free | Open. Stage-1 audit narrowed it; Phase 3.5 checked it against the stock DT (carveouts identical, USB rails match, LPASS clock controller disabled) |
-| P4 | Recovery readiness | **Open, blocking.** Exact stock active `boot` and complete trusted restore package still missing. Official Software Fix/Rescue and Verizon's update page were re-checked; no direct trusted download for this unit. See `docs/recovery-readiness.md` |
+| P4 | Recovery readiness | **Narrowed, still blocking.** A complete official `T1RMS33.1-110-17-12` package was obtained and verified offline (Phase 4.6). Executing it is a one-way rollback move (34→37), the exact installed-build `boot` is still missing, and there is no blankflash. See `docs/recovery-readiness.md` |
 | P5 | Display handoff unverified | **Resolved conservatively:** address and resolution now verified from firmware, format/stride not; framebuffer stays disabled |
-| P6 | Motorola ABL behaviour with a U-Boot "kernel" | **Open, narrowed.** Static ABL analysis, header parity, a host memory contract and fail-closed U-Boot relocation checks; ABL acceptance still needs hardware |
+| P6 | Motorola ABL behaviour with a U-Boot "kernel" | **Open, narrowed.** Static ABL analysis, header parity, a host memory contract and fail-closed relocation checks. The official 17-12 package contains a **different ABL**, so acceptance must be re-verified for that loader; hardware still required |
 | P7 | Hang behaviour (watchdog is firmware-owned) | **New, open:** recovery needs a forced reset |
 
 ## P1: DTB in vendor_boot → RAM-only U-Boot chainload

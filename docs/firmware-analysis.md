@@ -4,6 +4,12 @@
 > phone over ADB root (owner-approved). See [Installed firmware](#installed-firmware-phase-36-read-only-extraction)
 > below. It supersedes the package as the reference for this phone.
 
+Phase 4.6 audited a complete official `T1RMS33.1-110-17-12` package obtained
+through Motorola Software Fix. Its base device tree is byte-identical to the
+installed build's; its ABL, kernel and DTBO are not. See
+[the Phase 4.6 report](../reports/phase-4.6-progress.md) and
+[recovery readiness](recovery-readiness.md).
+
 Installed on the phone (Phase 1, read-only getprop): **`T1RM33.1-110-17-8-2`**
 (`bc18e6-311a5`), bootloader `MBM-3.0-berlna_global-f3f80e80a08-240529`.
 

@@ -51,6 +51,7 @@ Key findings:
 | [docs/boot-blockers.md](docs/boot-blockers.md) | Open boot blockers |
 | [docs/abl-memory-contract.md](docs/abl-memory-contract.md) | Host-verified ABL/U-Boot/Linux memory placement contract and its runtime guards |
 | [reports/phase-4.5-progress.md](reports/phase-4.5-progress.md) | Phase 4.5 placement verification, hardening and recovery re-check |
+| [reports/phase-4.6-progress.md](reports/phase-4.6-progress.md) | Phase 4.6 offline audit of the official `T1RMS33.1-110-17-12` recovery package |
 
 ## Rules for contributors and AI agents
 

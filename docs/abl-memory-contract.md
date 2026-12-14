@@ -190,6 +190,23 @@ run against built artifacts with a synthetic ABL map derived from the reviewed
 carveout table). `scripts/validate-chainload.sh` runs
 it with `OUT_DIR` after packaging.
 
+## Firmware-version dependence (Phase 4.6)
+
+The captured map describes the ABL that shipped with the installed build
+(`MBM-3.0-berlna_global-f3f80e80a08-240529`). The official
+`T1RMS33.1-110-17-12` package carries a **different ABL**
+(`daf8cbfd1-240717`), so after any update:
+
+1. `/sys/firmware/fdt` must be captured again (read-only) and the contract
+   re-run against the new map;
+2. the relocation guard and reservations must be re-reviewed against the new
+   loader's behaviour;
+3. P6 (ABL acceptance) and P7 (watchdog/reset) revert to fully open.
+
+The vendor_boot DTB itself is byte-identical between the installed build and
+the 17-12 package, so the carveouts and splash reservation did not change.
+Only the loader did.
+
 ## What is still not proven
 
 - **ABL load address for the U-Boot image and its FDT.** Guarded at runtime,
