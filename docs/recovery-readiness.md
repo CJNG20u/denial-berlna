@@ -38,6 +38,12 @@ every available candidate against `vbmeta_a`. None matches; the stock
 `T1RM33.1-110-17-8-2` boot is not recoverable from the material in hand. Slot
 B's stock boot does match `vbmeta_b`, which validates the method.
 
+**Phase 5B device confirmation (read-only ADB).** The phone reports slot `_a`,
+`verifiedbootstate=orange`, `flash.locked=0`, HAB CID 50 / CSV 34 and Magisk
+installed. Its runtime `ro.boot.vbmeta.digest` (6720 bytes) matches the private
+`vbmeta_a` + `vbmeta_system_a` chain exactly, so the backup describes the
+running boot chain. Battery was 99 % and charging.
+
 ## Owner actions that unblock the assessment
 
 These are the only steps that can move items marked **Inaccessible**. None of
