@@ -8,9 +8,9 @@ UNSAFE / UNREVIEWED and were built for host-side inspection only.
 | P1 | DTB can't be delivered without writing `vendor_boot` | **Addressed by design, unproven on hardware:** RAM-only U-Boot chainload (`bootloader/`) |
 | P2 | ABL DTB/DTBO selection | **Avoided** by the chainload; still unknown for any vendor_boot route |
 | P3 | `fastboot boot` is not risk-free | Open. Stage-1 audit narrowed it; Phase 3.5 checked it against the stock DT (carveouts identical, USB rails match, LPASS clock controller disabled) |
-| P4 | Recovery readiness | **Open, blocking.** Only an older third-party build was analysed; it does not match the phone's vbmeta digest (`docs/firmware-analysis.md`) |
+| P4 | Recovery readiness | **Open, blocking.** Exact stock active `boot` and complete trusted restore package still missing. Official Software Fix/Rescue and Verizon's update page were re-checked; no direct trusted download for this unit. See `docs/recovery-readiness.md` |
 | P5 | Display handoff unverified | **Resolved conservatively:** address and resolution now verified from firmware, format/stride not; framebuffer stays disabled |
-| P6 | Motorola ABL behaviour with a U-Boot "kernel" | **Open, narrowed** by static ABL analysis; header `text_offset` aligned with stock |
+| P6 | Motorola ABL behaviour with a U-Boot "kernel" | **Open, narrowed.** Static ABL analysis, header parity, a host memory contract and fail-closed U-Boot relocation checks; ABL acceptance still needs hardware |
 | P7 | Hang behaviour (watchdog is firmware-owned) | **New, open:** recovery needs a forced reset |
 
 ## P1: DTB in vendor_boot → RAM-only U-Boot chainload
@@ -47,7 +47,18 @@ A RAM-booted kernel has full hardware privileges. What Phase 3 changed:
 
 ## P4: Recovery readiness (blocking)
 
-- The exact build XT2141-2 RETUS `T1RM33.1-110-17-8-2` is **still not obtained.** The only official channel is Motorola Software Fix (RSA), which needs the owner's account and a Windows host.
+- The exact build XT2141-2 RETUS `T1RM33.1-110-17-8-2` is **still not obtained.**
+  Phase 4.5 re-checked the official surface: Motorola Software Fix/Rescue and the
+  Software Upgrade/Repair Assistant are Windows tools that operate on a connected
+  phone, and the Motorola support pages returned HTTP 403 to the host fetcher.
+  Verizon's public update page does list the exact installed version
+  `T1RM33.1-110-17-8-2` (System Update 16, release 2024-07-01) but offers only an
+  on-device OTA and the repair assistant, not a downloadable full image. No
+  official direct-download URL was verified. [Verizon update page](https://www.verizon.com/support/motorola-edge-5g-uw-update/)
+- Third-party listings for this version exist (for example addrom and a lolinet
+  mirror). They are not OEM provenance and were not downloaded or executed.
+  The earlier owner-supplied `T1RMS33.1-110-17-8` package came from such a
+  mirror and does not match the phone's vbmeta digest.
 - Phase 3.5 analysed the owner-supplied older build `T1RMS33.1-110-17-8` (third-party mirror).
   - Its signatures are valid, and model, region, CID 50 and security version 34 all match.
   - Its vbmeta digest and size (6656 vs 6720) **don't match** the phone.
@@ -57,7 +68,9 @@ A RAM-booted kernel has full hardware privileges. What Phase 3 changed:
   - The slot-A vbmeta chain matches the phone's digest, so vendor_boot_a, dtbo_a and the bootloader chain are verified exact backups.
   - **The stock slot-A `boot` is missing.** `boot_a` is Magisk-patched from slot B's older boot, and Magisk kept no backup.
   - Full inventory of what is still missing: `docs/recovery-plan.md` §8.
-- No berlna blankflash is available. Treat a hard brick as unrecoverable.
+- No Motorola-verified berlna blankflash is available. A third-party `blankflash`
+  directory exists on a mirror, but its programmer, authorization and model
+  suitability are unverified. Treat a hard brick as unrecoverable.
 
 ## P5: Display handoff
 
@@ -98,6 +111,18 @@ Phase 3.6 answered items 3 and 4 for the Android boot path, from ABL's live FDT 
 - `/memory` is sane: 3 banks, 7.90 GiB, unsorted. U-Boot's snapdragon `board.c` sorts banks and allows up to 24.
 - The initrd range uses 64-bit cells and is exactly vendor ramdisk + boot ramdisk bytes, so concatenation is proven.
 - The FDT has dtc-invalid `/chosen` property names. U-Boot reads it via libfdt only, and a QEMU case (`ablfdt`) covers this.
+
+Phase 4.5 narrowed the ordering risk but did not run hardware:
+- `scripts/firmware/memory_contract.py` models every bank, carveout, ABL region,
+  LMB allocation and `booti` placement. The captured layout returns `GUARDED`,
+  with the ABL FDT address as the single offline unknown.
+- Patch 0004 makes malformed/overlapping/overflowing `/memory` maps fatal,
+  makes failed ABL reservations fatal, removes stale load addresses, and refuses
+  a relocation window that is not inside one bank or overlaps the ABL FDT or
+  initrd. Full reasoning: `docs/abl-memory-contract.md`.
+- ABL acceptance of the image, its actual load address for U-Boot/the FDT, and
+  the `fastboot boot` path still require hardware. The guards fail closed if
+  those facts differ from the model.
 
 `fastboot boot` might follow a different ABL path than a normal boot. Items 1 and 2 still need hardware.
 
