@@ -14,18 +14,40 @@
 | Loss of ABL or its host transport | **Inaccessible.** No Motorola-verified berlna blankflash programmer, authorization, or working recovery path was found. Third-party search hits do not establish trust or model suitability. A mirror `blankflash` directory exists but was not downloaded or executed. For loss of ABL, the documented escalation is Motorola support or authorized repair. Service recovery remains unverified. |
 | Device-specific data | **Verified omission by design.** User data, FRP, calibration and identity partitions such as persist/prodpersist, modemst1/2, fsg/fsc, cid, hw, utags and devinfo were excluded. Decide separately which additional evidence is necessary. Any extraction requires approval and private encrypted storage. Device-bound data can be unrecoverable from an ordinary image backup. |
 
+## Owner actions that unblock the assessment
+
+These are the only steps that can move items marked **Inaccessible**. None of
+them may be performed by an agent, and none is authorized by this document.
+
+1. **Exact installed-build stock images.** Run Motorola Software Fix (or the
+   Verizon Repair Assistant) against this phone on a Windows host, with the
+   phone connected, and export or record the package it downloads. Do not flash.
+   Report the package version, hashes and signing chain. This is the only
+   documented channel that can produce the same-build `boot` and the complete
+   restore set.
+2. **Rollback evidence.** From a separately authorized read-only session, record
+   the current slot, anti-rollback indices in use, and the vbmeta digest. That
+   determines whether an older build can even boot.
+3. **Trusted blankflash.** Ask Motorola support or an authorized service centre
+   whether a signed berlna programmer exists. A mirror copy is not evidence.
+4. **User data.** Decide separately whether user-data extraction is needed; it
+   requires explicit approval and private encrypted storage.
+
+Until 1–3 exist, the recovery gate cannot open regardless of host progress.
+
 ## Closure criteria
 
 An owner and independent reviewer must identify the exact boot and recovery artifacts, verify trusted provenance and anti-rollback compatibility for every relevant stage, and record a safe return path to the current Android configuration. Record the user-data restoration coverage separately. Preserve the current slot and lock state. An older slot, generic recovery image, or a self-consistent AVB signature leaves the gate closed. See the [first-boot checklist](first-boot-checklist.md).
 
 ## What Phase 4.5 added (host evidence only)
 
-- A fail-closed placement contract and 22 regression tests
+- A fail-closed placement contract and 26 regression tests
   (`docs/abl-memory-contract.md`, `tests/test-memory-contract.py`). The captured
   ABL layout returns `GUARDED`, not `PASS`, because ABL's load address for
   U-Boot and its FDT is not observable offline.
-- Runtime guards in U-Boot for malformed memory maps, failed ABL reservations,
-  stale load addresses and relocation windows that overlap ABL's FDT/initrd.
+- Runtime guards in U-Boot for malformed memory maps, failed ABL and carveout
+  reservations, stale load addresses and relocation windows that overlap ABL's
+  FDT/initrd.
 - A re-check of official recovery channels. The installed build is listed by
   Verizon, but no trusted downloadable full image or Motorola-verified
   blankflash was found. Exact stock `boot` and the complete restore package
