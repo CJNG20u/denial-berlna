@@ -19,15 +19,8 @@ by the time the reservation runs. Add board_check_relocation(), called after
 every reservation initcall, and reject a window that is not inside one DRAM
 bank or that overlaps ABL's FDT or ramdisk. The weak default keeps other
 boards unchanged.
-
-The devicetree also lists fixed firmware carveouts (modem, TrustZone,
-hypervisor, splash). LMB knows nothing about /reserved-memory and bootm adds
-it only after board_late_init() has already allocated, so a load address could
-land on firmware memory. Reserve every carveout inside DRAM and fail if one
-cannot be reserved; report the ones outside DRAM instead of ignoring them.
-
 diff --git a/arch/arm/mach-snapdragon/board.c b/arch/arm/mach-snapdragon/board.c
-index c003b5eb..636af8ef 100644
+index c003b5eb..72ad6911 100644
 --- a/arch/arm/mach-snapdragon/board.c
 +++ b/arch/arm/mach-snapdragon/board.c
 @@ -64,12 +64,11 @@ static int ddr_bank_cmp(const void *v1, const void *v2)
@@ -135,7 +128,7 @@ index c003b5eb..636af8ef 100644
  	gd->ram_base = prevbl_ddr_banks[0].start;
  	gd->ram_size = ram_end - gd->ram_base;
  
-@@ -519,12 +548,129 @@ void __weak qcom_late_init(void)
+@@ -519,12 +548,117 @@ void __weak qcom_late_init(void)
  
  #define lmb_alloc(size, addr) lmb_alloc_mem(LMB_MEM_ALLOC_ANY, SZ_2M, addr, size, LMB_NONE)
  
@@ -167,18 +160,6 @@ index c003b5eb..636af8ef 100644
 +				phys_addr_t b, phys_addr_t b_size)
 +{
 +	return a < b + b_size && b < a + a_size;
-+}
-+
-+/* Decode a big-endian address or size of 1 or 2 cells. */
-+static phys_addr_t qcom_read_cells(const fdt32_t *cell, int count)
-+{
-+	u64 value = 0;
-+	int i;
-+
-+	for (i = 0; i < count; i++)
-+		value = (value << 32) | fdt32_to_cpu(cell[i]);
-+
-+	return value;
 +}
 +
 +/*
@@ -267,7 +248,7 @@ index c003b5eb..636af8ef 100644
  {
  	const void *fdt = (const void *)get_prev_bl_fdt_addr();
  	const fdt32_t *p;
-@@ -532,18 +678,27 @@ static void qcom_reserve_prevbl_regions(void)
+@@ -532,18 +666,27 @@ static void qcom_reserve_prevbl_regions(void)
  	u64 s = 0, e = 0;
  	int node, len;
  
@@ -301,7 +282,7 @@ index c003b5eb..636af8ef 100644
  
  	p = fdt_getprop(fdt, node, "linux,initrd-start", &len);
  	if (p && (len == 4 || len == 8))
-@@ -553,67 +708,153 @@ static void qcom_reserve_prevbl_regions(void)
+@@ -553,67 +696,78 @@ static void qcom_reserve_prevbl_regions(void)
  		e = len == 8 ? get_unaligned_be64(p) : get_unaligned_be32(p);
  
  	if (!s || e <= s)
@@ -319,78 +300,6 @@ index c003b5eb..636af8ef 100644
 +	}
 +
 +	return 0;
-+}
-+
-+/*
-+ * Reserve every fixed carveout that ABL's devicetree reports. Without this the
-+ * allocator below can hand out a load address on top of modem, TrustZone,
-+ * hypervisor or splash memory: LMB knows nothing about /reserved-memory, and
-+ * bootm only adds those regions long after board_late_init() has allocated.
-+ * Regions outside the DRAM that LMB tracks cannot be reserved here and are
-+ * reported, not ignored silently.
-+ */
-+static int qcom_reserve_abl_carveouts(const void *fdt)
-+{
-+	int reserved = fdt_path_offset(fdt, "/reserved-memory");
-+	const fdt32_t *reg;
-+	const char *status;
-+	phys_addr_t base, size, addr;
-+	int node, ac, sc, len, entry, entries, i;
-+
-+	if (reserved < 0)
-+		return 0;
-+
-+	ac = fdt_address_cells(fdt, reserved);
-+	sc = fdt_size_cells(fdt, reserved);
-+	if (ac < 1 || ac > 2 || sc < 1 || sc > 2) {
-+		log_err("/reserved-memory has invalid cell counts (%d/%d)\n",
-+			ac, sc);
-+		return -EINVAL;
-+	}
-+	entry = (ac + sc) * sizeof(*reg);
-+
-+	fdt_for_each_subnode(node, fdt, reserved) {
-+		status = fdt_getprop(fdt, node, "status", &len);
-+		if (status && len > 0 && strcmp(status, "okay") &&
-+		    strcmp(status, "ok"))
-+			continue;
-+
-+		reg = fdt_getprop(fdt, node, "reg", &len);
-+		if (!reg || len <= 0)
-+			continue;
-+		if (len % entry) {
-+			log_err("Carveout %s has a malformed reg length %d\n",
-+				fdt_get_name(fdt, node, NULL), len);
-+			return -EINVAL;
-+		}
-+
-+		entries = len / entry;
-+		for (i = 0; i < entries; i++) {
-+			base = qcom_read_cells(reg + i * (ac + sc), ac);
-+			size = qcom_read_cells(reg + i * (ac + sc) + ac, sc);
-+			if (!size)
-+				continue;
-+			if (!qcom_range_in_dram(base, size)) {
-+				log_warning("Carveout %s %#llx..%#llx is outside DRAM\n",
-+					    fdt_get_name(fdt, node, NULL),
-+					    (unsigned long long)base,
-+					    (unsigned long long)(base + size));
-+				continue;
-+			}
-+
-+			addr = base;
-+			if (lmb_alloc_mem(LMB_MEM_ALLOC_ADDR, 0, &addr, size,
-+					  LMB_NONE)) {
-+				log_err("Could not reserve carveout %s %#llx..%#llx\n",
-+					fdt_get_name(fdt, node, NULL),
-+					(unsigned long long)base,
-+					(unsigned long long)(base + size));
-+				return -ENOMEM;
-+			}
-+		}
-+	}
-+
-+	return 0;
  }
  
  /* Stolen from arch/arm/mach-apple/board.c */
@@ -403,9 +312,6 @@ index c003b5eb..636af8ef 100644
  
 -	qcom_reserve_prevbl_regions();
 +	if (qcom_reserve_prevbl_regions())
-+		return -ENOMEM;
-+	if (qcom_boot_source == QCOM_BOOT_SOURCE_ANDROID &&
-+	    qcom_reserve_abl_carveouts((const void *)get_prev_bl_fdt_addr()))
 +		return -ENOMEM;
  
 +	/*

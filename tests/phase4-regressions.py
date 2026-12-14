@@ -160,11 +160,20 @@ class RegressionTests(unittest.TestCase):
                  "0004-mach-snapdragon-fail-closed-memory-map-and-relocation.patch")
         text = patch.read_text()
         for fragment in ("board_check_relocation", "qcom_reserve_prevbl_regions",
-                         "qcom_reserve_abl_carveouts", "qcom_range_in_dram",
-                         "return -ENOMEM", "common/board_f.c",
-                         "include/init.h"):
+                         "qcom_range_in_dram", "return -ENOMEM",
+                         "common/board_f.c", "include/init.h"):
             with self.subTest(fragment=fragment):
                 self.assertIn(fragment, text)
+
+    def test_fail_closed_patch_does_not_rereserve_carveouts(self):
+        """Re-reserving a NOOVERWRITE region returns -EEXIST and would hang.
+
+        initr_lmb() already reserves the working FDT's carveouts, so a second
+        reservation of the same range must never be added back.
+        """
+        patch = (ROOT / "bootloader/patches/"
+                 "0004-mach-snapdragon-fail-closed-memory-map-and-relocation.patch")
+        self.assertNotIn("qcom_reserve_abl_carveouts", patch.read_text())
 
     def test_chainload_config_never_enables_storage(self):
         """The repo-owned fragment must not add storage or an env store.

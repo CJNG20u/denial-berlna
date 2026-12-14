@@ -135,12 +135,17 @@ Static modeling is not enough for facts that only exist on the phone. Patch
 - **Fail-closed reservations.** Failure to reserve the ABL FDT or initrd is now
   fatal. The old code logged and continued, which could let a later copy
   overwrite the payload.
-- **Firmware carveouts reserved at runtime.** `qcom_reserve_abl_carveouts()`
-  reserves every fixed `/reserved-memory` region that lies inside a DRAM bank
-  before any load address is allocated, and fails if one cannot be reserved.
-  Without it the runtime allocator would not know about modem, TrustZone,
-  hypervisor or splash memory, while the host model already excludes them, so
-  the two could disagree. Regions outside DRAM are logged, not ignored.
+- **Firmware carveouts are already reserved before allocation.** `initr_lmb()`
+  runs before `board_late_init()` and calls `boot_fdt_add_mem_rsv_regions()` on
+  `gd->fdt_blob`, which reserves every enabled `/reserved-memory` child with
+  `LMB_NOOVERWRITE` (or `LMB_NOMAP`). Because our control DTB is valid,
+  `board_fdt_blob_setup()` keeps the built-in FDT, so the runtime reserves the
+  carveouts from **our** DTB. The contract independently verifies that our DTB
+  covers every carveout ABL reports for the captured map, which is what makes
+  the model's "free memory excludes carveouts" assumption true at runtime.
+  This was mis-analysed in the first draft of patch 0004; see
+  `reports/phase-4.5-progress.md` for the correction and the rejected
+  runtime re-reservation.
 - **No stale load addresses.** Every LMB allocation and `env_set_hex` result in
   `board_late_init()` is checked; a failure returns before an unallocated
   address can be published. The FDT fallback copy now uses the `fdt_addr_r`

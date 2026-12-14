@@ -91,15 +91,33 @@ Confirmed defects it fixes:
 4. Relocation happens in `board_init_f()`, **before** `board_late_init()`
    reserves the ABL regions, so an overlapping window was already corrupt by
    the time any reservation ran.
-5. LMB knew nothing about `/reserved-memory`. `boot_late_init()` could hand out
-   a load address on top of a modem, TrustZone, hypervisor or splash carveout,
-   while the host model already excluded those regions. The runtime was less
-   conservative than the contract.
+**Correction: carveouts were already reserved.** A draft of this patch claimed
+LMB knew nothing about `/reserved-memory` and added a runtime reservation of
+ABL's carveouts. That was wrong and was reverted. **Verified** by source
+reading:
+
+- `initr_lmb()` runs before `board_late_init()` and calls
+  `boot_fdt_add_mem_rsv_regions(gd->fdt_blob)`, which reserves every enabled
+  `/reserved-memory` child with `LMB_NOOVERWRITE`, or `LMB_NOMAP` when the node
+  has `no-map`.
+- Because our control DTB is valid, `board_fdt_blob_setup()` keeps the built-in
+  FDT ("Using built in FDT", returns `-EEXIST`). The runtime therefore reserves
+  **our** carveouts. The contract verifies our DTB covers every carveout ABL
+  reports on the captured map, which is what makes the model's assumption true.
+- `lmb_reserve_uboot_region()` also reserves the relocated U-Boot region with
+  `LMB_NOOVERWRITE` before any board allocation, consistent with the model
+  subtracting the relocation window.
+
+The reverted draft was also dangerous: re-reserving a region that already has
+`LMB_NOOVERWRITE`/`LMB_NOMAP` returns `-EEXIST` from `lmb_reserve()`
+(`lmb_overlap_checks()` only tolerates an overlap of `LMB_NONE` regions), and
+the draft mapped that to a fatal error, so it would have hung every chainload
+on hardware. QEMU could not catch it because the QEMU board has no
+`/reserved-memory` handling. Residual gap, left open: if ABL's live map ever
+gains a region our control DTB does not list, nothing reserves it at runtime.
 
 The patch rejects bad maps, makes reservations and every `env_set_hex` fatal,
-reserves every in-DRAM firmware carveout before allocating (failing closed when
-one cannot be reserved), captures `fdt_addr` separately, and adds a
-`board_check_relocation()` hook
+captures `fdt_addr` separately, and adds a `board_check_relocation()` hook
 (called after `reserve_stacks`, declared in `include/init.h`) that requires the
 window `[gd->start_addr_sp, gd->ram_top)` to sit inside one DRAM bank and avoid
 ABL's FDT and initrd. The weak default leaves other boards unchanged.
@@ -149,7 +167,7 @@ Re-checked the legitimate channels only. **No download, no execution.**
   QEMU chainload assertions.
 - `.github/workflows/build.yml` runs `tests/test-memory-contract.py` in the same
   step as the other tool-independent regressions.
-- `tests/phase4-regressions.py` gained three checks (8 tests total): every
+- `tests/phase4-regressions.py` gained four checks (9 tests total): every
   bootloader patch uses `a/`/`b/` headers that `git apply` accepts, patch 0004
   still contains its guards (`board_check_relocation`,
   `qcom_reserve_prevbl_regions`, `qcom_reserve_abl_carveouts`,
@@ -158,7 +176,8 @@ Re-checked the legitimate channels only. **No download, no execution.**
   enables storage, an environment store or fastboot. The effective config is
   re-checked post-build by `scripts/validate-chainload.sh`, which forbids MMC,
   UFS, SCSI, NVMe, USB storage, flash/update, network and hardware-write
-  options.
+  options. The fourth check pins the rejected carveout re-reservation out of
+  the patch, so it cannot be reintroduced by accident.
 
 ## Open blockers (unchanged)
 
