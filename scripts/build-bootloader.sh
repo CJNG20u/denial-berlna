@@ -19,7 +19,7 @@ ART="$OUT_DIR/artifacts"
 LOGS="$OUT_DIR/logs"
 mkdir -p "$ART" "$LOGS"
 targets=("${1:-all}")
-[[ "${targets[0]}" == all ]] && targets=(berlna qemu)
+[[ "${targets[0]}" == all ]] && targets=(berlna berlna-diag qemu)
 
 # U-Boot's default-env step pipes through `xxd -i`; use our shim if absent.
 command -v xxd >/dev/null || export PATH="$PATH:$REPO_ROOT/scripts/host-shims"
@@ -42,6 +42,8 @@ for p in "$REPO_ROOT"/bootloader/patches/*.patch; do
 	git -C "$UB_SRC" apply --check "$p" || die "patch does not apply: $p"
 	git -C "$UB_SRC" apply "$p"
 done
+# Repo-owned board helper (host-tested; copied next to board.c like the env).
+cp "$REPO_ROOT/bootloader/include/berlna_fb.h" "$UB_SRC/arch/arm/mach-snapdragon/berlna_fb.h"
 # No SCM suffix in the version string, so the build is reproducible.
 : > "$UB_SRC/.scmversion"
 
@@ -62,24 +64,31 @@ check_fragment() {
 	((bad == 0)) || { cat "$out"; die "U-Boot config fragment $frag not fully applied"; }
 }
 
-# build_variant <name> <defconfig> <fragment> <envfile> [EXT_DTB]
+# build_variant <name> <defconfig> <fragment> <envfile> [EXT_DTB] [EXTRA_FRAGMENT]
 build_variant() {
-	local name=$1 defconfig=$2 frag=$3 envfile=$4 ext_dtb=${5:-}
+	local name=$1 defconfig=$2 frag=$3 envfile=$4 ext_dtb=${5:-} extra_frag=${6:-}
 	local O="$OUT_DIR/uboot-$name" envname="denial-berlna-$name.env"
+	local frags=("$frag")
+	[[ -n "$extra_frag" ]] && frags+=("$extra_frag")
 	rm -rf "$O"; mkdir -p "$O"
 	cp "$envfile" "$UB_SRC/board/qualcomm/$envname"
 
-	log "[$name] configuring: $defconfig + $(basename "$frag")"
+	log "[$name] configuring: $defconfig + $(basename "$frag")${extra_frag:+ + $(basename "$extra_frag")}"
 	(
 		trap 'status=$?; if ((status)); then tail -40 "$LOGS/uboot-$name-config.log" >&3; fi' EXIT
 		"${UMAKE[@]}" O="$O" "$defconfig"
-		"$UB_SRC/scripts/kconfig/merge_config.sh" -m -O "$O" "$O/.config" "$frag"
+		"$UB_SRC/scripts/kconfig/merge_config.sh" -m -O "$O" "$O/.config" "${frags[@]}"
 		# Point the default environment at this variant's env file.
 		sed -i "s|^CONFIG_ENV_DEFAULT_ENV_TEXT_FILE=.*|CONFIG_ENV_DEFAULT_ENV_TEXT_FILE=\"board/qualcomm/$envname\"|" "$O/.config"
 		"${UMAKE[@]}" O="$O" olddefconfig
 	) 3>&2 > "$LOGS/uboot-$name-config.log" 2>&1
 
-	grep -v '^CONFIG_ENV_DEFAULT_ENV_TEXT_FILE=' "$frag" > "$O/fragment.check"
+	{
+		cat "$frag"
+		if [[ -n "$extra_frag" ]]; then
+			cat "$extra_frag"
+		fi
+	} | grep -v '^CONFIG_ENV_DEFAULT_ENV_TEXT_FILE=' > "$O/fragment.check"
 	check_fragment "$O/fragment.check" "$O/.config" "$LOGS/uboot-$name-config-mismatch.txt"
 
 	log "[$name] building (log: $LOGS/uboot-$name-build.log)"
@@ -91,27 +100,39 @@ build_variant() {
 }
 
 artifacts=()
+finish_berlna_variant() {
+	local name=$1
+	local O="$OUT_DIR/uboot-$name"
+	local nodtb total dtbsz off
+	# u-boot.bin = u-boot-nodtb.bin + (padding) + control DTB. The control DTB
+	# must be byte-identical to the kernel DTB we validated.
+	nodtb=$(stat -c %s "$O/u-boot-nodtb.bin")
+	total=$(stat -c %s "$O/u-boot.bin")
+	dtbsz=$(stat -c %s "$DTB")
+	off=$((total - dtbsz))
+	((off >= nodtb && off - nodtb < 8)) || die "[$name] unexpected u-boot.bin layout (nodtb=$nodtb total=$total dtb=$dtbsz)"
+	tail -c "$dtbsz" "$O/u-boot.bin" > "$O/control-check.dtb"
+	cmp -s "$O/control-check.dtb" "$DTB" || die "[$name] embedded control DTB differs from $DTB"
+	# ABL loads it as a Linux arm64 Image: header magic "ARM\x64" at 0x38.
+	[[ "$(dd if="$O/u-boot.bin" bs=1 skip=56 count=4 status=none | od -An -tx1 | tr -d ' ')" == 41524d64 ]] \
+		|| die "[$name] u-boot.bin lacks the arm64 Image header (LINUX_KERNEL_IMAGE_HEADER)"
+	cp "$O/u-boot.bin" "$ART/u-boot-$name.bin"
+	cp "$O/.config" "$ART/config-u-boot-$name"
+	artifacts+=("u-boot-$name.bin" "config-u-boot-$name")
+}
+
 for t in "${targets[@]}"; do
 	case "$t" in
 	berlna)
 		build_variant berlna qcom_defconfig "$REPO_ROOT/bootloader/configs/berlna.config" \
 			"$REPO_ROOT/bootloader/configs/denial-berlna.env" "$DTB"
-		O="$OUT_DIR/uboot-berlna"
-		# u-boot.bin = u-boot-nodtb.bin + (padding) + control DTB. The control DTB
-		# must be byte-identical to the kernel DTB we validated.
-		nodtb=$(stat -c %s "$O/u-boot-nodtb.bin")
-		total=$(stat -c %s "$O/u-boot.bin")
-		dtbsz=$(stat -c %s "$DTB")
-		off=$((total - dtbsz))
-		((off >= nodtb && off - nodtb < 8)) || die "unexpected u-boot.bin layout (nodtb=$nodtb total=$total dtb=$dtbsz)"
-		tail -c "$dtbsz" "$O/u-boot.bin" > "$O/control-check.dtb"
-		cmp -s "$O/control-check.dtb" "$DTB" || die "embedded control DTB differs from $DTB"
-		# ABL loads it as a Linux arm64 Image: header magic "ARM\x64" at 0x38.
-		[[ "$(dd if="$O/u-boot.bin" bs=1 skip=56 count=4 status=none | od -An -tx1 | tr -d ' ')" == 41524d64 ]] \
-			|| die "u-boot.bin lacks the arm64 Image header (LINUX_KERNEL_IMAGE_HEADER)"
-		cp "$O/u-boot.bin" "$ART/u-boot-berlna.bin"
-		cp "$O/.config" "$ART/config-u-boot-berlna"
-		artifacts+=(u-boot-berlna.bin config-u-boot-berlna)
+		finish_berlna_variant berlna
+		;;
+	berlna-diag)
+		build_variant berlna-diag qcom_defconfig "$REPO_ROOT/bootloader/configs/berlna.config" \
+			"$REPO_ROOT/bootloader/configs/denial-berlna-diag.env" "$DTB" \
+			"$REPO_ROOT/bootloader/configs/berlna-diag.config"
+		finish_berlna_variant berlna-diag
 		;;
 	qemu)
 		# Emulation variant: same patches, same berlna_boot script; generic
@@ -156,6 +177,7 @@ done
 	version=$(aarch64-linux-gnu-gcc --version)
 	printf 'cross_gcc=%s\n' "${version%%$'\n'*}"
 	echo "control_dtb=$DTB_NAME.dtb sha256=$(sha256sum "$DTB" | cut -d' ' -f1)"
+	echo "berlna_fb_header=$(sha256sum "$REPO_ROOT/bootloader/include/berlna_fb.h" | cut -d' ' -f1)"
 	echo "SOURCE_DATE_EPOCH=$SOURCE_DATE_EPOCH"
 	if [[ -f "$OUT_DIR/uboot-berlna/u-boot.bin" ]]; then
 		version=$(strings "$OUT_DIR/uboot-berlna/u-boot.bin" | awk '/^U-Boot 20/ && !found {print; found=1}')

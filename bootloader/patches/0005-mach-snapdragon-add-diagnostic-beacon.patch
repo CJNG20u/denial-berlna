@@ -1,0 +1,314 @@
+From f01b0da02323728d3079dfe89664966061aa614f Mon Sep 17 00:00:00 2001
+From: denial-berlna <denial-berlna@users.noreply.github.com>
+Date: Mon, 14 Dec 2026 11:54:57 -0500
+Subject: [PATCH] mach-snapdragon: add config-gated diagnostic beacon and
+ bounded USB console
+
+Under CONFIG_BERLNA_DIAG, write a solid stage pattern into the intersection of ABL's live splash_region and the control DTB splash carveout after proving the range is page-aligned, inside one DRAM bank, and disjoint from ABL's FDT, the ABL initrd, the control DTB and U-Boot's relocation window. Add a berlna_stage command for later boot stages and bound the USB ACM startup wait to 10 s so USB failure cannot block the chainload. Production builds keep the original code paths and line numbering.
+---
+ arch/arm/mach-snapdragon/board.c | 199 ++++++++++++++++++++++++++++++-
+ drivers/usb/gadget/f_acm.c       |  29 +++++
+ include/init.h                   |   6 +
+ 3 files changed, 233 insertions(+), 1 deletion(-)
+
+diff --git a/arch/arm/mach-snapdragon/board.c b/arch/arm/mach-snapdragon/board.c
+index 72ad6911..f373c3ce 100644
+--- a/arch/arm/mach-snapdragon/board.c
++++ b/arch/arm/mach-snapdragon/board.c
+@@ -597,7 +597,7 @@ int board_check_relocation(void)
+ 	int node, len;
+ 
+-	if (qcom_boot_source != QCOM_BOOT_SOURCE_ANDROID)
+-		return 0;
++	if (qcom_boot_source != QCOM_BOOT_SOURCE_ANDROID) {
++		return 0; } berlna_diag_early();
+ 
+ 	if (!fdt || fdt_check_header(fdt)) {
+ 		log_err("ABL FDT is missing or invalid before relocation\n");
+@@ -952,3 +952,200 @@ void enable_caches(void)
+ 	}
+ 	dcache_enable();
+ }
++
++#if IS_ENABLED(CONFIG_BERLNA_DIAG)
++#include <command.h>
++#include <cpu_func.h>
++#include <linux/string.h>
++#include <stdio.h>
++#include <vsprintf.h>
++#include "berlna_fb.h"
++
++static int berlna_diag_early_rc = -EAGAIN;
++
++/*
++ * Locate the unique enabled "splash*" node under /reserved-memory. Both our
++ * control DTB (splash@e1000000) and ABL's live FDT (splash_region) use a
++ * 2-address-cell / 2-size-cell reg tuple. Fail closed on anything else.
++ */
++static int berlna_fdt_splash(const void *fdt, u64 *base, u64 *size)
++{
++	const fdt32_t *p, *reg;
++	int rm, node, len, found = 0;
++
++	if (!fdt || fdt_check_header(fdt))
++		return -EINVAL;
++	rm = fdt_path_offset(fdt, "/reserved-memory");
++	if (rm < 0)
++		return -ENOENT;
++
++	p = fdt_getprop(fdt, rm, "#address-cells", &len);
++	if (!p || len != 4 || fdt32_to_cpu(*p) != 2)
++		return -EINVAL;
++	p = fdt_getprop(fdt, rm, "#size-cells", &len);
++	if (!p || len != 4 || fdt32_to_cpu(*p) != 2)
++		return -EINVAL;
++
++	fdt_for_each_subnode(node, fdt, rm) {
++		const char *name = fdt_get_name(fdt, node, NULL);
++
++		if (!name || strncmp(name, "splash", 6))
++			continue;
++		p = fdt_getprop(fdt, node, "status", &len);
++		if (p && len > 0 && strcmp((const char *)p, "okay") &&
++		    strcmp((const char *)p, "ok"))
++			continue;
++		reg = fdt_getprop(fdt, node, "reg", &len);
++		if (!reg || len != 16)
++			continue;
++		*base = ((u64)fdt32_to_cpu(reg[0]) << 32) |
++			fdt32_to_cpu(reg[1]);
++		*size = ((u64)fdt32_to_cpu(reg[2]) << 32) |
++			fdt32_to_cpu(reg[3]);
++		found++;
++	}
++
++	return found == 1 ? 0 : -ENOENT;
++}
++
++static int berlna_fdt_initrd(const void *fdt, u64 *start, u64 *end)
++{
++	const fdt32_t *p;
++	int node, len;
++	u64 s = 0, e = 0;
++
++	if (!fdt || fdt_check_header(fdt))
++		return -EINVAL;
++	node = fdt_path_offset(fdt, "/chosen");
++	if (node < 0)
++		return -ENOENT;
++
++	p = fdt_getprop(fdt, node, "linux,initrd-start", &len);
++	if (p && (len == 4 || len == 8))
++		s = len == 8 ? get_unaligned_be64(p) :
++			       get_unaligned_be32(p);
++	p = fdt_getprop(fdt, node, "linux,initrd-end", &len);
++	if (p && (len == 4 || len == 8))
++		e = len == 8 ? get_unaligned_be64(p) :
++			       get_unaligned_be32(p);
++	if (!s || e <= s)
++		return -ENOENT;
++	*start = s;
++	*end = e;
++	return 0;
++}
++
++/*
++ * Write one solid stage pattern into the intersection of ABL's live
++ * splash_region and our control DTB's splash carveout, after proving it is
++ * page-aligned, wholly inside one DRAM bank, and disjoint from ABL's FDT,
++ * the ABL initrd, our control DTB and U-Boot's relocation window.
++ */
++static int berlna_diag_beacon(unsigned int stage)
++{
++	const void *abl = (const void *)get_prev_bl_fdt_addr();
++	const void *ctrl = (const void *)gd->fdt_blob;
++	struct berlna_fb_range banks[CONFIG_NR_DRAM_BANKS];
++	struct berlna_fb_range avoid[4];
++	u64 ab, as, cb, cs, base, size, ib, ie, i, words;
++	u32 pattern;
++	u32 *p;
++	int bank_count = 0, avoid_count = 0;
++
++	switch (stage) {
++	case 1:
++		pattern = 0xffffffff;	/* white */
++		break;
++	case 2:
++		pattern = 0xff00ff00;	/* solid in RGB565/RGB888/BGRA */
++		break;
++	case 3:
++		pattern = 0xaaaaaaaa;	/* light gray */
++		break;
++	case 4:
++		pattern = 0x55555555;	/* dark gray */
++		break;
++	default:
++		return -EINVAL;
++	}
++
++	if (qcom_boot_source != QCOM_BOOT_SOURCE_ANDROID)
++		return -ENODEV;
++	if (!abl || fdt_check_header(abl) || !ctrl || fdt_check_header(ctrl))
++		return -EINVAL;
++	if (berlna_fdt_splash(abl, &ab, &as) ||
++	    berlna_fdt_splash(ctrl, &cb, &cs))
++		return -ENOENT;
++	if (!berlna_fb_intersect(ab, as, cb, cs, &base, &size))
++		return -ERANGE;
++	if (!size || (base & 0xfff) || (size & 0xfff) || (size & 3))
++		return -EINVAL;
++
++	for (i = 0; i < CONFIG_NR_DRAM_BANKS && prevbl_ddr_banks[i].size; i++) {
++		banks[bank_count].base = prevbl_ddr_banks[i].start;
++		banks[bank_count].size = prevbl_ddr_banks[i].size;
++		bank_count++;
++	}
++	avoid[avoid_count].base = (u64)(uintptr_t)abl;
++	avoid[avoid_count++].size = fdt_totalsize(abl);
++	avoid[avoid_count].base = (u64)(uintptr_t)ctrl;
++	avoid[avoid_count++].size = fdt_totalsize(ctrl);
++	if (!berlna_fdt_initrd(abl, &ib, &ie)) {
++		avoid[avoid_count].base = ib;
++		avoid[avoid_count++].size = ie - ib;
++	}
++	if (gd->ram_top <= gd->start_addr_sp)
++		return -EINVAL;
++	avoid[avoid_count].base = gd->start_addr_sp;
++	avoid[avoid_count++].size = gd->ram_top - gd->start_addr_sp;
++
++	if (!berlna_fb_range_ok(base, size, banks, bank_count, avoid,
++				avoid_count))
++		return -EPERM;
++
++	p = (u32 *)(uintptr_t)base;
++	words = size / sizeof(*p);
++	for (i = 0; i < words; i++)
++		p[i] = pattern;
++	flush_dcache_range((unsigned long)base,
++			   (unsigned long)(base + size));
++
++	return 0;
++}
++
++int berlna_diag_early(void)
++{
++	int ret = berlna_diag_beacon(1);
++
++	berlna_diag_early_rc = ret;
++	if (ret)
++		log_err("BERLNA-DIAG: stage 1 beacon skipped: %d\n", ret);
++	return ret;
++}
++
++static int do_berlna_stage(struct cmd_tbl *cmdtp, int flag, int argc,
++			   char *const argv[])
++{
++	unsigned long stage;
++	int ret;
++
++	if (argc != 2)
++		return CMD_RET_USAGE;
++	stage = simple_strtoul(argv[1], NULL, 0);
++	if (stage == 2)
++		printf("BERLNA-DIAG: stage 1 rc=%d\n", berlna_diag_early_rc);
++	ret = berlna_diag_beacon(stage);
++	if (ret)
++		printf("BERLNA-DIAG: stage %lu beacon skipped: %d\n", stage, ret);
++	else
++		printf("BERLNA-DIAG: stage %lu beacon written\n", stage);
++	/* A missing beacon must never stop the chainload. */
++	return CMD_RET_SUCCESS;
++}
++
++U_BOOT_CMD(
++	berlna_stage, 2, 0, do_berlna_stage,
++	"write denial-berlna diagnostic framebuffer stage beacon",
++	"stage"
++);
++#endif
+diff --git a/drivers/usb/gadget/f_acm.c b/drivers/usb/gadget/f_acm.c
+index b6c11d97..1a8b3efa 100644
+--- a/drivers/usb/gadget/f_acm.c
++++ b/drivers/usb/gadget/f_acm.c
+@@ -651,12 +651,41 @@ static int acm_stdio_start(struct stdio_dev *dev)
+ 	else
+ 		return -ENODEV;
+ 
++#if IS_ENABLED(CONFIG_BERLNA_DIAG)
++	{
++		extern unsigned long get_timer(unsigned long base);
++		static bool usbacm_diag_unavailable;
++		ulong start;
++
++		if (usbacm_diag_unavailable) {
++			g_dnl_unregister();
++			g_dnl_clear_detach();
++			dev->priv = NULL;
++			return -ETIMEDOUT;
++		}
++		start = get_timer(0);
++		while (!acm_connected(dev)) {
++			if (get_timer(start) > 10000) {
++				pr_err("usbacm: host did not connect within 10 s\n");
++				g_dnl_unregister();
++				g_dnl_clear_detach();
++				dev->priv = NULL;
++				usbacm_diag_unavailable = true;
++				return -ETIMEDOUT;
++			}
++			if (ctrlc())
++				return -ECANCELED;
++			schedule();
++		}
++	}
++#else
+ 	while (!acm_connected(dev)) {
+ 		if (ctrlc())
+ 			return -ECANCELED;
+ 
+ 		schedule();
+ 	}
++#endif
+ 
+ 	return 0;
+ }
+diff --git a/include/init.h b/include/init.h
+index ad49a03b..2bca9a6c 100644
+--- a/include/init.h
++++ b/include/init.h
+@@ -424,6 +424,12 @@ struct cmd_tbl;
+ 
+ int do_bdinfo(struct cmd_tbl *cmdtp, int flag, int argc, char *const argv[]);
+ 
++#ifdef CONFIG_BERLNA_DIAG
++int berlna_diag_early(void);
++#else
++static inline int berlna_diag_early(void) { return 0; }
++#endif
++
+ #endif	/* __ASSEMBLY__ */
+ /* Put only stuff here that the assembler can digest */
+ 
+-- 
+2.56.0
+
+diff --git a/arch/arm/mach-snapdragon/Kconfig b/arch/arm/mach-snapdragon/Kconfig
+index d3de8693..be1d2e4b 100644
+--- a/arch/arm/mach-snapdragon/Kconfig
++++ b/arch/arm/mach-snapdragon/Kconfig
+@@ -42,4 +42,15 @@ config SYS_CONFIG_NAME
+ 	  Based on this option include/configs/<CONFIG_SYS_CONFIG_NAME>.h header
+ 	  will be used for board configuration.
+ 
++config BERLNA_DIAG
++	bool "Enable denial-berlna early diagnostic beacon"
++	depends on ARCH_SNAPDRAGON
++	help
++	  Enable the host-tested, config-gated diagnostic helpers used only by
++	  the denial-berlna diagnostic image: an early framebuffer stage beacon
++	  written only into the validated ABL/control-DTB splash intersection,
++	  a berlna_stage command for later bootcmd stages, and a bounded wait
++	  for the USB ACM console so a USB failure cannot block other output.
++	  Production builds leave this disabled.
++
+ endif

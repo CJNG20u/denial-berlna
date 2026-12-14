@@ -89,36 +89,121 @@ Commands run on the host (no device):
   `console=0xae040000+0x40000`, `pmsg=0xae080000+0x40000`, and all ramoops
   fields match our DTB.
 
-The previous diagnostic image `ed6300fd…bbba` and its private log path are
-unchanged. No new diagnostic image has been built in this checkpoint.
+The previous production image `ed6300fd…bbba` and its private log path are
+unchanged.
 
-## Phase 5E next steps (host-side)
+## Checkpoint 3 — diagnostic beacon variant and new private image
 
-1. **Config-gated diagnostic U-Boot variant** (separate from the production
-   chainload artifact): early framebuffer stage beacon with compile-time and
-   runtime bounds/cache checks, guarded so an unverified splash format/stride
-   cannot cause arbitrary writes; early `usbacm` console with failure ordering
-   that keeps serial fallback; stage markers before/after relocation, `abl_fit`,
-   `imxtract` and `booti`.
-2. **Framebuffer safety validation**: derive/confirm splash base, size,
-   ownership, cacheability and overlap against the ABL FDT/initrd/relocation
-   window; disable the beacon if any check fails.
-3. **Early USB diagnostics**: fix or avoid unverified RPMh/USB dependencies
-   without weakening safety; USB failure must not stop other diagnostics.
-4. **Private diagnostic image**: build, hash, reproduce and audit it; keep it
-   outside the repository and keep production artifacts unchanged.
-5. **Tests**: add negative tests for framebuffer bounds/overlap and beacon
-   validation, update structural/QEMU checks, run the full host test suite.
-6. **Owner runbook and reports**: document logger + host USB monitoring, the
-   read-only pstore checks after the boot, and expected milestones.
-7. **Stop** for independent review and explicit owner authorization. Do not
-   execute any device command or boot.
+### U-Boot changes (patch 0005)
+
+- Added `config BERLNA_DIAG` (`arch/arm/mach-snapdragon/Kconfig`), disabled in
+  production.
+- `arch/arm/mach-snapdragon/board.c`: config-gated early beacon
+  (`berlna_diag_early`, called before the relocation guards) and a
+  `berlna_stage <1..4>` command. The beacon writes a solid stage pattern into
+  the intersection of ABL's live `/reserved-memory/splash_region` and our
+  control DTB's `/reserved-memory/splash@e1000000`, but only after checking:
+  both `/reserved-memory` nodes are 2-address/2-size cells and each has exactly
+  one enabled `splash*` node; the intersection is non-empty, page-aligned and
+  4-byte aligned; it lies wholly inside one ABL-reported DRAM bank; and it is
+  disjoint from ABL's FDT, the ABL initrd, the control DTB and U-Boot's
+  `[start_addr_sp, ram_top)` window. It then fills the region and flushes the
+  data cache. Any failed check skips the beacon and never fails the boot; the
+  command prints the error and returns success so the chainload continues.
+- `bootloader/include/berlna_fb.h`: pure range-intersection/validation helpers,
+  copied next to `board.c` by the build script. `tests/test-berlna-fb.py`
+  compiles and runs the same helpers on the host against the stock splash and
+  negative bounds/overlap cases.
+- `drivers/usb/gadget/f_acm.c`: under `CONFIG_BERLNA_DIAG`, the USB ACM console
+  start waits at most 10 s for the host to connect. On timeout it unregisters
+  and returns `-ETIMEDOUT`, so `iomux_doenv` keeps serial and the chainload
+  continues. A static flag prevents repeated waits. In production the original
+  loop is compiled unchanged.
+- `include/init.h`: `berlna_diag_early` prototype in the diagnostic build and an
+  empty inline in production.
+- Line-number preservation: diagnostic code is appended at the end of
+  `board.c`; the only in-place change is a same-line call in
+  `board_check_relocation`; `f_acm.c` keeps the original loop in its `#else`
+  branch after all line-number-sensitive log sites. Verified: the production
+  `u-boot-berlna.bin` SHA-256 remains
+  `ee646469ad4d5aacd19379e0ae41c429384d65c9779f3e4fea40a363d08c7186`.
+
+### USB/RPMh and regulator scope
+
+- The USB2 PHY's `qcom,sc7280-rpmh-clk` provider is matched by the existing
+  `clk-stub.c` driver (`CONFIG_CLK_STUB=y` in both builds); `clock-sc7280.c`
+  remains GCC-only and the PHY driver does not request clocks. The USB glue uses
+  the GCC USB clocks/resets/GDSC already present in `clock-sc7280.c`.
+- No unverified regulator, PMIC, eFuse or PHY register write was added. The
+  PHY driver still relies on the supplies ABL left enabled; a USB failure now
+  falls back to serial and cannot block the beacons, chainload or pstore.
+
+### Diagnostic build and image
+
+- `scripts/build-bootloader.sh` builds `berlna`, `berlna-diag` (base
+  `berlna.config` + `berlna-diag.config` + `denial-berlna-diag.env`) and `qemu`.
+  The diagnostic config enables `CONFIG_BERLNA_DIAG=y`, keeps
+  `CONFIG_CLK_STUB=y` and the same forbidden-option policy, and adds only the
+  `berlna_stage` command (production command table has no `berlna_stage` and no
+  beacon strings).
+- `scripts/package-chainload.sh --i-understand-this-is-unsafe-diag` produced
+  `$OUT_DIR/UNSAFE-chainload-diag/chainload-diag-UNSAFE.img` (private, outside
+  the repository) without touching `UNSAFE-chainload`:
+  - diagnostic image SHA-256:
+    `9bf87b079063f9aea9290a6adb7ca147ed69fb3121a7b526b29920d15a27005e`
+    (19,456,000 bytes);
+  - payload FIT: `6d10bfa10a1ae99f1b300f5591d7d3774947732af6661ac4e4bf297c298df498`,
+    byte-identical to the validated production payload FIT;
+  - diagnostic U-Boot:
+    `289dc0f8767e6d1950d93ae83f370c1a8d6bf741e5d60b7b940ac335ae385026`;
+  - preserved production image `ed6300fd…bbba` unchanged.
+  - Re-running the packaging produced the identical diagnostic image hash
+    (reproducible).
+- The diagnostic env switches `stdout` to `serial,usbacm` at the start of
+  `berlna_diag_boot`, calls `berlna_stage` 2/3/4 around the chainload, and logs
+  `BERLNA-UBOOT: stage=...` plus the early-stage result. It replays
+  `berlna_stage 2` after the USB console setup so the host sees the early
+  `stage 1 rc` and stage 2 result even though the first stage 2 ran before USB.
+  Stage patterns: 1 white (`0xffffffff`), 2 green (`0xff00ff00`), 3 light gray
+  (`0xaaaaaaaa`), 4 dark gray (`0x55555555`).
+- Runbook: `docs/first-boot-runbook.md` now pins `9bf87b07…005e` as the
+  **unreviewed** diagnostic image, documents the beacon stages, requires both
+  the USB ACM logger and a host kernel USB log (`journalctl -k -f`), and adds
+  the owner-approved read-only root pstore/ramoops check (OP-5).
+  `docs/first-boot-checklist.md` records the Phase 5E host-side status.
+
+### Host validation results
+
+- `scripts/build-bootloader.sh` — **0 warnings**; production binary hash
+  unchanged; diagnostic binary built.
+- `python3 -I -B tests/test-berlna-fb.py -v` — **PASS** (stock splash, bank
+  containment, overlap/overflow negative cases).
+- `scripts/validate-chainload.sh` — **PASS**:
+  - production config/command/env/binary/boot-image checks unchanged (no
+    `berlna_stage`, no beacon code);
+  - diagnostic config/command/env/binary/boot-image checks pass;
+  - diagnostic payload FIT identical to production;
+  - memory contract tests pass;
+  - QEMU chainload PASS (good, ablfdt, wrongdesc, badhash, truncated).
+- `python3 -I -B tests/test-ramoops.py -v` — **7/7 PASS**.
+- `tests/check-dtb.sh` and `tests/check-dtb-regressions.sh` — **PASS**.
+- `tests/phase4-regressions.py` — **PASS** when run with the repo tool PATH.
+
+## Remaining before any device action
+
+1. Independent kernel/safety review of patch 0005, the new custom command, the
+   framebuffer range checks and the 10 s USB wait.
+2. Fresh written owner approval for OP-1/OP-2/OP-3/OP-4/OP-5 against the exact
+   diagnostic image hash `9bf87b07…005e`.
+3. Recovery readiness remains **NO-GO** (no blankflash; exact installed stock
+   boot missing; HAB trust offline unverified; one-way 17-12 upgrade).
 
 ## GO / NO-GO
 
 | Gate | Status |
 |---|---|
 | Host-side ramoops/DT verification and report correction | **GO** (local checks pass; CI run to be recorded after push) |
-| New diagnostic beacon/USB image | **NOT BUILT YET** (host-side work pending) |
+| Diagnostic beacon/U-Boot variant and host validation | **GO** (local checks pass; 0 warnings; production binary unchanged) |
+| New diagnostic image | **BUILT** (`9bf87b07…005e`); **UNREVIEWED / NOT AUTHORIZED** |
 | Physical boot / any device operation | **NO-GO** pending independent review and fresh owner approval |
 | Recovery readiness | **NO-GO** (no blankflash; exact installed stock boot missing; HAB trust offline unverified; one-way 17-12 upgrade) |

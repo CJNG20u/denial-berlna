@@ -12,6 +12,9 @@
 #       Emulation payload for tests/qemu-chainload.sh (QEMU virt DTB).
 #   scripts/package-chainload.sh --i-understand-this-is-unsafe
 #       berlna boot image. UNREVIEWED; NOT approved for fastboot boot.
+#   scripts/package-chainload.sh --i-understand-this-is-unsafe-diag
+#       Diagnostic-beacon variant in UNSAFE-chainload-diag/. Also UNREVIEWED
+#       and NOT approved for fastboot boot.
 #
 # ┌──────────────────────────────────────────────────────────────────────────┐
 # │ The berlna output is for HOST-SIDE INSPECTION ONLY. Running it on the    │
@@ -35,6 +38,10 @@ MKIMAGE="$OUT_DIR/uboot-berlna/tools/mkimage"
 FIT_DESC="denial-berlna chainload payload v1"
 grep -qxF "berlna_desc=$FIT_DESC" "$REPO_ROOT/bootloader/configs/denial-berlna.env" \
 	|| die "FIT description out of sync with bootloader/configs/denial-berlna.env"
+if [[ "$MODE" == "--i-understand-this-is-unsafe-diag" ]]; then
+	grep -qxF "berlna_desc=$FIT_DESC" "$REPO_ROOT/bootloader/configs/denial-berlna-diag.env" \
+		|| die "FIT description out of sync with bootloader/configs/denial-berlna-diag.env"
+fi
 
 # make_fit <dtb> <out.itb>: kernel Image.gz + DTB + initramfs, SHA-256 per image.
 make_fit() (
@@ -113,7 +120,8 @@ done
 case "$MODE" in
 	--qemu-test) cfg="$OUT_DIR/uboot-qemu/.config" ;;
 	--i-understand-this-is-unsafe) cfg="$ART/config-u-boot-berlna" ;;
-	*) die "usage: $0 --qemu-test | --i-understand-this-is-unsafe" ;;
+	--i-understand-this-is-unsafe-diag) cfg="$ART/config-u-boot-berlna-diag" ;;
+	*) die "usage: $0 --qemu-test | --i-understand-this-is-unsafe | --i-understand-this-is-unsafe-diag" ;;
 esac
 ximg_limit=$(sed -n 's/^CONFIG_SYS_XIMG_LEN=//p' "$cfg")
 [[ "$ximg_limit" =~ ^0x[0-9a-fA-F]+$ ]] || die "invalid U-Boot extraction limit"
@@ -202,11 +210,23 @@ for offset in range(0, size, 32):
 	log "emulation payload ready in $PKG"
 	;;
 
---i-understand-this-is-unsafe)
+--i-understand-this-is-unsafe|--i-understand-this-is-unsafe-diag)
+	if [[ "$MODE" == *-diag ]]; then
+		UBIN="$ART/u-boot-berlna-diag.bin"
+		PKG="$OUT_DIR/UNSAFE-chainload-diag"
+		IMG_NAME="chainload-diag-UNSAFE.img"
+		BUILD_TARGET="berlna-diag"
+		VARIANT="diagnostic beacon"
+	else
+		UBIN="$ART/u-boot-berlna.bin"
+		PKG="$OUT_DIR/UNSAFE-chainload"
+		IMG_NAME="chainload-boot-UNSAFE.img"
+		BUILD_TARGET="berlna"
+		VARIANT="production chainload"
+	fi
 	check_bootimg_tools
-	PKG="$OUT_DIR/UNSAFE-chainload"
 	rm -rf "$PKG"; mkdir -p "$PKG"
-	[[ -f "$ART/u-boot-berlna.bin" ]] || die "run scripts/build-bootloader.sh berlna first"
+	[[ -f "$UBIN" ]] || die "run scripts/build-bootloader.sh $BUILD_TARGET first"
 
 	# Payload DTB: the validated kernel DTB plus the kernel command line in
 	# /chosen/bootargs (U-Boot's "bootargs" is unset, so this is kept).
@@ -221,28 +241,28 @@ for offset in range(0, size, 32):
 	# BOARD_BOOT_HEADER_VERSION 3, pagesize 4096, base 0). os_version and
 	# patch level mirror the installed stock build (13, 2024-05).
 	run_bootimg_tool mkbootimg --header_version 3 --pagesize 4096 --base 0x00000000 \
-		--kernel "$ART/u-boot-berlna.bin" \
+		--kernel "$UBIN" \
 		--ramdisk "$PKG/payload.itb" \
 		--cmdline "" \
 		--os_version 13.0.0 --os_patch_level 2024-05 \
-		-o "$PKG/chainload-boot-UNSAFE.img"
+		-o "$PKG/$IMG_NAME"
 
-	python3 -I -S "$REPO_ROOT/tests/check-bootimg-v3.py" boot "$PKG/chainload-boot-UNSAFE.img" \
-		"$ART/u-boot-berlna.bin" "$PKG/payload.itb"
+	python3 -I -S "$REPO_ROOT/tests/check-bootimg-v3.py" boot "$PKG/$IMG_NAME" \
+		"$UBIN" "$PKG/payload.itb"
 	rm -rf "$PKG/unpack"
-	run_bootimg_tool unpack_bootimg --boot_img "$PKG/chainload-boot-UNSAFE.img" --out "$PKG/unpack" > "$PKG/unpack.txt"
+	run_bootimg_tool unpack_bootimg --boot_img "$PKG/$IMG_NAME" --out "$PKG/unpack" > "$PKG/unpack.txt"
 	grep -q 'boot image header version: 3' "$PKG/unpack.txt" || die "boot image header is not v3"
-	cmp -s "$PKG/unpack/kernel" "$ART/u-boot-berlna.bin" || die "kernel (U-Boot) round-trip mismatch"
+	cmp -s "$PKG/unpack/kernel" "$UBIN" || die "kernel (U-Boot) round-trip mismatch"
 	cmp -s "$PKG/unpack/ramdisk" "$PKG/payload.itb" || die "ramdisk (FIT) round-trip mismatch"
 
-	cat > "$PKG/DO-NOT-FLASH.txt" <<-'EOF'
+	cat > "$PKG/DO-NOT-FLASH.txt" <<-EOF
 	UNSAFE / UNREVIEWED host-side packaging output from denial-berlna.
-	chainload-boot-UNSAFE.img = U-Boot (kernel slot) + FIT payload (ramdisk slot).
+	$IMG_NAME ($VARIANT) = U-Boot (kernel slot) + FIT payload (ramdisk slot).
 	Never flash it. Do not pass it to fastboot boot until it has been
 	independently reviewed AND the owner has explicitly approved that single
 	operation. Recovery prerequisites: docs/recovery-plan.md.
 	EOF
-	(cd "$PKG" && sha256sum chainload-boot-UNSAFE.img payload.itb "$DTB_NAME-payload.dtb" > SHA256SUMS)
+	(cd "$PKG" && sha256sum "$IMG_NAME" payload.itb "$DTB_NAME-payload.dtb" > SHA256SUMS)
 	log "packaged (UNSAFE, inspection only):"; (cd "$PKG" && ls -l ./*.img ./*.itb && cat SHA256SUMS) >&2
 	;;
 esac
