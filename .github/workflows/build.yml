@@ -34,6 +34,10 @@ jobs:
 
       - name: Install host tools
         run: |
+          # The runner image ships a Microsoft apt repo that has returned 403
+          # ("no longer signed") and blocks apt-get update. Nothing here needs
+          # it, so drop it before refreshing the package lists.
+          sudo find /etc/apt/sources.list.d -maxdepth 1 -name '*microsoft*' -delete
           sudo apt-get update -q
           sudo apt-get install -y -q --no-install-recommends \
             clang lld llvm bc bison flex libssl-dev libelf-dev cpio \
