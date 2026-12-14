@@ -104,6 +104,13 @@ one cannot be reserved), captures `fdt_addr` separately, and adds a
 window `[gd->start_addr_sp, gd->ram_top)` to sit inside one DRAM bank and avoid
 ABL's FDT and initrd. The weak default leaves other boards unchanged.
 
+**Header parity (Verified).** The retained unmodified stock image is slot B
+(`boot_b.img`, captured read-only); slot A is Magisk-patched. Stock and our
+chainload image agree on magic, header version 3, page size 4096, header size
+1580, an empty cmdline, and kernel `Image` `text_offset=0x80000`,
+`flags=0xa`, magic `0x644d5241`. Parity is necessary, not sufficient: ABL
+acceptance remains open as P6.
+
 **Checked and refuted:** `abl_fit` re-reserves the ABL initrd range that patch
 0002 already reserved. LMB merges overlapping `LMB_NONE` reservations
 (`lmb_overlap_checks()` allows a same-flag overlap and `lmb_add_region_flags()`

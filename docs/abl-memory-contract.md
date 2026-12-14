@@ -59,6 +59,25 @@ and the relocated DTB handed to Linux at `0xb96dd000` (top of bank 0, below the
 ABL initrd). These are **model** addresses, not observed ones; the runtime
 guard below is what protects hardware.
 
+## Header parity with the retained stock image
+
+The only unmodified stock `boot` retained is slot B, captured read-only in
+Phase 3.6 (`../denial-berlna-out/device-backup/images/boot_b.img`, private).
+Slot A is Magisk-patched, so it is not a clean reference.
+
+| Field | Stock slot-B `boot` | Our chainload `boot` |
+|---|---|---|
+| magic / header version | `ANDROID!`, 3 | `ANDROID!`, 3 |
+| page size / header size | 4096 / 1580 | 4096 / 1580 |
+| kernel `Image` `text_offset` | `0x80000` | `0x80000` |
+| kernel `Image` `flags` | `0xa` | `0xa` |
+| kernel `Image` magic | `0x644d5241` | `0x644d5241` |
+| cmdline | empty (bootargs live in the DT) | empty |
+
+**Verified** by reading the captured header and both Image headers. This is
+parity of the fields ABL could plausibly inspect; it is **not** evidence that
+ABL accepts the image, which stays open as P6.
+
 ## Contract rules
 
 The verifier (`scripts/firmware/memory_contract.py`) rejects a layout when any
