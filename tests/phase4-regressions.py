@@ -159,6 +159,7 @@ class RegressionTests(unittest.TestCase):
                  "0004-mach-snapdragon-fail-closed-memory-map-and-relocation.patch")
         text = patch.read_text()
         for fragment in ("board_check_relocation", "qcom_reserve_prevbl_regions",
+                         "qcom_reserve_abl_carveouts", "qcom_range_in_dram",
                          "return -ENOMEM", "common/board_f.c",
                          "include/init.h"):
             with self.subTest(fragment=fragment):

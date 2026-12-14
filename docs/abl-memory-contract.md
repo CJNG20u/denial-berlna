@@ -116,6 +116,12 @@ Static modeling is not enough for facts that only exist on the phone. Patch
 - **Fail-closed reservations.** Failure to reserve the ABL FDT or initrd is now
   fatal. The old code logged and continued, which could let a later copy
   overwrite the payload.
+- **Firmware carveouts reserved at runtime.** `qcom_reserve_abl_carveouts()`
+  reserves every fixed `/reserved-memory` region that lies inside a DRAM bank
+  before any load address is allocated, and fails if one cannot be reserved.
+  Without it the runtime allocator would not know about modem, TrustZone,
+  hypervisor or splash memory, while the host model already excludes them, so
+  the two could disagree. Regions outside DRAM are logged, not ignored.
 - **No stale load addresses.** Every LMB allocation and `env_set_hex` result in
   `board_late_init()` is checked; a failure returns before an unallocated
   address can be published. The FDT fallback copy now uses the `fdt_addr_r`
@@ -127,7 +133,7 @@ Static modeling is not enough for facts that only exist on the phone. Patch
   unchanged; it only acts when U-Boot was chainloaded from Android ABL.
 
 These guards turn the one offline unknown (the ABL FDT address) into a
-`GUARDED` result. They do not prove ABL will accept the image, that the phone's
+`GUARDED` result, and make the runtime allocator as conservative as the model. They do not prove ABL will accept the image, that the phone's
 watchdog recovers a hang, or that the USB transport enumerates.
 
 ## Running the verifier

@@ -86,12 +86,24 @@ Confirmed defects it fixes:
 4. Relocation happens in `board_init_f()`, **before** `board_late_init()`
    reserves the ABL regions, so an overlapping window was already corrupt by
    the time any reservation ran.
+5. LMB knew nothing about `/reserved-memory`. `boot_late_init()` could hand out
+   a load address on top of a modem, TrustZone, hypervisor or splash carveout,
+   while the host model already excluded those regions. The runtime was less
+   conservative than the contract.
 
 The patch rejects bad maps, makes reservations and every `env_set_hex` fatal,
-captures `fdt_addr` separately, and adds a `board_check_relocation()` hook
+reserves every in-DRAM firmware carveout before allocating (failing closed when
+one cannot be reserved), captures `fdt_addr` separately, and adds a
+`board_check_relocation()` hook
 (called after `reserve_stacks`, declared in `include/init.h`) that requires the
 window `[gd->start_addr_sp, gd->ram_top)` to sit inside one DRAM bank and avoid
 ABL's FDT and initrd. The weak default leaves other boards unchanged.
+
+**Checked and refuted:** `abl_fit` re-reserves the ABL initrd range that patch
+0002 already reserved. LMB merges overlapping `LMB_NONE` reservations
+(`lmb_overlap_checks()` allows a same-flag overlap and `lmb_add_region_flags()`
+coalesces it), so this is not an `-EEXIST` failure. The comment in `abl_fit` is
+accurate and no change was made.
 
 Verified: patches 0001–0004 apply cleanly to
 `5508406582f6f7120dce0c4b3059819a41788db2`; `scripts/build-bootloader.sh` builds
