@@ -23,7 +23,9 @@ echo "$BB_SHA  $BB_TAR" | sha256sum -c --quiet - || die "BusyBox tarball checksu
 # Applets removed from the BusyBox defconfig. Changing this list forces a rebuild.
 #  - storage/flash/RTC writers: never needed in a diagnostic shell
 #  - network daemons that give shells or file transfer: no network shell
-BB_DROP='HWCLOCK|FSCK|MKFS[A-Z0-9_]*|MKE2FS|MKDOSFS|FDISK|FLASH[A-Z_]*|NANDWRITE|NANDDUMP|UBI[A-Z_]*|BLKDISCARD|SWAPON|SWAPOFF|MKSWAP|TELNETD|FTPD|TFTPD|INETD|RDATE|NTPD'
+#  - dd/devmem/devkmem: with a root shell these are the easiest ways to
+#    write raw device memory
+BB_DROP='HWCLOCK|FSCK|MKFS[A-Z0-9_]*|MKE2FS|MKDOSFS|FDISK|FLASH[A-Z_]*|NANDWRITE|NANDDUMP|UBI[A-Z_]*|BLKDISCARD|SWAPON|SWAPOFF|MKSWAP|TELNETD|FTPD|TFTPD|INETD|RDATE|NTPD|DD|DEVMEM|DEVKMEM'
 BB_POLICY=$(printf '%s\n' "$BB_SHA" "$BB_DROP" "$CROSS_COMPILE" "$(command -v "${CROSS_COMPILE}gcc")" | sha256sum | cut -c1-16)
 if [[ ! -x "$BB_BUILD/busybox" ]] || [[ "$(cat "$BB_BUILD/.denial-policy" 2>/dev/null)" != "$BB_POLICY" ]]; then
 	log "building $BB_VER (static, ${CROSS_COMPILE%-})"

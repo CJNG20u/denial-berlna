@@ -67,7 +67,7 @@ grep -q 'poweroff -f' "$TMP/init" && grep -B3 'poweroff -f' "$TMP/init" | grep Q
 	&& ok "poweroff only reachable in QEMU test mode" || bad "unguarded poweroff"
 
 # Dangerous applets must be absent
-for a in mkfs.ext2 mke2fs mkfs.vfat mkdosfs fdisk flash_eraseall flashcp nandwrite blkdiscard mkswap hwclock telnetd ftpd tftpd inetd rdate ntpd; do
+for a in mkfs.ext2 mke2fs mkfs.vfat mkdosfs fdisk flash_eraseall flashcp nandwrite blkdiscard mkswap hwclock telnetd ftpd tftpd inetd rdate ntpd dd devmem; do
 	for dir in sbin bin usr/sbin usr/bin; do
 		if [[ -e "$TMP/$dir/$a" || -L "$TMP/$dir/$a" ]]; then
 			bad "applet $a present in /$dir"

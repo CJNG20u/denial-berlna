@@ -22,6 +22,14 @@ if [[ -d "$TOOLS_PREFIX/usr/bin" ]]; then
 	export LD_LIBRARY_PATH="${LD_LIBRARY_PATH:+$LD_LIBRARY_PATH:}$DENIAL_TOOLS_LIBDIR"
 fi
 DTB_NAME="sm7325-motorola-berlna"
+# Kernel command line carried in the payload DTB (/chosen/bootargs). Defined
+# once so packaging and validation cannot drift apart.
+#  rdinit=/init           diagnostic initramfs
+#  clk/pd_ignore_unused   do not switch off what ABL left running
+#  panic=30               a panic reboots after 30 s (back to stock boot)
+#  panic_on_oops=1        an oops is fatal too, instead of a half-dead kernel
+#  loglevel=8, initcall_debug   ramoops keeps the last initcall before a hang
+BERLNA_CMDLINE="rdinit=/init loglevel=8 printk.devkmsg=on clk_ignore_unused pd_ignore_unused panic=30 panic_on_oops=1 initcall_debug"
 
 # Reproducibility knobs
 export SOURCE_DATE_EPOCH="${SOURCE_DATE_EPOCH:-1765584000}"   # 2025-12-13T00:00:00Z

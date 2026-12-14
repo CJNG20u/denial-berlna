@@ -163,8 +163,7 @@ PYTHON
 	done
 	cp "$PKG/$DTB_NAME-payload.dtb" "$U/reverted.dtb"
 	bootargs=$(fdtget -t s "$U/reverted.dtb" /chosen bootargs)
-	[[ "$bootargs" == 'rdinit=/init loglevel=7 printk.devkmsg=on clk_ignore_unused pd_ignore_unused panic=30' ]] \
-		|| bad "unexpected payload bootargs"
+	[[ "$bootargs" == "$BERLNA_CMDLINE" ]] || bad "unexpected payload bootargs"
 	fdtput -d "$U/reverted.dtb" /chosen bootargs
 	dtc -q -s -I dtb -O dts -o "$U/original.dts" "$DTB"
 	dtc -q -s -I dtb -O dts -o "$U/reverted.dts" "$U/reverted.dtb"

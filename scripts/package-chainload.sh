@@ -211,10 +211,8 @@ for offset in range(0, size, 32):
 	# Payload DTB: the validated kernel DTB plus the kernel command line in
 	# /chosen/bootargs (U-Boot's "bootargs" is unset, so this is kept).
 	# No qcom,msm-id/board-id: ABL never sees this DTB.
-	#  rdinit=/init           diagnostic initramfs
-	#  clk/pd_ignore_unused   do not switch off what ABL left running
-	#  panic=30               a kernel panic reboots after 30 s (back to stock boot)
-	CMDLINE="rdinit=/init loglevel=7 printk.devkmsg=on clk_ignore_unused pd_ignore_unused panic=30"
+	# The command line is defined once in scripts/lib.sh (BERLNA_CMDLINE).
+	CMDLINE="$BERLNA_CMDLINE"
 	cp "$ART/$DTB_NAME.dtb" "$PKG/$DTB_NAME-payload.dtb"
 	fdtput -t s "$PKG/$DTB_NAME-payload.dtb" /chosen bootargs "$CMDLINE"
 	make_fit "$PKG/$DTB_NAME-payload.dtb" "$PKG/payload.itb"
