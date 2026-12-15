@@ -1,0 +1,8 @@
+# Motorola edge 2021 (XT2141), proposed by the denial-berlna port.
+name='Motorola edge 2021'
+vendor=qcom
+soc=sm7325
+# The bootloader takes a version 3 boot image with vendor_boot and has no
+# init_boot. devices/boot has no version 3 writer yet (android-gki asserts
+# version 4); denial-berlna boots through its own reviewed chain instead.
+boot=android-v3

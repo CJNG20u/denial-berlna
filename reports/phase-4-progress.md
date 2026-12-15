@@ -244,3 +244,24 @@ the SECVID write) and F4 (`separate_gpu_kms=1` is required).
 
 **Not done** — Mesa, firmware and runtime. The berlna ZAP is Inaccessible.
 Images and device steps are **NO-GO**. Recovery remains **NO-GO**.
+
+## Phases 6G/6H · Official Denial Mobile stack, device definitions, roadmap
+
+**Verified (host; signed packages inspected, never executed)** —
+[6G](phase-6g-progress.md): Denial's `mesa-denial` (Mesa `98a55f45`) carries the
+A642L's A635 family in freedreno and Turnip, with no software rasterizer.
+`deniald` implements drm-syncobj, dma-buf, presentation, text-input and
+input-method. [6H](phase-6h-progress.md):
+- a Perpetua-format berlna device and the first `sm7325.config`, which resolve
+  with Perpetua's `devices/config`, pass the storage gate and satisfy every
+  `droidloom-doctor` kernel check;
+- a phonewave-format `devices/berlna`;
+- locked package sets resolved from the signed repositories: minimal 303
+  packages (332/1,392 MiB), full 455 (633/2,258 MiB), with Droidloom 461
+  (1,579/4,859 MiB);
+- a hardware dependency matrix and a roadmap to the first graphical boot.
+
+**Blockers** — Perpetua has no v3 boot writer. Firmware lives on the UFS `modem`
+partition, so it needs private RAM delivery or approved storage. A graphical
+rootfs cannot fit the 96 MiB boot partition. Droidloom cannot run RAM-only. No
+device step. Recovery **NO-GO**. Independent review outstanding.

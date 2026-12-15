@@ -58,10 +58,13 @@ for f in "${files[@]}"; do
 
 	content=$(show "$f" 2>/dev/null) || { bad "$f: could not scan file contents"; continue; }
 
-	# IMEI-like numbers (15 digits passing Luhn)
+	# IMEI-like numbers (15 digits passing Luhn). Whole hex digests (SHA-1 to
+	# SHA-512, 40-128 hex characters) are blanked first: a digit run inside a
+	# hash is not an identifier. Every standalone number is still checked.
 	while read -r n; do
 		[[ -n "$n" ]] && luhn_ok "$n" && bad "$f: IMEI-like number (Luhn-valid 15 digits)"
-	done < <(grep -oE '(^|[^0-9])[0-9]{15}([^0-9]|$)' <<<"$content" | tr -dc '0-9\n')
+	done < <(sed -E 's/(^|[^0-9a-fA-F])[0-9a-fA-F]{40,128}([^0-9a-fA-F]|$)/\1 \2/g' <<<"$content" |
+		grep -oE '(^|[^0-9])[0-9]{15}([^0-9]|$)' | tr -dc '0-9\n')
 	# MAC addresses (ignore all-zero / broadcast placeholders)
 	grep -oiE '\b([0-9a-f]{2}:){5}[0-9a-f]{2}\b' <<<"$content" \
 		| grep -viE '^(00:){5}00$|^(ff:){5}ff$' | grep . >/dev/null && bad "$f: MAC address"

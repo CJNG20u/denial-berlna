@@ -1,0 +1,21 @@
+# Motorola edge 2021 (XT2141). Proposed by denial-berlna; host-validated only.
+codename = "berlna"
+model = "Motorola edge 2021"
+chassis = "handset"
+soc = "sm7325"
+dtb = "qcom/sm7325-motorola-berlna.dtb"
+
+[display]
+# Tianma NT36672E video-mode LCD with DSC; the stock DT's only complete
+# timing is 144 Hz, and it lists 144, 120, 90, 60, 50 and 48 Hz modes.
+panel = "motorola,berlna-tianma-nt36672e"
+resolution = [1080, 2460]
+refresh_hz = [144]
+
+[touch]
+# Novatek NT36675 on GENI SPI13, 1080 x 2460, the panel's own orientation.
+controller = "novatek,nt36675-spi"
+
+[haptics]
+# Awinic AW8695 LRA on I2C 0x5a (stock DT); no Perpetua driver yet.
+actuator = "Awinic AW8695 LRA"

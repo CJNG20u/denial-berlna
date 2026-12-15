@@ -1,0 +1,14 @@
+# Official Denial Mobile sources this port follows (read only; nothing from
+# them is executed). name url branch commit
+denial       https://github.com/denialwm/denial       main bff99b71668d78f6d4c0665a8b4d825640a3cf39
+phonewave    https://github.com/denialwm/phonewave    main 16bd32bedfdd5fb07afd573dc296796d62df10e1
+droidloom    https://github.com/denialwm/droidloom    main fbf986d5a8da99b25e351c448502ca6926e9b5a8
+denial-apps  https://github.com/denialwm/denial-apps  main 16eadef9fedc731bce4a0e299a076349a57222af
+website      https://github.com/denialwm/website      main 3405bef231de50bc70cc033c0cc1a3a4f36f5b70
+# Mesa as mesa-denial builds it (phonewave image/recipes/mesa-denial).
+mesa         https://gitlab.freedesktop.org/mesa/mesa main 98a55f454dff645be1c88284634126a2c17fd416
+# linux-firmware, for the a660 SQE/GMU comparison.
+linux-firmware https://gitlab.com/kernel-firmware/linux-firmware 20261124 c46910a4cbd8332ac45205424c5383dfbcb99ac5
+# Repository signing key (phonewave image/build denial_key; image/rootfs
+# usr/share/phonewave-system/denial-repo-key.asc).
+denial-repo-key AE4108FA5E91E26BE0EE331E0F5B3AD16E023091
