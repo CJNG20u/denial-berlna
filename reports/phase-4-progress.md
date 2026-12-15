@@ -136,3 +136,26 @@ Fixed header, duplicate macro and rectangle field errors. The push requests
 CI skip to prevent repackaging. No device operations or bootable changes.
 **Recommendation** — GO for isolated 6D host work. Physical DSC throughput
 and handoff remain unverified. Hardware and recovery remain NO-GO.
+
+## Phase 6D · Native MSM candidate, host only
+
+**Verified** — [6D report](phase-6d-progress.md) records the work based on
+`37d330f`. Scratch-only board candidate, real panel driver, MDSS late-reset
+patch and `DRM_MSM` DPU/DSI/7 nm PHY build compile for ARM64 in a separate
+object tree. Handoff, flips, vblank and recovery passed **in simulation
+only**. No device operations, PMIC writes, storage change or 5H rebuild.
+
+| Regression | Result |
+|---|---|
+| `tests/check-phase6d.sh` | Scratch base DTB byte-identical to 5H, candidate delta exact, 17 unsafe DT mutations and 8 invalid panel nodes rejected, dt-schema clean, PHY/PLL and 9 simulated groups under ASan/UBSan, ARM64 MSM, panel and patched MDSS objects |
+| 6B | 8 RAM groups, ARM64 adapter, 22 binding mutations, both 5H trees with L10C exclusive to the USB PHY |
+| 6C | 7 Python tests, PPS and link helpers, ARM64 mock panel |
+| 6A and earlier | 101 Python tests, storage, initramfs and DT regression gates. Placement GUARDED |
+| Generic QEMU | Initramfs markers, chainload with fail-closed cases, framebuffer breadcrumbs |
+| 5H baseline | All 32,196 files and image SHA-256 `f41bdd3a44926d0801cb1a18c63954cb6a15e81b3bdab252efba5436c8c77ae1` before and after |
+
+Fixed during the work: a driver refcount asymmetry found by the model,
+zero-length command sleeps, and the test issues listed in the report. The
+push requests CI skip to prevent repackaging.
+**Recommendation** — GO for 6E host-only input and independent review of
+6D. Physical display tests, hardware and recovery remain NO-GO.

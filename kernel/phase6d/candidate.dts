@@ -1,0 +1,8 @@
+// SPDX-License-Identifier: (GPL-2.0+ OR BSD-3-Clause)
+/*
+ * Phase 6D scratch-only composition: the unchanged stage-1 board plus the
+ * display candidate. tests/check-phase6d.sh compiles it outside the repo.
+ * Do not add it to any Makefile, payload, FIT or boot image.
+ */
+#include "sm7325-motorola-berlna.dts"
+#include "berlna-display.dtsi"

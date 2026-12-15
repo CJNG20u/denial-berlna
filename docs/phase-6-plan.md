@@ -1,6 +1,6 @@
 # Phase 6 · From the firmware console to native graphics and input
 
-**6A–6C host checks implemented.** See the [inventory](phase-6a-inventory.md) and
+**6A–6D host checks implemented.** See the [inventory](phase-6a-inventory.md) and
 [results](../reports/phase-6a-progress.md). The [5H diagnostic session](../reports/phase-5h-physical-boot.md)
 is the regression baseline. Recovery remains [NO-GO](recovery-readiness.md).
 This plan authorizes no further implementation, rebuild or device access. The milestones
@@ -115,9 +115,11 @@ in host tests. Block native takeover if any remain unresolved.
 
 ### 6D · Native DRM/KMS without GPU rendering
 
-**Recommendation** — start with disabled host fixtures. Exercise the full
-atomic resource map, CCF rate rounding, bandwidth votes and takeover errors.
-Leave B and the active console untouched. Physical use remains NO-GO.
+**Verified on host** — [6D report](../reports/phase-6d-progress.md). A
+scratch-only board candidate, real panel driver, MDSS late-reset patch and
+`DRM_MSM` build compile for ARM64. Handoff, flips and recovery passed
+**in simulation only**. Restart-path PHY timing differs from stock in six
+bytes. B and the active console are untouched. Physical use remains NO-GO.
 
 Join 6B and 6C. Review DRM_MSM, KMS, MDSS, DPU, DSI and 7 nm PHY dependencies.
 Wire P `mdss`, `mdss_mdp`, `mdss_dsi`, `mdss_dsi_phy` and reciprocal

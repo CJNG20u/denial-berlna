@@ -1,0 +1,29 @@
+From: denial-berlna Phase 6D <review@invalid>
+Subject: [PATCH] drm/msm/mdss: defer the SC7280 core reset for a boot display
+
+HOST-ONLY CANDIDATE against linux-perpetua 0c4e7e76fc3d. Not applied to
+any built image. msm_mdss_init() resets the MDSS core at probe unless the
+SoC is listed for a late reset. On SC7280 that reset would stop ABL's
+scanout while simpledrm still owns the framebuffer, and leave it dark if
+the DSI or panel never binds. With a boot display described by
+memory-region, wait for msm_mdss_takeover() as Kaanapali and SM8750 do.
+
+---
+--- a/drivers/gpu/drm/msm/msm_mdss.c
++++ b/drivers/gpu/drm/msm/msm_mdss.c
+@@ -407,9 +407,14 @@
+ 	 * starts msm. The reset waits for msm to take the display over.
+ 	 * SM8750's reset here stopped the bootloader's video stream and its
+ 	 * PLLs before the DSI hosts could take it over.
++	 * SC7280 boards describing a boot display (only the Motorola Edge 2021
++	 * so far) reset here under the boot framebuffer that still owns the
++	 * scanout, so their reset also waits for msm.
+ 	 */
+ 	bool late_reset = of_device_is_compatible(pdev->dev.of_node, "qcom,kaanapali-mdss") ||
+-			  of_device_is_compatible(pdev->dev.of_node, "qcom,sm8750-mdss");
++			  of_device_is_compatible(pdev->dev.of_node, "qcom,sm8750-mdss") ||
++			  (of_device_is_compatible(pdev->dev.of_node, "qcom,sc7280-mdss") &&
++			   of_property_present(pdev->dev.of_node, "memory-region"));
+ 	int ret;
+ 	int irq;
+ 

@@ -1,0 +1,3 @@
+# Scratch object only, built by tests/check-phase6d.sh against the separate
+# 6D tree. commands.h is generated there from the verified stock streams.
+obj-m := panel-motorola-berlna-tianma.o

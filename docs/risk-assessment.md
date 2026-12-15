@@ -29,6 +29,13 @@ slices in the model. **Inaccessible** — sustained encoder throughput,
 rounded PHY rates, panel acceptance of the derived 60 Hz cold start,
 touch power retention and safe framebuffer handoff. Keep native scanout off.
 
+**Verified in [6D](../reports/phase-6d-progress.md)** — unpatched SC7280
+MSM resets MDSS at probe under simpledrm; the candidate defers it. The
+splash needs an identity SMMU map. The DSI PHY needs its own fixed L10C
+reference. Restart-path PHY timing differs from stock, with a shorter
+T_LPX. **Inaccessible** — ABL's stream parameters, takeover fit, SMMU
+behaviour at attach, DSC sustained rate and underrun margin.
+
 ## Historical research blockers
 
 | # | Blocker | Resolution path |

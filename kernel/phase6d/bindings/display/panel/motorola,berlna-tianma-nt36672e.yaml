@@ -1,0 +1,72 @@
+# SPDX-License-Identifier: GPL-2.0-only OR BSD-2-Clause
+%YAML 1.2
+---
+$id: http://devicetree.org/schemas/display/panel/motorola,berlna-tianma-nt36672e.yaml#
+$schema: http://devicetree.org/meta-schemas/core.yaml#
+
+title: Tianma NT36672E 1080x2460 DSC video panel in the Motorola Edge (2021)
+
+maintainers:
+  - Phase 6D review placeholder <review@invalid>
+
+description:
+  Four-lane MIPI DSI video-mode LCD driven through VESA DSC 1.1, 8 bpc,
+  8 bpp, two 540x20 slices per packet. Local review profile, not upstream.
+  The panel bias supplies are optional so that a board can leave the bias
+  exactly as its bootloader set it, with no Linux handle able to drop it.
+  Without them the driver refuses to power the panel up from cold.
+
+allOf:
+  - $ref: panel-common.yaml#
+
+properties:
+  compatible:
+    const: motorola,berlna-tianma-nt36672e
+
+  reg:
+    const: 0
+    description: DSI virtual channel
+
+  vddi-supply:
+    description: 1.8 V panel I/O supply
+  avdd-supply:
+    description: Positive panel bias (PMIC LCDB LDO output)
+  avee-supply:
+    description: Negative panel bias (PMIC LCDB NCP output)
+
+  port: true
+  reset-gpios: true
+
+dependencies:
+  avdd-supply: [avee-supply]
+  avee-supply: [avdd-supply]
+
+required:
+  - compatible
+  - reg
+  - vddi-supply
+  - reset-gpios
+  - port
+
+additionalProperties: false
+
+examples:
+  - |
+    #include <dt-bindings/gpio/gpio.h>
+    dsi {
+        #address-cells = <1>;
+        #size-cells = <0>;
+        panel@0 {
+            compatible = "motorola,berlna-tianma-nt36672e";
+            reg = <0>;
+            reset-gpios = <&tlmm 44 GPIO_ACTIVE_LOW>;
+            vddi-supply = <&vreg_l12c_1p8>;
+
+            port {
+                panel_in: endpoint {
+                    remote-endpoint = <&dsi0_out>;
+                };
+            };
+        };
+    };
+...

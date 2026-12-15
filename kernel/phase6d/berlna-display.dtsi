@@ -1,0 +1,105 @@
+// SPDX-License-Identifier: (GPL-2.0+ OR BSD-3-Clause)
+/*
+ * Phase 6D board candidate: native MSM display taking over ABL's scanout.
+ *
+ * HOST-ONLY. Included only by candidate.dts in this directory and compiled
+ * only into scratch. Never part of device/berlna, a payload or a boot image.
+ * See reports/phase-6d-progress.md for every value's source and status.
+ *
+ * Scope: take the running ABL DSC video stream over, or restart the link
+ * with the panel's own bias left as ABL set it. No PMIC LCDB or WLED node:
+ * Perpetua has no driver for either, so Linux holds no handle that could
+ * drop panel bias or backlight. GPU, touch and storage stay disabled.
+ */
+
+#include <dt-bindings/interconnect/qcom,sc7280.h>
+
+&framebuffer0 {
+	/* As the 5H diagnostic payload, plus the splash region it scans out. */
+	memory-region = <&splash_mem>;
+	/* Keep the splash fetch fed if interconnect sync_state drops boot votes. */
+	interconnects = <&mmss_noc MASTER_MDP0 QCOM_ICC_TAG_ALWAYS
+			 &mc_virt SLAVE_EBI1 QCOM_ICC_TAG_ALWAYS>;
+	status = "okay";
+};
+
+&splash_mem {
+	/*
+	 * Stock maps the splash for stream 0x900/0x402 at SMMU attach
+	 * (qcom,iommu-earlymap on smmu_sde_unsec). IOVA equals PA, as ABL
+	 * left it. Unmapped, MDSS fetches would fault before msm takes over.
+	 */
+	iommu-addresses = <&mdss 0x0 0xe1000000 0x0 0x2400000>;
+};
+
+&apps_rsc {
+	regulators-0 {
+		/*
+		 * L6B: DSI controller 1.2 V (stock vdda-1p2, 1.14-1.26 V, init
+		 * 1.2 V). Also feeds UFS PHY, PCIe, DP and USB QMP PHY, all
+		 * disabled here. No boot-on or always-on: an RPMh rail of unknown
+		 * state is skipped by unused-regulator cleanup.
+		 */
+		vreg_l6b_1p2: ldo6 {
+			regulator-name = "vreg_l6b_1p2";
+			regulator-min-microvolt = <1200000>;
+			regulator-max-microvolt = <1200000>;
+			regulator-initial-mode = <RPMH_REGULATOR_MODE_HPM>;
+		};
+	};
+
+	regulators-1 {
+		/*
+		 * L12C: panel VDDIO 1.8 V (stock panel supply entry 0; rail range
+		 * 1.65-2.0 V). Sole stock consumer is the primary display.
+		 */
+		vreg_l12c_1p8: ldo12 {
+			regulator-name = "vreg_l12c_1p8";
+			regulator-min-microvolt = <1800000>;
+			regulator-max-microvolt = <1800000>;
+			regulator-initial-mode = <RPMH_REGULATOR_MODE_HPM>;
+		};
+	};
+};
+
+&mdss {
+	/* A boot display: msm keeps the boot framebuffer until it holds its own. */
+	memory-region = <&splash_mem>;
+	status = "okay";
+};
+
+&mdss_dsi {
+	vdda-supply = <&vreg_l6b_1p2>;
+	status = "okay";
+
+	panel: panel@0 {
+		compatible = "motorola,berlna-tianma-nt36672e";
+		reg = <0>;
+
+		/* Stock raw levels high/low/high: low resets the panel. */
+		reset-gpios = <&tlmm 44 GPIO_ACTIVE_LOW>;
+		vddi-supply = <&vreg_l12c_1p8>;
+
+		port {
+			panel_in: endpoint {
+				remote-endpoint = <&mdss_dsi0_out>;
+			};
+		};
+	};
+};
+
+&mdss_dsi0_out {
+	data-lanes = <0 1 2 3>;
+	remote-endpoint = <&panel_in>;
+};
+
+&mdss_dsi_phy {
+	/*
+	 * Stock vdda-0p9 is PM8350C L10C, shared with the USB HS PHY that
+	 * carries the ACM shell. B pins it to exactly 880 mV and omits
+	 * regulator-allow-set-load, so this consumer can neither retune it nor
+	 * change its mode; its disable drops only its own reference.
+	 */
+	vdds-supply = <&vreg_l10c_0p88>;
+	status = "okay";
+};
