@@ -21,11 +21,13 @@
 and ARM64 adapter compile passed. [6C panel tests](../reports/phase-6c-progress.md)
 verified packet replay, PPS agreement and a single-encoder route on host.
 [6D](../reports/phase-6d-progress.md) built a scratch-only MSM display
-candidate and simulated the handoff. Hardware access remains NO-GO.
+candidate and simulated the handoff. [6E](../reports/phase-6e-progress.md)
+adapted the Perpetua Novatek driver for NT36675 and built it for ARM64.
+Hardware access remains NO-GO.
 
 [Implementation plan, evidence and exit tests](phase-6-plan.md). Steps
-6E onward are proposals. The next recommended work is 6E host-only input
-and independent review of the 6D candidate. This roadmap grants no build or
+6F onward are proposals. The next recommended work is independent review
+of the 6D and 6E candidates, then 6F host-only inventory. This roadmap grants no build or
 device approval.
 
 | Step | Depends on | Exit criterion |
@@ -33,8 +35,8 @@ device approval.
 | 6A · Host baseline | 5H | Resource inventory, negative tests, placement and storage gates |
 | 6B · PM7325B | 6A | Host model passed. Physical sequencing and WLED behavior unverified |
 | 6C · LCD | 6A + 6B RAM model | Host feasibility passed. Sustained DSC rate and panel cold start remain open |
-| 6D · DRM/KMS | 6B + 6C | Host candidate and simulated handoff passed. ABL stream fit, SMMU attach, restart PHY timing and sustained DSC remain open |
-| 6E · Novatek | 6A, then stable panel power | Correct multitouch after volatile firmware initialization |
+| 6D · DRM/KMS | 6B + 6C | Host candidate and simulated handoff passed. ABL stream fit, SMMU attach, cold-start PHY timing and sustained DSC remain open |
+| 6E · Novatek | 6A, then stable panel power | Host driver, DT and decoder passed. Live report format, trim id and first download remain open |
 | 6F · Adreno | 6A and verified firmware | GPUCC/SMMU probe, render node and hardware GLES readback |
 | 6G · Wayland | 6D, then 6E + 6F | Software composition first, then accelerated input and explicit sync |
 | 6H · Userspace | 6G | Denial Mobile session, then isolated Droidloom app |

@@ -159,3 +159,27 @@ zero-length command sleeps, and the test issues listed in the report. The
 push requests CI skip to prevent repackaging.
 **Recommendation** — GO for 6E host-only input and independent review of
 6D. Physical display tests, hardware and recovery remain NO-GO.
+
+## Phase 6E · Novatek touch candidate, host only
+
+**Verified** — [6E report](phase-6e-progress.md) records the work based on
+`cf8bd91`. The Perpetua `nt36536` SPI driver gains a `novatek,nt36675-spi`
+variant (L's packed report and checksum, read-only identification through
+the stock reset register, L's CRC download order, reset line never driven,
+pinned firmware SHA-256, bounds-checked header parser). An SPI13 candidate
+sits on top of 6D. The ARM64 module links in scratch against the 6D tree.
+6D's restart PHY timing blocker narrows to links that were never taken over.
+No device operations, firmware loading, PMIC writes, storage change or 5H rebuild.
+
+| Regression | Result |
+|---|---|
+| `tests/check-phase6e.sh` | Patch applies to pinned P, digest matches the private image, touch delta exact with 23 unsafe mutations and 8 invalid binding nodes rejected, dt-schema clean, 9.6 MHz exact, PHY minima, 200,000 frames equal to L, replay, malformed, recovery, timeout and parser tests under ASan/UBSan, ARM64 module with every import exported |
+| `tests/check-phase6d.sh` | Unchanged: 17 mutations, 8 binding cases, 9 simulated groups, ARM64 MSM, panel and MDSS objects |
+| 6B, 6C | 8 RAM groups, 22 mutations, both 5H trees; 7 Python tests, PPS, ARM64 mock |
+| 6A and earlier | 101 Python tests, storage, initramfs and DT regression gates. Placement GUARDED |
+| Generic QEMU | Initramfs markers, chainload with fail-closed cases, framebuffer breadcrumbs |
+| 5H baseline | All 32,196 files and image SHA-256 `f41bdd3a44926d0801cb1a18c63954cb6a15e81b3bdab252efba5436c8c77ae1` before and after |
+
+**Recommendation** — independent review of 6D and 6E. 6F Adreno hardware
+work NO-GO; 6F host-only inventory conditional on that review. Recovery
+remains NO-GO.

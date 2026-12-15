@@ -118,8 +118,10 @@ in host tests. Block native takeover if any remain unresolved.
 **Verified on host** — [6D report](../reports/phase-6d-progress.md). A
 scratch-only board candidate, real panel driver, MDSS late-reset patch and
 `DRM_MSM` build compile for ARM64. Handoff, flips and recovery passed
-**in simulation only**. Restart-path PHY timing differs from stock in six
-bytes. B and the active console are untouched. Physical use remains NO-GO.
+**in simulation only**. Computed PHY timing differs from stock in six
+bytes; [6E](../reports/phase-6e-progress.md#phase-6d-phy-timing-revisited)
+found that only a link never taken over uses it. B and the active console
+are untouched. Physical use remains NO-GO.
 
 Join 6B and 6C. Review DRM_MSM, KMS, MDSS, DPU, DSI and 7 nm PHY dependencies.
 Wire P `mdss`, `mdss_mdp`, `mdss_dsi`, `mdss_dsi_phy` and reciprocal
@@ -134,6 +136,14 @@ Reject underruns, IOMMU faults, duplicate ownership or a result visible
 only via simpledrm. Preserve 5H as the separate console reference.
 
 ### 6E · Novatek input
+
+**Verified on host** — [6E report](../reports/phase-6e-progress.md). The P
+SPI driver gains a `novatek,nt36675-spi` variant: L's 65-byte packed
+report with checksum, read-only identification through the stock reset
+register, L's CRC download order, an untouched reset line and a pinned
+firmware digest. The SPI13 candidate sits on top of 6D. Host tests run
+the patched decoder and parser against L's code. The ARM64 module links.
+Physical use remains NO-GO.
 
 Host work can follow 6A. Physical validation depends on stable panel power.
 P `drivers/input/touchscreen/nt36536/nt36xxx_mem_map.h` includes NT36675,

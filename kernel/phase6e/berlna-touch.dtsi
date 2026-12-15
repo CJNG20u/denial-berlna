@@ -1,0 +1,74 @@
+// SPDX-License-Identifier: (GPL-2.0+ OR BSD-3-Clause)
+/*
+ * Phase 6E candidate: the Novatek NT36675 touch controller on SPI13.
+ * Scratch-only, on top of the Phase 6D display candidate. Never part of a
+ * boot image, payload or FIT.
+ *
+ * Effective stock DT (spi@a94000 and novatek@0): QUP wrapper 1 SE5, CS0,
+ * 9.6 MHz, GPI DMA 1 channel 5, IRQ on TLMM 81 (rising edge), reset on
+ * TLMM 105, panel supplier "tm", fast-read window 0x3f310, 1080 x 2460.
+ * The touch side has no supply of its own: the panel owns every rail.
+ */
+
+&qupv3_id_1 {
+	status = "okay";
+};
+
+&gpi_dma1 {
+	status = "okay";
+};
+
+/* qupv3_se13_spi_active: 6 mA, no bias on all four lines. */
+&qup_spi13_data_clk {
+	drive-strength = <6>;
+	bias-disable;
+};
+
+&qup_spi13_cs {
+	drive-strength = <6>;
+	bias-disable;
+};
+
+&tlmm {
+	/* qupv3_se13_spi_sleep and qupv3_se13_spi_cs_sleep */
+	spi13_sleep: spi13-sleep-state {
+		pins = "gpio52", "gpio53", "gpio54";
+		function = "gpio";
+		drive-strength = <6>;
+		bias-disable;
+	};
+
+	spi13_cs_sleep: spi13-cs-sleep-state {
+		pins = "gpio55";
+		function = "gpio";
+		drive-strength = <6>;
+		bias-pull-up;
+	};
+};
+
+&spi13 {
+	pinctrl-names = "default", "sleep";
+	pinctrl-0 = <&qup_spi13_data_clk>, <&qup_spi13_cs>;
+	pinctrl-1 = <&spi13_sleep>, <&spi13_cs_sleep>;
+	status = "okay";
+
+	/*
+	 * Stock references no pin state for the touch lines (ts_active and
+	 * the ts_*_suspend states exist unused): neither does this node.
+	 */
+	touchscreen@0 {
+		compatible = "novatek,nt36675-spi";
+		reg = <0>;
+		spi-max-frequency = <9600000>;
+		irq-gpios = <&tlmm 81 GPIO_ACTIVE_HIGH>;
+		/* Claimed, never driven: see the driver's reset_asis. */
+		reset-gpios = <&tlmm 105 GPIO_ACTIVE_LOW>;
+		panel = <&panel>;
+		firmware-name = "novatek/novatek_ts-NT36675-21061805-603a-berlna.bin";
+		novatek,spi-rd-fast-addr = <0x3f310>;
+		touchscreen-size-x = <1080>;
+		touchscreen-size-y = <2460>;
+		touchscreen-x-mm = <69>;
+		touchscreen-y-mm = <157>;
+	};
+};

@@ -97,7 +97,10 @@ shorter than stock, the same pattern P documents for another phone. P
 reuses ABL's timings only on the takeover path
 (`dsi_7nm_phy_load_boot_timing`, within 1/256 of the bit rate). A
 restarted link after blank, a failed fit or a reset would use the
-computed set. **Blocker** — provide the stock table to the restart path,
+computed set. **Corrected in [6E](phase-6e-progress.md#phase-6d-phy-timing-revisited)**:
+after a takeover, P reloads ABL's bytes for every enable at the same bit
+rate, so only a link never taken over uses the computed set.
+**Blocker** — provide the stock table to the restart path,
 or prove panel acceptance, before any blank/unblank test on hardware.
 
 **8. DSC throughput.** S configures this exact line rate on the single

@@ -36,6 +36,14 @@ reference. Restart-path PHY timing differs from stock, with a shorter
 T_LPX. **Inaccessible** — ABL's stream parameters, takeover fit, SMMU
 behaviour at attach, DSC sustained rate and underrun margin.
 
+**Verified in [6E](../reports/phase-6e-progress.md)** — after a takeover P
+reuses ABL's PHY bytes at the same bit rate, so the short T_LPX (53 ns,
+50 ns minimum) applies only to a cold start. The berlna touch firmware
+reports 12-bit packed coordinates with a checksum, unlike P's tablet
+format. The unpatched P firmware parser overreads on a crafted header.
+**Inaccessible** — the live report, trim id, TLMM 105 level and the
+first download's effect on the display.
+
 ## Historical research blockers
 
 | # | Blocker | Resolution path |
