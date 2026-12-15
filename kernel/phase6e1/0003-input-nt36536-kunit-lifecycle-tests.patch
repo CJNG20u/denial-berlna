@@ -1,6 +1,8 @@
 input: touchscreen: nt36536: KUnit lifecycle tests (Phase 6E.1)
 
-Test-kernel-only (CONFIG_TOUCHSCREEN_NT36536_KUNIT_TEST, KUNIT=y).
+Test-kernel-only (CONFIG_TOUCHSCREEN_NT36536_KUNIT_TEST, KUNIT=y). The
+option has no default, not even KUNIT_ALL_TESTS: it lets the tests
+replace the pinned firmware digest (review R3).
 Applies on 0001 alone too: without 0002 the cases that need the new
 lifecycle skip and the remaining four are the use-after-free
 regression tests. The driver binds to an emulated NT36675 on a test SPI
@@ -9,7 +11,7 @@ DT overlay. Needs two synthetic images (scripts/host/phase6e1.py
 fixtures); never real firmware.
 --- a/drivers/input/touchscreen/nt36536/Kconfig
 +++ b/drivers/input/touchscreen/nt36536/Kconfig
-@@ -10,4 +10,15 @@
+@@ -10,4 +10,16 @@
  	  Say Y here if you have a Novatek NT36536 or NT36675 no flash
  	  touchscreen connected to your system by SPI bus.
  
@@ -17,16 +19,17 @@ fixtures); never real firmware.
 \ No newline at end of file
 +	  If unsure, say N.
 +config TOUCHSCREEN_NT36536_KUNIT_TEST
-+	bool "KUnit lifecycle tests for the NT36675 driver" if !KUNIT_ALL_TESTS
++	bool "KUnit lifecycle tests for the NT36675 driver"
 +	depends on KUNIT=y && TOUCHSCREEN_NT36536_SPI=y
 +	depends on OF_OVERLAY && GPIO_SIM=y && DRM_PANEL && DEBUG_FS
-+	default KUNIT_ALL_TESTS
 +	help
 +	  Binds the driver to an emulated controller on a test SPI host, with
 +	  a simulated interrupt line and a test panel, and exercises probe,
 +	  deferral, bring-up, interrupts, suspend, resume and removal. Needs
 +	  the synthetic images novatek/nvt-kunit-a.bin and
-+	  novatek/nvt-kunit-edge.bin. For test kernels only.
++	  novatek/nvt-kunit-edge.bin. For test kernels only: it lets the
++	  tests replace the pinned firmware digest, so it is never enabled
++	  by default, not even by KUNIT_ALL_TESTS.
 --- a/drivers/input/touchscreen/nt36536/Makefile
 +++ b/drivers/input/touchscreen/nt36536/Makefile
 @@ -6,3 +6,5 @@
@@ -37,7 +40,7 @@ fixtures); never real firmware.
 +obj-$(CONFIG_TOUCHSCREEN_NT36536_KUNIT_TEST) += nt36xxx_kunit.o nt36xxx_kunit.dtbo.o
 --- a/drivers/input/touchscreen/nt36536/nt36xxx_kunit.c
 +++ b/drivers/input/touchscreen/nt36536/nt36xxx_kunit.c
-@@ -0,0 +1,1236 @@
+@@ -0,0 +1,1294 @@
 +// SPDX-License-Identifier: GPL-2.0-only
 +/*
 + * KUnit lifecycle tests for the NT36675 SPI touchscreen driver (Phase 6E.1).
@@ -1185,6 +1188,62 @@ fixtures); never real firmware.
 +	KUNIT_EXPECT_EQ(test, c->emu->eng_resets, 1);
 +}
 +
++/*
++ * A bus error during identification is retried at the next prepare, at
++ * most NVT_ID_ATTEMPTS times per binding, one engine reset each. A clean
++ * mismatch is final (nvt_test_wrong_chip).
++ */
++static void nvt_test_identify_retry(struct kunit *test)
++{
++	struct nvt_kctx *c = nvt_fixture(test);
++	struct nvt_ts_data *d;
++	unsigned int i, n;
++
++	nvt_kunit_fw_sha256 = nvt_digest_a;
++	nvt_panel_add(c);
++	nvt_host_add(c, "/nvt-kunit-spi-a");
++	d = nvt_data(c);
++	KUNIT_ASSERT_NOT_NULL(test, d);
++
++	/* Transient: the bus fails after the engine reset, then recovers. */
++	c->emu->fail_from = nvt_xfers(c) + 2;
++	nvt_prepare(c);
++	KUNIT_EXPECT_FALSE(test, d->identified);
++	KUNIT_EXPECT_FALSE(test, d->id_failed);
++	KUNIT_EXPECT_FALSE(test, d->awake || nvt_irq_on(d));
++	KUNIT_EXPECT_EQ(test, c->emu->eng_resets, 1);
++	drm_panel_unprepare(c->panel);
++	c->emu->fail_from = UINT_MAX;
++	nvt_prepare(c);
++	KUNIT_EXPECT_TRUE(test, d->identified);
++	KUNIT_EXPECT_TRUE(test, d->awake);
++	KUNIT_EXPECT_TRUE(test, nvt_irq_on(d));
++	KUNIT_EXPECT_EQ(test, c->emu->eng_resets, 2);
++	drm_panel_unprepare(c->panel);
++	nvt_host_del(c);
++
++	/* Persistent: NVT_ID_ATTEMPTS engine resets in a binding, then none. */
++	emu_reset(c->emu, true);
++	c->emu->eng_resets = 0;
++	nvt_host_add(c, "/nvt-kunit-spi-a");
++	d = nvt_data(c);
++	KUNIT_ASSERT_NOT_NULL(test, d);
++	for (i = 0; i < NVT_ID_ATTEMPTS; i++) {
++		c->emu->fail_from = nvt_xfers(c) + 2;
++		nvt_prepare(c);
++		KUNIT_EXPECT_FALSE(test, d->identified);
++		KUNIT_EXPECT_EQ(test, d->id_failed, i + 1 == NVT_ID_ATTEMPTS);
++		drm_panel_unprepare(c->panel);
++	}
++	KUNIT_EXPECT_EQ(test, c->emu->eng_resets, NVT_ID_ATTEMPTS);
++	c->emu->fail_from = UINT_MAX;
++	n = nvt_xfers(c);
++	nvt_prepare(c);
++	KUNIT_EXPECT_EQ(test, nvt_xfers(c), n);
++	KUNIT_EXPECT_FALSE(test, d->awake || nvt_irq_on(d));
++	drm_panel_unprepare(c->panel);
++}
++
 +#define NVT_NEW_CASE(f)	KUNIT_CASE_SLOW(f)
 +#else
 +#define NVT_SKIPPED(f)							\
@@ -1209,6 +1268,7 @@ fixtures); never real firmware.
 +NVT_SKIPPED(nvt_test_cancel_identification)
 +NVT_SKIPPED(nvt_test_panel_callbacks)
 +NVT_SKIPPED(nvt_test_shutdown)
++NVT_SKIPPED(nvt_test_identify_retry)
 +#define NVT_NEW_CASE(f)	KUNIT_CASE(f)
 +#endif /* NVT_LIFECYCLE_6E1 */
 +
@@ -1261,6 +1321,7 @@ fixtures); never real firmware.
 +	NVT_NEW_CASE(nvt_test_cancel_identification),
 +	NVT_NEW_CASE(nvt_test_panel_callbacks),
 +	NVT_NEW_CASE(nvt_test_shutdown),
++	NVT_NEW_CASE(nvt_test_identify_retry),
 +	{ }
 +};
 +

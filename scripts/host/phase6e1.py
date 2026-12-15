@@ -6,6 +6,9 @@
   ktap LOG LEGACY|FIXED
                        judge a QEMU KUnit console log of the lifecycle suite
   rails DTB            the shared-rail rules of reports/phase-6e1 (L10C, L6B)
+  production-config CONFIG
+                       refuse a resolved .config that carries test hooks into a
+                       kernel meant for an image (review R3)
 
 The images only have the layout the driver's parser and download expect
 (ILM, DLM, Info-0, Header; the NVT end flag; the version byte and its
@@ -45,6 +48,8 @@ def fixtures(out):
         digest = hashlib.sha256(data).hexdigest()
         if digest == PINNED:
             sys.exit("synthetic image equals the pinned production image")
+        if digest != FIXTURE_SHA256[name]:
+            sys.exit(f"{name}: generator drift, SHA-256 {digest}")
         with open(os.path.join(d, name), "wb") as f:
             f.write(data)
         print(f"{name} {len(data)} {digest}")
@@ -64,7 +69,13 @@ CASES = LEGACY_FAILURES + (
     "nvt_test_single_instance", "nvt_test_partition_bound",
     "nvt_test_wrong_chip", "nvt_test_ready_timeout",
     "nvt_test_cancel_identification", "nvt_test_panel_callbacks", "nvt_test_shutdown",
+    "nvt_test_identify_retry",
 )
+# Deterministic synthetic images: a generator change must be deliberate.
+FIXTURE_SHA256 = {
+    "nvt-kunit-a.bin": "5bf636a7a615ac08a0bda6b3eb1859fd765767d8f81efee768924232d0235b35",
+    "nvt-kunit-edge.bin": "39c7f897e9ff14c98039263cd0bd5cfcfa6eda5889d85947063685d46ca8b995",
+}
 SPLAT = re.compile(
     r"BUG:|WARNING:|possible (circular|recursive) locking|inconsistent lock state|"
     r"ODEBUG:|Unable to handle kernel|Kernel panic|INFO: task .* blocked|"
@@ -191,6 +202,34 @@ def rails(dtb):
           "L6B consumer names L6B; %d mutations rejected" % len(mutations))
 
 
+# A kernel meant for an image must not carry these (review R3). The KUnit
+# option lets tests replace the pinned firmware digest; the user helper and
+# EXTRA_FIRMWARE would bypass the private, hash-checked initramfs fragment.
+PRODUCTION_FORBIDDEN = {
+    "CONFIG_TOUCHSCREEN_NT36536_KUNIT_TEST": "test hook that replaces the firmware digest",
+    "CONFIG_KUNIT": "KUnit test framework",
+    "CONFIG_FW_LOADER_USER_HELPER": "userspace firmware fallback",
+    "CONFIG_FAULT_INJECTION": "fault injection",
+}
+
+
+def production_config(path):
+    values = {}
+    with open(path) as stream:
+        for line in stream:
+            m = re.fullmatch(r"(CONFIG_\w+)=(.*)", line.strip())
+            if m:
+                values[m[1]] = m[2]
+    errs = [f"{k}={values[k]}: {why}" for k, why in PRODUCTION_FORBIDDEN.items()
+            if values.get(k, "n") != "n"]
+    if values.get("CONFIG_EXTRA_FIRMWARE", '""') != '""':
+        errs.append("CONFIG_EXTRA_FIRMWARE is set: firmware must come from the "
+                    "private hash-checked fragment")
+    if errs:
+        sys.exit("production-config REFUSED " + path + ":\n  " + "\n  ".join(errs))
+    print(f"PASS production config: no test hooks or firmware bypass ({os.path.basename(path)})")
+
+
 def main():
     if len(sys.argv) >= 3 and sys.argv[1] == "fixtures":
         fixtures(sys.argv[2])
@@ -198,6 +237,8 @@ def main():
         ktap(sys.argv[2], sys.argv[3])
     elif len(sys.argv) == 3 and sys.argv[1] == "rails":
         rails(sys.argv[2])
+    elif len(sys.argv) == 3 and sys.argv[1] == "production-config":
+        production_config(sys.argv[2])
     else:
         sys.exit(__doc__)
 

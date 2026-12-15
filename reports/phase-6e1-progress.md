@@ -4,6 +4,10 @@
 `f789cf0f9cdd06cbb2534c49d1f89e676b3abb60`. The starting changes were
 untracked. This report covers the completed patch stack in the commit containing
 this report. See the [6D/6E self-audit](phase-6de-audit.md) for finding IDs.
+Those findings come from Claude Code's self-audit of its own 6D/6E work, not
+from an independent or DeepSeek review. Codex implemented the fixes. The
+[6E.1 review](phase-6e1-review.md) followed, and the
+[maintenance section](#maintenance-after-review) below adds to it.
 No phone operation, production firmware load, flash, storage enablement, 5H
 rebuild or Phase 6F work took place. **Recovery remains NO-GO.** This is
 implementation and self-testing. Independent review and owner approval remain
@@ -104,3 +108,33 @@ skip to avoid triggering packaging. No hosted validation is claimed.
 `tests/privacy-scan.sh`. No matches. Git whitespace diagnostics were confined
 to unified diff context prefixes in the patch files. Added source lines
 were checked separately.
+
+## Maintenance after review
+
+**Verified** — These are follow-ups to the [6E.1 review](phase-6e1-review.md),
+items R1–R5. Claude Code made them, so they are not independently reviewed.
+The [review packet](phase-6de-review-packet.md) asks for a second reviewer.
+
+* **R1 evidence** — Every runner exit keeps a private, timestamped directory
+  under `$OUT_DIR/phase6e1-runs/`. It holds the transcripts, KUnit configs,
+  input hashes, tool versions, `RESULT` and `SHA256SUMS`. The runner refuses a
+  path inside the repository. The synthetic fixture digests are pinned, so any
+  generator drift fails.
+* **R2 identification** — A clean wrong or unknown trim id stays final for the
+  binding. An SPI error during identification is retried at the next bring-up,
+  at most `NVT_ID_ATTEMPTS` (3) times, with one engine reset each. Probe and
+  deferral still send nothing. The new KUnit case `nvt_test_identify_retry`
+  covers both outcomes.
+* **R3 production safeguard** — The KUnit option has no default, not even
+  `KUNIT_ALL_TESTS`. `phase6e1.py production-config` refuses a resolved
+  config with the touch KUnit option, `KUNIT`, `FAULT_INJECTION`, the firmware
+  user helper or `EXTRA_FIRMWARE`. The runner applies it to the module and
+  built-in configs, and it must refuse both KUnit configs. Tracked fragments
+  other than `kunit.config` may not enable a test option.
+* **R4 hashing, decision** — Every firmware request is hashed again. This is
+  kept deliberately. A cached verdict would trust bytes the firmware loader
+  may have re-read, and the cost is one SHA-256 over about 139 KiB per
+  bring-up. Resume depends on the initramfs copy that the private packer
+  makes. **Assumption** — the loader finds it after resume on the target.
+* **R5 wording** — The paragraph at the top now names the source of the
+  findings.

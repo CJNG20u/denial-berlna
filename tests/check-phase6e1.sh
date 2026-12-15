@@ -13,6 +13,11 @@
 #                    packaging with synthetic fixtures, shared-rail rules.
 #
 # Set PHASE6E1_SKIP_KUNIT=1 to skip the QEMU runs (they take minutes).
+#
+# EVIDENCE (review R1): whatever the outcome, the transcripts, build logs,
+# inputs' SHA-256 and tool versions are kept in a private, timestamped
+# directory, $OUT_DIR/phase6e1-runs/, outside the repository. Its RESULT
+# file holds the exit status. Never commit it; cite its SHA256SUMS digest.
 source "$(dirname "$0")/../scripts/lib.sh"
 assert_no_device_ops
 unset KCONFIG_CONFIG KBUILD_OUTPUT KCONFIG_ALLCONFIG
@@ -20,16 +25,44 @@ export PATH="$TOOLS_PREFIX/usr/bin:$PATH"
 need python3 git cc cpp dtc make clang ld.lld nm readelf sha256sum patch qemu-system-aarch64 cpio
 work=$(mktemp -d "${TMPDIR:-/tmp}/phase6e1.XXXXXXXX")
 work=$(realpath "$work")
-trap 'rm -rf -- "$work"' EXIT
-trap 'exit 1' HUP INT TERM
 cd "$REPO_ROOT"
+head=$(git rev-parse HEAD)
+dirty=$(git status --porcelain --untracked-files=no | wc -l)
+runs=$(realpath -m "$OUT_DIR/phase6e1-runs")
+[[ $runs != "$(realpath "$REPO_ROOT")"/* ]] || die "evidence directory inside the repository"
+evidence="$runs/$(date -u +%Y%m%dT%H%M%SZ)-${head:0:12}$( ((dirty)) && echo -dirty)"
+mkdir -p -m 700 "$runs"
+mkdir -m 700 "$evidence"
+# Keep the evidence, then remove the scratch tree, on every exit path.
+keep_evidence() {
+	local rc=$?
+	trap - EXIT
+	set +e
+	exec >&3 2>&4
+	wait "$teepid" 2>/dev/null
+	cp -p "$work"/logs/* "$evidence"/ 2>/dev/null
+	cp -p "$work/fixtures" "$work/link.log" "$evidence"/ 2>/dev/null
+	printf 'rc=%s\nverdict=%s\nfinished=%s\n' "$rc" \
+		"$( ((rc)) && echo FAIL || echo PASS)" "$(date -u +%FT%TZ)" >"$evidence/RESULT"
+	(cd "$evidence" && find . -maxdepth 1 -type f ! -name SHA256SUMS -printf '%P\n' |
+		LC_ALL=C sort | xargs -r sha256sum >SHA256SUMS)
+	chmod -R go-rwx "$evidence"
+	echo "Evidence: $evidence (rc=$rc, SHA256SUMS $(sha256sum "$evidence/SHA256SUMS" | cut -c1-16))"
+	rm -rf -- "$work"
+	exit "$rc"
+}
+exec 3>&1 4>&2
+mkdir "$work/logs"
+exec > >(tee "$work/logs/runner.log") 2>&1
+teepid=$!
+trap keep_evidence EXIT
+trap 'exit 1' HUP INT TERM
 d6e=kernel/phase6e
 d=kernel/phase6e1
 snapshot="$OUT_DIR/preserved-phase5h"
 image="$snapshot/UNSAFE-chainload-diag-5h/chainload-diag-5h-UNSAFE.img"
 ko="$work/module-kbuild"
 logs="$work/logs"
-mkdir "$logs"
 pinned=0c4e7e76fc3d54fdea38b6994f89443a24aa73b8
 drv=drivers/input/touchscreen/nt36536
 binding=Documentation/devicetree/bindings/input/touchscreen/novatek,nvt-ts-spi.yaml
@@ -46,6 +79,23 @@ baseline() {
 		sha256sum -c --quiet -
 	echo "PASS 5H manifest, all regular files and image SHA-256"
 }
+# Reproducibility: everything this run depends on, by hash or version.
+{
+	echo "repo_head=$head"
+	echo "repo_tracked_changes=$dirty"
+	echo "perpetua_pinned=$pinned"
+	echo "perpetua_head=$(git -C "$KERNEL_SRC" rev-parse HEAD)"
+	echo "phase6e1_skip_kunit=${PHASE6E1_SKIP_KUNIT:-0}"
+	for x in "$p1" "$p2" "$p3" "$d/kunit.config" "$d/touch-builtin.config" \
+		kernel/phase6d/display.config scripts/host/phase6e1.py \
+		scripts/host/touch-firmware-pack.py tests/phase6e1.c tests/test-phase6e1.py "$0"; do
+		echo "sha256 $(sha256sum "$x" | cut -d' ' -f1) $x"
+	done
+	echo "sha256 $(sha256sum "$snapshot/artifacts/config-berlna-stage1" | cut -d' ' -f1) 5H config-berlna-stage1"
+	for tool in clang ld.lld make qemu-system-aarch64 dtc python3 cc; do
+		echo "tool $tool: $("$tool" --version 2>&1 | head -1)"
+	done
+} >"$logs/INPUTS"
 baseline
 [[ $(git -C "$KERNEL_SRC" rev-parse HEAD) == "$pinned" ]] || die "expected the pinned Perpetua tree"
 for protected in "$OUT_DIR" "$KERNEL_SRC" "$REPO_ROOT"; do
@@ -79,6 +129,18 @@ for x in nt36xxx.c nt36xxx.h nt36xxx_fw_update.c nt36xxx_report.h nt36xxx_mem_ma
 	cmp -s "$work/legacy/$drv/$x" "$work/e6/$drv/$x" || die "0003 changed 6E $x"
 done
 cmp -s "$work/tested/$drv/nt36xxx_kunit.c" "$work/legacy/$drv/nt36xxx_kunit.c"
+# R3: the test option is never on by default (not even KUNIT_ALL_TESTS),
+# and only the KUnit fragment may enable it or KUnit itself.
+python3 -I - "$work/tested/$drv/Kconfig" <<'PYKCONFIG' || die "R3: KUnit option has a default"
+import re, sys
+s = open(sys.argv[1]).read()
+block = re.search(r"config TOUCHSCREEN_NT36536_KUNIT_TEST\n(.*?)\n\s*help\n", s, re.S)[1]
+assert not re.search(r"^\s*default\b", block, re.M) and "KUNIT_ALL_TESTS" not in block
+PYKCONFIG
+if git ls-files -- kernel device | grep -vx "$d/kunit.config" |
+	xargs -r grep -lE '^CONFIG_(TOUCHSCREEN_NT36536_KUNIT_TEST|KUNIT|FAULT_INJECTION)=[ym]'; then
+	die "R3: a test option is enabled outside the KUnit fragment"
+fi
 # 0003 adds test files and Kconfig/Makefile entries only.
 if grep -E '^\+\+\+ ' "$p3" | grep -vE 'nt36xxx_kunit\.(c|dtso)$|/Kconfig$|/Makefile$'; then
 	die "0003 touches driver code"
@@ -87,6 +149,7 @@ fi
 # Static remediation invariants of the 6E.1 driver.
 if grep -inE 'erase|flash_write|write_flash|program_flash' "$f"/*.c; then die "flash path"; fi
 grep -q 'pen_switch_lock' "$f"/*.[ch] && die "L4: pen_switch_lock still present"
+grep -qE '^#define NVT_ID_ATTEMPTS[[:space:]]+3$' "$f/nt36xxx.h" || die "R2: bounded identification"
 grep -qE '^static (bool|uint8_t) (bTouchIsAwake|recovery_cnt)' "$f/nt36xxx.c" && die "L3: lifecycle globals"
 python3 -I - "$f/nt36xxx.c" "$f/nt36xxx_fw_update.c" <<'PY' || die "M1/L2 structure"
 import re, sys
@@ -191,6 +254,7 @@ configure() {
 	check_config "$obj/.config" kernel/phase6d/display.config "$@"
 }
 configure "$ko"
+python3 -I -B scripts/host/phase6e1.py production-config "$ko/.config"
 build "$src" "$ko" prepare-module modules_prepare
 mkdir "$work/module"
 cp "$f"/*.[ch] "$work/module/"
@@ -230,6 +294,7 @@ echo "PASS ARM64 production module: W=1 clean, source exports checked, no test h
 bk="$work/builtin-kbuild"
 mkdir "$bk"
 configure "$bk" "$d/touch-builtin.config"
+python3 -I -B scripts/host/phase6e1.py production-config "$bk/.config"
 build "$src" "$bk" prepare-builtin prepare
 build "$src" "$bk" builtin "$drv/" drivers/spi/ drivers/dma/qcom/
 for o in "$drv/built-in.a" drivers/spi/spi-geni-qcom.o drivers/dma/qcom/gpi.o; do
@@ -317,6 +382,10 @@ else
 		echo "Building isolated KUnit kernel ($mode)"
 		build "$tree" "$kb" "config-$mode" KCONFIG_ALLCONFIG="$kb/frag.config" allnoconfig
 		check_config "$kb/.config" "$kb/frag.config"
+		# Negative control: the guard refuses the test kernel's own config.
+		python3 -I -B scripts/host/phase6e1.py production-config "$kb/.config" >/dev/null 2>&1 &&
+			die "production-config accepted a KUnit configuration"
+		cp "$kb/.config" "$logs/kunit-$mode.config"
 		build "$tree" "$kb" "build-$mode" Image
 		timeout 2400 qemu-system-aarch64 -M virt -cpu max -smp 2 -m 2048 -nographic -no-reboot \
 			-nic none -kernel "$kb/arch/arm64/boot/Image" -append "console=ttyAMA0 \
@@ -325,6 +394,7 @@ kunit.filter_glob=nt36675_lifecycle kunit_shutdown=poweroff panic=-1 kasan_multi
 		python3 -I -B tests/test-phase6e1.py "$logs/kunit-$mode.log" "$mode" ||
 			{ grep -E 'FAILED|not ok|BUG:|WARNING:|Expected |actual |allocation faults|panic' "$logs/kunit-$mode.log"; die "KTAP failure"; }
 	done
+	echo "PASS production-config guard refused both KUnit configurations"
 fi
 
 baseline

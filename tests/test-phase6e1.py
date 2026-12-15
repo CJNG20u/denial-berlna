@@ -20,7 +20,7 @@ def check(path, mode):
         "missing": original.replace(first, "", 1),
         "duplicate": original.replace(first, first + "\n" + first, 1),
         "renumbered": original.replace(first, first.replace(" 1 ", " 2 "), 1),
-        "extra failure": original + "\nnot ok 22 unexpected_case\n",
+        "extra failure": original + "\nnot ok 23 unexpected_case\n",
         "extra success": original + "\nok 2 unexpected_suite\n",
         "truncated": original.split(last)[0],
         "suite verdict": original.replace(last, "not ok 1 unexpected_suite", 1),

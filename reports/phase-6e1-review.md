@@ -77,6 +77,23 @@ removed before devres runs.
    findings to fixes but does not name the review source. As noted above, the source is
    the self-audit.
 
+### Follow-up (maintenance commit after `b11c0e4`, by Claude Code, not independently reviewed)
+
+| Item | Resolution |
+|---|---|
+| R1 | Runner keeps private evidence on every exit. KUnit fixture digests are pinned |
+| R2 | Bounded retry: a bus error is retried up to 3 times. A clean mismatch is final. New KUnit case |
+| R3 | No Kconfig default. `production-config` guard on the module and built-in configs, plus a negative control on the KUnit configs |
+| R4 | Decided: keep hashing on every request (see the [6E.1 report](phase-6e1-progress.md#maintenance-after-review)) |
+| R5 | [6E.1 report](phase-6e1-progress.md) now names the self-audit as the source |
+
+**Verified** — `tests/check-phase6e1.sh` passed with rc 0 on the maintenance tree.
+KUnit FIXED gave `pass:22`. LEGACY gave `fail:4 skip:18` with only the expected
+use-after-free. There were 229 allocation faults, and the guard refused both KUnit
+configs. 5H was unchanged. The private evidence has `RESULT` PASS and its
+`SHA256SUMS` verify. The independent review request is in the
+[review packet](phase-6de-review-packet.md).
+
 ## Readiness for Phase 6F (host-only)
 
 | Condition ([6D/6E audit](phase-6de-audit.md), [checkpoint](phase-4-progress.md)) | State |

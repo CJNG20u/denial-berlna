@@ -9,9 +9,11 @@ Host-only remediation of the Phase 6D/6E self-audit, on top of
   quiesce -> follower removal -> IRQ -> input -> workqueue -> locks ->
   memory, and nothing is freed before devres releases the follower.
 - M1: no SPI in probe and no busy-wait. The panel's prepared callback
-  queues a bring-up on the ordered workqueue; identification (with its
-  one engine reset) runs once per binding and is never retried after a
-  failure. Follower registration errors are returned.
+  queues a bring-up on the ordered workqueue; identification (one
+  engine reset per attempt) never runs from probe or a deferral. A clean
+  wrong or unknown id is final for the binding; a bus error is retried
+  at the next bring-up, at most NVT_ID_ATTEMPTS (3) times (review R2).
+  Follower registration errors are returned.
 - L1: contacts on the stock edge row/column (x == 1080, y == 2460)
   are clamped onto the axis maximum, not dropped.
 - L2: watchdog and handshake recovery judge the one frame the IRQ
@@ -117,7 +119,15 @@ Host-only remediation of the Phase 6D/6E self-audit, on top of
  	mutex_lock(&ts->xbuf_lock);
  
  	buf[0] = SPI_READ_MASK(buf[0]);
-@@ -225,6 +222,9 @@
+@@ -203,6 +200,7 @@
+ 
+ 	if (unlikely(retries == 5)) {
+ 		NVT_ERR("read error, ret=%d\n", ret);
++		ts->spi_errors++;
+ 		ret = -EIO;
+ 	} else {
+ 		memcpy((buf+1), (ts->rbuf+2), (len-1));
+@@ -225,6 +223,9 @@
  	int32_t ret = -1;
  	int32_t retries = 0;
  
@@ -127,7 +137,15 @@ Host-only remediation of the Phase 6D/6E self-audit, on top of
  	mutex_lock(&ts->xbuf_lock);
  
  	buf[0] = SPI_WRITE_MASK(buf[0]);
-@@ -974,11 +974,12 @@
+@@ -237,6 +238,7 @@
+ 
+ 	if (unlikely(retries == 5)) {
+ 		NVT_ERR("error, ret=%d\n", ret);
++		ts->spi_errors++;
+ 		ret = -EIO;
+ 	}
+ 
+@@ -974,11 +976,12 @@
  
  	ret = of_property_read_string(np, "firmware-name", &ts->fw_name);
  	if (ret) {
@@ -141,7 +159,7 @@ Host-only remediation of the Phase 6D/6E self-audit, on top of
  }
  #else
  static int32_t nvt_parse_dt(struct device *dev)
-@@ -1015,26 +1016,25 @@
+@@ -1015,26 +1018,25 @@
  #define PEN_DATA_LEN 14
  
  #if NVT_TOUCH_WDT_RECOVERY
@@ -172,7 +190,7 @@ Host-only remediation of the Phase 6D/6E self-audit, on top of
     }
  
     return recovery_enable;
-@@ -1151,11 +1151,10 @@
+@@ -1151,11 +1153,10 @@
  return:
  	n.a.
  *******************************************************/
@@ -186,7 +204,7 @@ Host-only remediation of the Phase 6D/6E self-audit, on top of
  	uint8_t press_id[TOUCH_MAX_FINGER_NUM] = {0};
  	struct nvt_contact contacts[TOUCH_MAX_FINGER_NUM];
  	const struct nvt_report_fmt *fmt = &ts->variant->report;
-@@ -1170,22 +1169,17 @@
+@@ -1170,22 +1171,17 @@
  	int8_t pen_tilt_y = 0;
  	uint32_t pen_btn1 = 0;
  	uint32_t pen_btn2 = 0;
@@ -216,7 +234,7 @@ Host-only remediation of the Phase 6D/6E self-audit, on top of
  	point_data[0] = 0x00;
  	ret = CTP_SPI_READ(ts->client, point_data, fmt->len + 1);
  	if (ret < 0) {
-@@ -1193,34 +1187,41 @@
+@@ -1193,34 +1189,41 @@
  		goto XFER_ERROR;
  	}
  
@@ -270,7 +288,7 @@ Host-only remediation of the Phase 6D/6E self-audit, on top of
  		goto XFER_ERROR;
  	}
  
-@@ -1295,7 +1296,6 @@
+@@ -1295,7 +1298,6 @@
  				pen_distance = (uint32_t)(point_data[75] << 8) + (uint32_t)(point_data[76]);
  				pen_btn1 = (uint32_t)(point_data[77] & 0x01);
  				pen_btn2 = (uint32_t)((point_data[77] >> 1) & 0x01);
@@ -278,7 +296,7 @@ Host-only remediation of the Phase 6D/6E self-audit, on top of
  //				printk("x=%d,y=%d,p=%d,tx=%d,ty=%d,d=%d,b1=%d,b2=%d,bat=%d\n", pen_x, pen_y, pen_pressure,
  //						pen_tilt_x, pen_tilt_y, pen_distance, pen_btn1, pen_btn2, pen_battery);
  
-@@ -1376,8 +1376,30 @@
+@@ -1376,8 +1378,30 @@
  	} /* if (ts->pen_support) */
  
  XFER_ERROR:
@@ -310,7 +328,7 @@ Host-only remediation of the Phase 6D/6E self-audit, on top of
  	return IRQ_HANDLED;
  }
  
-@@ -1529,10 +1551,177 @@
+@@ -1529,10 +1553,193 @@
  	return ret;
  }
  
@@ -392,16 +410,25 @@ Host-only remediation of the Phase 6D/6E self-audit, on top of
 +
 +/*
 + * The first contact with the controller of this binding: the stock probe's
-+ * ENG reset and reset release, then the trim identification. Once only:
-+ * a failed identification is not retried until the driver binds again.
++ * ENG reset and reset release, then the trim identification. A clean read
++ * of a wrong or unknown id is final until the driver binds again. A bus
++ * error is retried at the next bring-up (panel prepare or resume), at most
++ * NVT_ID_ATTEMPTS times per binding; never from probe or a deferral.
 + */
 +static int32_t nvt_identify(struct nvt_ts_data *data)
 +{
++	unsigned int errors;
++	bool transient;
 +	int32_t ret;
 +
 +	lockdep_assert_held(&data->lock);
 +	if (data->identified || data->id_failed)
 +		return data->identified ? 0 : -ENODEV;
++
++	mutex_lock(&data->xbuf_lock);
++	errors = data->spi_errors;
++	mutex_unlock(&data->xbuf_lock);
++	data->id_attempts++;
 +
 +	//---eng reset before TP_RESX high
 +	nvt_eng_reset();
@@ -413,8 +440,15 @@ Host-only remediation of the Phase 6D/6E self-audit, on top of
 +
 +	ret = nvt_ts_check_chip_ver_trim_loop();
 +	if (ret) {
-+		dev_err(&data->client->dev, "chip is not identified (%d)\n", ret);
-+		data->id_failed = true;
++		mutex_lock(&data->xbuf_lock);
++		transient = data->spi_errors != errors;
++		mutex_unlock(&data->xbuf_lock);
++		data->id_failed = !transient ||
++				  data->id_attempts >= NVT_ID_ATTEMPTS;
++		dev_err(&data->client->dev,
++			"chip is not identified (%d, attempt %u/%u)%s\n", ret,
++			data->id_attempts, NVT_ID_ATTEMPTS,
++			data->id_failed ? "" : ", bus error: retry at next bring-up");
 +		ret = -ENODEV;
 +	} else {
 +		data->identified = true;
@@ -491,7 +525,7 @@ Host-only remediation of the Phase 6D/6E self-audit, on top of
  }
  
  /*******************************************************
-@@ -1544,49 +1733,50 @@
+@@ -1544,49 +1751,50 @@
  *******************************************************/
  static int32_t nvt_ts_probe(struct spi_device *client)
  {
@@ -569,7 +603,7 @@ Host-only remediation of the Phase 6D/6E self-audit, on top of
  	}
  	ts->client->bits_per_word = 8;
  	ts->client->mode = SPI_MODE_0;
-@@ -1594,57 +1784,30 @@
+@@ -1594,57 +1802,30 @@
  	ret = spi_setup(ts->client);
  	if (ret < 0) {
  		NVT_ERR("Failed to perform SPI setup\n");
@@ -643,7 +677,7 @@ Host-only remediation of the Phase 6D/6E self-audit, on top of
  
  	ts->x_num = TOUCH_DEFAULT_NUM_X;
  	ts->y_num = TOUCH_DEFAULT_NUM_Y;
-@@ -1652,38 +1815,39 @@
+@@ -1652,38 +1833,39 @@
  	ts->abs_y_max = TOUCH_DEFAULT_MAX_HEIGHT;
  
  	//---allocate input device---
@@ -692,7 +726,7 @@ Host-only remediation of the Phase 6D/6E self-audit, on top of
  	}
  
  	sprintf(ts->phys, "input/ts");
-@@ -1695,18 +1859,21 @@
+@@ -1695,18 +1877,21 @@
  	ret = input_register_device(ts->input_dev);
  	if (ret) {
  		NVT_ERR("register input device (%s) failed. ret=%d\n", ts->input_dev->name, ret);
@@ -718,7 +752,7 @@ Host-only remediation of the Phase 6D/6E self-audit, on top of
  		//---set pen input device info.---
  		ts->pen_input_dev->evbit[0] = BIT_MASK(EV_SYN) | BIT_MASK(EV_KEY) | BIT_MASK(EV_ABS);
  		ts->pen_input_dev->keybit[BIT_WORD(BTN_TOUCH)] = BIT_MASK(BTN_TOUCH);
-@@ -1728,7 +1895,6 @@
+@@ -1728,7 +1913,6 @@
  		 * The pen is a second direct device on the same surface:
  		 * give it the same axis orientation as the touch device.
  		 */
@@ -726,7 +760,7 @@ Host-only remediation of the Phase 6D/6E self-audit, on top of
  		touchscreen_parse_properties(ts->pen_input_dev, false,
  					     &ts->pen_prop);
  
-@@ -1738,21 +1904,17 @@
+@@ -1738,21 +1922,17 @@
  		 * swapped axis spans the other physical dimension.
  		 */
  		if (ts->pen_prop.swap_x_y) {
@@ -752,7 +786,7 @@ Host-only remediation of the Phase 6D/6E self-audit, on top of
  				input_abs_set_res(ts->pen_input_dev, ABS_Y,
  						  (ts->prop.max_y + 1) / val);
  		}
-@@ -1766,370 +1928,155 @@
+@@ -1766,370 +1946,155 @@
  		ret = input_register_device(ts->pen_input_dev);
  		if (ret) {
  			NVT_ERR("register pen input device (%s) failed. ret=%d\n", ts->pen_input_dev->name, ret);
@@ -999,10 +1033,10 @@ Host-only remediation of the Phase 6D/6E self-audit, on top of
  static void nvt_ts_shutdown(struct spi_device *client)
  {
 -	NVT_LOG("Shutdown driver...\n");
--
--	nvt_irq_enable(false);
 +	struct nvt_ts_data *data = spi_get_drvdata(client);
  
+-	nvt_irq_enable(false);
+-
 -	cancel_delayed_work_sync(&ts->pen_out_work);
 -	mutex_destroy(&ts->pen_switch_lock);
 -	destroy_workqueue(ts->event_wq);
@@ -1032,11 +1066,16 @@ Host-only remediation of the Phase 6D/6E self-audit, on top of
 +static int panel_prepared(struct drm_panel_follower *follower)
  {
 -	uint32_t i = 0;
--
++	struct nvt_ts_data *data = container_of(follower, struct nvt_ts_data, panel_follower);
+ 
 -	if (!bTouchIsAwake) {
 -		NVT_LOG("Touch is already suspend\n");
 -		return 0;
--	}
++	guard(mutex)(&data->state_lock);
++	if (!data->dying && !data->panel_on) {
++		data->panel_on = true;
++		nvt_queue_bringup(data);
+ 	}
 -
 -	pm_stay_awake(dev);
 -	ts->ic_state = NVT_IC_SUSPEND_IN;
@@ -1044,8 +1083,7 @@ Host-only remediation of the Phase 6D/6E self-audit, on top of
 -	nvt_irq_enable(false);
 -
 -	mutex_lock(&ts->lock);
-+	struct nvt_ts_data *data = container_of(follower, struct nvt_ts_data, panel_follower);
- 
+-
 -	NVT_LOG("start\n");
 -
 -	bTouchIsAwake = 0;
@@ -1065,11 +1103,7 @@ Host-only remediation of the Phase 6D/6E self-audit, on top of
 -		input_report_abs(ts->input_dev, ABS_MT_TOUCH_MAJOR, 0);
 -		input_report_abs(ts->input_dev, ABS_MT_PRESSURE, 0);
 -		input_mt_report_slot_state(ts->input_dev, MT_TOOL_FINGER, 0);
-+	guard(mutex)(&data->state_lock);
-+	if (!data->dying && !data->panel_on) {
-+		data->panel_on = true;
-+		nvt_queue_bringup(data);
- 	}
+-	}
 -	input_report_key(ts->input_dev, BTN_TOUCH, 0);
 -	input_sync(ts->input_dev);
 -
@@ -1125,20 +1159,14 @@ Host-only remediation of the Phase 6D/6E self-audit, on top of
 +	if (!data->awake)
  		return 0;
 -	}
- 
+-
 -	if (ts->dev_pm_suspend)
 -		pm_stay_awake(dev);
-+	nvt_irq_disable_nosync();
-+	data->awake = false;
-+	data->irq_pending = false;
-+	mutex_lock(&data->state_lock);
-+	can_send = nvt_bus_available(data);
-+	mutex_unlock(&data->state_lock);
- 
+-
 -	nvt_irq_enable(false);
 -
 -	mutex_lock(&ts->lock);
--
+ 
 -	NVT_LOG("start\n");
 -
 -	ts->gesture = false;
@@ -1161,7 +1189,13 @@ Host-only remediation of the Phase 6D/6E self-audit, on top of
 -	} else {
 -		NVT_ERR("IC state may error,caused by suspend/resume flow, please CHECK!!");
 -	}
--
++	nvt_irq_disable_nosync();
++	data->awake = false;
++	data->irq_pending = false;
++	mutex_lock(&data->state_lock);
++	can_send = nvt_bus_available(data);
++	mutex_unlock(&data->state_lock);
+ 
 -	mutex_unlock(&ts->lock);
 -
 -	NVT_LOG("end\n");
@@ -1217,7 +1251,7 @@ Host-only remediation of the Phase 6D/6E self-audit, on top of
  /*
   * The firmware takes the gesture command only while the display still runs:
   * after sleep-in it may leave it pending. Stock suspends touch before the LCD
-@@ -2142,6 +2089,7 @@
+@@ -2142,6 +2107,7 @@
  
  static struct drm_panel_follower_funcs nt36xxx_panel_follower_funcs = {
  	.panel_prepared = panel_prepared,
@@ -1225,7 +1259,7 @@ Host-only remediation of the Phase 6D/6E self-audit, on top of
  	.panel_unpreparing = panel_unpreparing,
  	.panel_disabling = panel_disabling,
  };
-@@ -2150,6 +2098,7 @@
+@@ -2150,6 +2116,7 @@
  static ssize_t pen_type_show(struct device *dev, struct device_attribute *attr,
  			     char *buf)
  {
@@ -1233,7 +1267,7 @@ Host-only remediation of the Phase 6D/6E self-audit, on top of
  	return sysfs_emit(buf, "%u\n", ts->pen_type);
  }
  
-@@ -2168,7 +2117,7 @@
+@@ -2168,7 +2135,7 @@
  	mutex_lock(&ts->lock);
  	ts->pen_type = type;
  	/* Otherwise the firmware is told when it runs again, at resume. */
@@ -1242,7 +1276,7 @@ Host-only remediation of the Phase 6D/6E self-audit, on top of
  		ret = nvt_apply_pen_type();
  	mutex_unlock(&ts->lock);
  
-@@ -2237,7 +2186,7 @@
+@@ -2237,7 +2204,7 @@
  		return -EINVAL;
  
  	mutex_lock(&ts->lock);
@@ -1251,7 +1285,7 @@ Host-only remediation of the Phase 6D/6E self-audit, on top of
  		ret = -EAGAIN;
  		goto out;
  	}
-@@ -2373,25 +2322,38 @@
+@@ -2373,25 +2340,38 @@
  #ifdef CONFIG_PM
  static int nvt_pm_suspend(struct device *dev)
  {
@@ -1344,7 +1378,7 @@ Host-only remediation of the Phase 6D/6E self-audit, on top of
  	bool pen_support;
  	uint32_t pen_max_pressure;
  	/* The stylus types of novatek,pen-type (0: no such commands) and in use. */
-@@ -209,9 +198,23 @@
+@@ -209,9 +198,25 @@
  	uint32_t chip_ver_trim_addr;
  	uint32_t swrst_sif_addr;
  	uint32_t crc_err_flag_addr;
@@ -1363,14 +1397,16 @@ Host-only remediation of the Phase 6D/6E self-audit, on top of
 +	bool ready;		/* probe has finished */
 +	bool dying;		/* nvt_quiesce() has run: no work, SPI or IRQ */
 +	bool identified;	/* trim identified once for this binding */
-+	bool id_failed;		/* identification failed: never retried */
++	bool id_failed;		/* no NVT_ID_ATTEMPTS left, or a clean mismatch */
++	uint8_t id_attempts;	/* identifications tried in this binding */
++	unsigned int spi_errors;	/* failed SPI transfers, under xbuf_lock */
 +	bool awake;		/* firmware loaded and reporting touches */
 +	uint8_t wdt_recovery_cnt;
 +	uint8_t *fwbuf;		/* download buffer, device-managed */
  	/* Screen off, the panel kept powered: the controller reports gestures only. */
  	struct input_dev *gesture_input;
  	bool gesture;
-@@ -249,9 +252,28 @@
+@@ -249,9 +254,33 @@
  } NVT_SPI_RW;
  
  //---extern structures---
@@ -1381,6 +1417,11 @@ Host-only remediation of the Phase 6D/6E self-audit, on top of
 + */
  extern struct nvt_ts_data *ts;
 +#define NVT_IRQ_ON	0
++/*
++ * Identifications per binding. Only a bus error during one is retried, at
++ * the next panel prepare or resume; each costs one engine reset.
++ */
++#define NVT_ID_ATTEMPTS	3
 +/* The Phase 6E.1 lifecycle: its KUnit tests key on this. */
 +#define NVT_LIFECYCLE_6E1	1
 +
@@ -1399,7 +1440,7 @@ Host-only remediation of the Phase 6D/6E self-audit, on top of
  int32_t CTP_SPI_READ(struct spi_device *client, uint8_t *buf, uint16_t len);
  int32_t CTP_SPI_WRITE(struct spi_device *client, uint8_t *buf, uint16_t len);
  void nvt_bootloader_reset(void);
-@@ -276,6 +298,5 @@
+@@ -276,6 +305,5 @@
  int32_t nvt_check_tx_auto_copy(void);
  int nvt_set_custom_cmd(u8 cmd, u16 value);
  void nvt_set_doze_delay(u16 value);

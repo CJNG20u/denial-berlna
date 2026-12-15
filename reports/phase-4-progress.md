@@ -214,3 +214,16 @@ are fixed. Five non-blocking maintenance items were recorded.
 **Not met** — No DeepSeek review exists locally. 6D and 6E 0001 have only the
 author's self-audit. 6F host-only waits for that independent review. Recovery
 remains **NO-GO**.
+
+## Phase 6E.1 · Maintenance R1–R5 and review packet
+
+**Verified** — The runner now keeps private evidence (`$OUT_DIR/phase6e1-runs/`)
+on every exit. Touch identification retries bus errors at most 3 times per
+binding. The KUnit option has no default, and a production-config guard
+protects image configs. R4 hashing is a recorded decision. `tests/check-phase6e1.sh`
+passed: KUnit 22/22, LEGACY 4 fail / 18 skip with only the expected
+use-after-free, and 5H unchanged. The [review packet](phase-6de-review-packet.md)
+maps 6D and 6E for an independent reviewer.
+
+**Not met** — No independent review of 6D, 6E 0001 or these maintenance
+changes. Phase 6F has not started. Recovery remains **NO-GO**.
