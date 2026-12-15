@@ -284,3 +284,13 @@ decision.**
 **Blocked host work** — A RAM-loadable Denial rootfs needs the packages'
 aarch64 install scriptlets run under QEMU, which needs owner approval. A v3 boot
 writer is integrated-candidate packaging, which is gated.
+
+## Phase 7 host-only transfer checkpoint
+
+**Verified** on `25b124b` plus this transfer change. Reused the built
+303-package root and virt kernel. QEMU resumed a cut transfer, rejected
+corruption and excess memory demand, and reached systemd as PID 1.
+All six error paths released both mounts. An empty retry fixture initially
+failed size validation and passed after correction. See the
+[commands, measurements and saved evidence](phase-7-transfer.md).
+Local tests only. No CI result claimed. Hardware and packaging gates unchanged.

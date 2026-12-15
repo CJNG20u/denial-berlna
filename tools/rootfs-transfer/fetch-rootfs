@@ -1,0 +1,78 @@
+#!/bin/sh
+# fetch-rootfs: bring the Denial root filesystem into RAM over the USB
+# network link, verify it, and switch to it. For berlna's RAM-only boot: it
+# never touches internal storage. BusyBox sh; runs from the 5H-style
+# initramfs after the NCM gadget link is up.
+#
+#   fetch-rootfs URL [--no-switch]
+#
+# URL serves rootfs.manifest and the image it names. Steps, each fatal:
+#   1. read the manifest (image name, bytes, sha256, installed bytes)
+#   2. memory: refuse unless MemAvailable covers the image, the installed
+#      root and a reserve, before anything is downloaded
+#   3. download into a size-capped tmpfs, resuming (wget -c) up to 5 times
+#   4. verify the SHA-256 before any byte is used
+#   5. extract into a second size-capped tmpfs, delete the archive
+#   6. sanity-check the root, then switch_root to its systemd
+# Any failure unmounts both tmpfs and leaves the initramfs shell: no partial
+# root survives. Exit codes: 2 manifest, 3 memory, 4 download, 5 integrity,
+# 6 extraction, 7 root check.
+set -u
+url=${1:?URL}
+switch=1
+[ "${2:-}" = --no-switch ] && switch=0
+reserve_kib=${FETCH_RESERVE_KIB:-786432}
+dl=/run/rootfs-dl
+new=/run/rootfs-new
+log() { echo "fetch-rootfs: $*"; echo "fetch-rootfs: $*" >/dev/kmsg 2>/dev/null; }
+cleanup() {
+	umount "$dl" 2>/dev/null; umount "$new" 2>/dev/null
+	rmdir "$dl" "$new" 2>/dev/null
+}
+fail() { log "FAILED ($1): $2"; cleanup; exit "$1"; }
+
+mkdir -p "$dl" "$new"
+mount -t tmpfs -o size=64k,mode=0700 tmpfs "$dl" || fail 2 "tmpfs"
+wget -q -T 20 -O "$dl/manifest" "$url/rootfs.manifest" || fail 2 "no manifest at $url"
+get() { sed -n "s/^$1=//p" "$dl/manifest"; }
+name=$(get image) bytes=$(get bytes) sha=$(get sha256) installed=$(get installed_bytes)
+case $name in */*|..*|'') fail 2 "bad image name";; esac
+for size in "$bytes" "$installed"; do
+	case $size in ""|0*|*[!0-9]*) fail 2 "bad sizes";; esac
+	[ ${#size} -le 18 ] || fail 2 "bad sizes"
+done
+[ ${#sha} -eq 64 ] || fail 2 "bad digest"
+umount "$dl"
+
+avail=$(awk '/^MemAvailable:/ {print $2}' /proc/meminfo)
+need=$(( (bytes + installed) / 1024 + reserve_kib ))
+log "image $name: $bytes bytes, root $installed bytes; need ${need} KiB, available ${avail} KiB"
+[ "$avail" -ge "$need" ] || fail 3 "not enough memory"
+
+dl_kib=$(( bytes / 1024 + 1024 ))
+root_kib=$(( installed / 1024 + 262144 ))
+mount -t tmpfs -o size=${dl_kib}k,mode=0700 tmpfs "$dl" || fail 4 "tmpfs"
+tries=0
+until [ "$(stat -c %s "$dl/$name" 2>/dev/null || echo 0)" = "$bytes" ]; do
+	tries=$((tries + 1))
+	[ $tries -le 5 ] || fail 4 "download incomplete after 5 attempts"
+	[ $tries -gt 1 ] && log "resuming at $(stat -c %s "$dl/$name") bytes (attempt $tries)"
+	wget -q -c -T 20 -O "$dl/$name" "$url/$name" || sleep 2
+	[ "$(stat -c %s "$dl/$name" 2>/dev/null || echo 0)" -le "$bytes" ] || fail 4 "image larger than the manifest"
+done
+log "downloaded in $tries attempt(s); verifying"
+got=$(sha256sum "$dl/$name" | cut -d' ' -f1)
+[ "$got" = "$sha" ] || fail 5 "SHA-256 $got, expected $sha"
+log "SHA-256 verified"
+
+mount -t tmpfs -o size=${root_kib}k,mode=0755 tmpfs "$new" || fail 6 "tmpfs"
+gunzip -c "$dl/$name" | tar -x -C "$new" || fail 6 "extraction"
+umount "$dl"; rmdir "$dl"
+for f in usr/lib/systemd/systemd etc/os-release usr/bin/deniald; do
+	[ -e "$new/$f" ] || fail 7 "root lacks /$f"
+done
+log "root ready: $(df -k "$new" | awk 'NR==2 {print $3}') KiB used, MemAvailable $(awk '/^MemAvailable:/ {print $2}' /proc/meminfo) KiB"
+[ $switch = 1 ] || exit 0
+mount --move /proc "$new/proc" 2>/dev/null; mount --move /sys "$new/sys" 2>/dev/null
+mount --move /dev "$new/dev" 2>/dev/null
+exec switch_root "$new" /usr/lib/systemd/systemd
