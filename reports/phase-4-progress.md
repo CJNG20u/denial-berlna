@@ -265,3 +265,22 @@ input-method. [6H](phase-6h-progress.md):
 partition, so it needs private RAM delivery or approved storage. A graphical
 rootfs cannot fit the 96 MiB boot partition. Droidloom cannot run RAM-only. No
 device step. Recovery **NO-GO**. Independent review outstanding.
+
+## Phase 6F · F6 thermal/eFuse finding
+
+**Verified (host)** — 5H's DT has TSENS and 28 thermal zones. The GPU zones
+match stock (passive 95 °C, critical 110 °C), but no TSENS driver is built.
+`QCOM_TSENS` depends on `NVMEM_QCOM_QFPROM`, which Phase 3 and the storage gate
+forbid. SC7280's tsens-v2 reads no eFuse, so two options are checked as
+proposals:
+- **Option A:** driver built, `efuse@784000` still disabled. TSENS resolves,
+  and the storage gate flags only QFPROM.
+- **Option B:** a one-region `read-only` eFuse node with no write path, for
+  the GPU speed bin.
+
+Neither is in a candidate. **The GPU hardware step is blocked on this
+decision.**
+
+**Blocked host work** — A RAM-loadable Denial rootfs needs the packages'
+aarch64 install scriptlets run under QEMU, which needs owner approval. A v3 boot
+writer is integrated-candidate packaging, which is gated.

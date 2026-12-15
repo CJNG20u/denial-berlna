@@ -1,0 +1,22 @@
+// SPDX-License-Identifier: (GPL-2.0+ OR BSD-3-Clause)
+/*
+ * PROPOSAL ONLY (Phase 6F F6). Included by no candidate; needs independent
+ * review and the owner's decision, because it reverses a Phase 3 choice and
+ * the storage gate forbids NVMEM_QCOM_QFPROM.
+ *
+ * Option B of F6, for the GPU speed bin only (F1/F2). Thermal does not need
+ * it: option A (proposal-efuse-readonly.config with the eFuse node still
+ * disabled) lets TSENS bind, because SC7280's tsens-v2 ops read no eFuse.
+ *
+ * Phase 3 disabled QFPROM because the driver can blow fuses. It can only when
+ * the node gives it more than one register region: qfprom_probe() maps the
+ * raw, configuration and security regions, takes the vcc supply and installs
+ * qfprom_reg_write() only if resource 1 exists. With the corrected-values
+ * region alone it has no write path at all, and the nvmem core makes the
+ * device read-only for the "read-only" property besides.
+ */
+&qfprom {
+	reg = <0 0x00784000 0 0xa20>;
+	read-only;
+	status = "okay";
+};

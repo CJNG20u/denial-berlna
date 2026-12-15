@@ -1,0 +1,4 @@
+// SPDX-License-Identifier: (GPL-2.0+ OR BSD-3-Clause)
+/* Scratch-only: the 6F candidate plus the read-only eFuse proposal. */
+#include "candidate.dts"
+#include "proposal-efuse-readonly.dtsi"

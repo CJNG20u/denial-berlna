@@ -140,6 +140,14 @@ echo "PASS scratch base equals the 5H control DTB"
 $py speedbins "$work/base.dtb"
 $py dt "$work/base.dtb" "$work/candidate.dtb"
 $py cmdline "$d/cmdline.require"
+# F6 proposal (not a candidate): compile option B, check both options.
+dts "$d/proposal.dts" proposal
+for f in drivers/nvmem/qfprom.c drivers/nvmem/core.c drivers/thermal/qcom/tsens.c \
+	drivers/thermal/qcom/tsens-v2.c drivers/thermal/qcom/Kconfig; do
+	git -C "$KERNEL_SRC" show "$pinned:$f" >"$work/$(echo "$f" | tr / _)"
+done
+$py efuse "$work"/drivers_nvmem_qfprom.c "$work"/drivers_nvmem_core.c "$work"/drivers_thermal_qcom_tsens.c \
+	"$work"/drivers_thermal_qcom_tsens-v2.c "$work"/drivers_thermal_qcom_Kconfig "$work/candidate.dtb" "$work/proposal.dtb"
 schema="$OUT_DIR/kbuild/Documentation/devicetree/bindings/processed-schema.json"
 dt-validate -s "$schema" "$work/base.dtb" >"$logs/schema-base" 2>&1
 dt-validate -s "$schema" "$work/candidate.dtb" >"$logs/schema-candidate" 2>&1
@@ -225,6 +233,19 @@ CONFIG_SC_GPUCC_7280 m -> y'
 	[[ $(cat "$logs/config-delta") == "$expected" ]] ||
 		{ diff <(echo "$expected") "$logs/config-delta"; die "unexpected config delta"; }
 	echo "PASS config: $(wc -l <"$logs/config-delta") resolved changes over 5H, GPU only"
+	# F6 option A: the proposal fragment resolves TSENS, and the storage gate
+	# flags exactly the eFuse driver (the reviewed exception it would need).
+	pobj="$work/kbuild-f6"
+	mkdir "$pobj"
+	ARCH=arm64 "$src/scripts/kconfig/merge_config.sh" -m -O "$pobj" "$art/config-berlna-stage1" \
+		"$d/gpu.config" "$d/proposal-efuse-readonly.config" >"$logs/merge-f6" 2>&1 || die "F6 merge"
+	make -s -C "$src" O="$pobj" ARCH=arm64 LLVM=1 olddefconfig >"$logs/olddefconfig-f6" 2>&1 || die "F6 olddefconfig"
+	grep -qx 'CONFIG_QCOM_TSENS=y' "$pobj/.config" && grep -qx 'CONFIG_NVMEM_QCOM_QFPROM=y' "$pobj/.config" ||
+		die "F6 option A does not resolve TSENS"
+	gate=$(tests/check-kernel-storage.sh "$pobj/.config" 2>&1 || true)
+	[[ $gate == "FAIL enabled storage or persistent-state option: CONFIG_NVMEM_QCOM_QFPROM=y" ]] ||
+		{ echo "$gate"; die "F6: unexpected storage-gate result"; }
+	echo "PASS F6 option A: TSENS resolves =y; the storage gate flags only CONFIG_NVMEM_QCOM_QFPROM (needs a reviewed exception)"
 	SECONDS=0
 	make -C "$src" O="$obj" ARCH=arm64 LLVM=1 -j"$(nproc)" Image >"$logs/build-Image" 2>&1 ||
 		{ tail -60 "$logs/build-Image"; die "Image build failed"; }

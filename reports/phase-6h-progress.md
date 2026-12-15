@@ -110,7 +110,7 @@ Perpetua (P). Nothing here is enabled.
 
 | Area | berlna hardware | Firmware (stock modem `image/`) | Mainline support in P | Blocker | Priority |
 |---|---|---|---|---|---|
-| Thermal | TSENS ×2 | — | `kodiak.dtsi` TSENS and thermal zones | Enable zones before any GPU load | 1 (before GPU) |
+| Thermal | TSENS ×2, 28 zones (in the 5H DT) | — | `kodiak.dtsi` TSENS, zones; tsens-v2 reads no eFuse | **F6**: `QCOM_TSENS` depends on `NVMEM_QCOM_QFPROM` (storage gate); option A needs a reviewed exception | 1 (before GPU) |
 | Buttons | PMIC PON (power), `gpio-keys` (volume) | — | PON and gpio-keys drivers | DT only, low risk | 2 |
 | USB-C, role, PD | `qcom,ucsi-glink` over ADSP | `adsp.mdt`, `battmgr.jsn` | `pmic_glink` driver. No SC7280 pmic-glink DT in P | ADSP remoteproc and DT | 3 |
 | Battery, charging | ADSP battery manager, Motorola `mmi,qti-glink-charger` | `adsp.mdt`, `battmgr.jsn` | `pmic_glink` battery (generic) | Motorola glink extensions unknown | 3 |
@@ -145,7 +145,7 @@ artifact.
 3. **Display:** the 5H chain plus the 6D candidate, with MSM takeover of the
    ABL splash (audit M3). The USB console must keep working.
 4. **Touch:** the 6E.1 driver built in, firmware via the private packer.
-5. **Thermal, then GPU:** TSENS zones, then the 6F candidate
+5. **Thermal, then GPU:** decide F6 (option A), so the TSENS zones bind, then the 6F candidate
    (`separate_gpu_kms=1`, 315/450 MHz) with the device's own ZAP in RAM.
    `msm-gpu-diag info/submit/syncobj` and `gpu-bringup-report.sh` must pass.
 6. **Graphical userspace in RAM:** the locked minimal core (332 MiB compressed)
@@ -163,4 +163,4 @@ artifact.
   initramfs USB NCM fetcher, with host and QEMU tests.
 - **Upstream patches:** turning the 6D/6E patches into Perpetua submissions
   (panel driver, MDSS late reset, NT36675).
-- **Thermal-zone DT draft** with mutation tests.
+- **Thermal:** drafted as F6 in 6F, with both eFuse options checked. It awaits review.

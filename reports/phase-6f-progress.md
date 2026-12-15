@@ -114,6 +114,32 @@ hardware-test decision: linux-firmware's is the mainline-tested and
 redistributable choice. **Not done:** no firmware was loaded or packaged, and no
 blob is in Git. Copies stay private under `$OUT_DIR/phase6f-firmware/`.
 
+**F6 (High, blocks the GPU hardware step) · No thermal protection without an
+eFuse decision.** 5H's DT already has both TSENS blocks and 28 thermal zones,
+and P's `gpuss0/1` zones match stock: passive at 95 °C, critical at 110 °C,
+cooling the GPU through devfreq. But 5H builds no TSENS driver, so no zone
+binds, and `QCOM_TSENS` `depends on NVMEM_QCOM_QFPROM`, which Phase 3 and the
+storage gate keep off. The pinned sources show two ways out, and
+`phase6f.py efuse` checks both:
+- **Option A (thermal):** SC7280 (`qcom,tsens-v2` → `ops_generic_v2`) has no
+  calibrate hook and reads no eFuse. Building the QFPROM driver while the
+  `efuse@784000` node stays disabled lets TSENS bind, and the driver has no
+  device to bind. The runner resolves this
+  ([`proposal-efuse-readonly.config`](../kernel/phase6f/proposal-efuse-readonly.config)),
+  and the storage gate flags exactly `CONFIG_NVMEM_QCOM_QFPROM=y`.
+- **Option B (speed bin, later):** `qfprom_probe()` installs its write path
+  only when a second register region exists. A node with only the
+  corrected-values region plus `read-only`
+  ([`proposal-efuse-readonly.dtsi`](../kernel/phase6f/proposal-efuse-readonly.dtsi))
+  has no way to write fuses, and would let the GPU read its real speed bin.
+  F1 still applies to fuse `0x60`.
+
+Neither option is in any candidate. Each needs independent review and the
+owner's decision, because it reverses a Phase 3 choice. The candidate checks
+also require both GPU zones to read an enabled TSENS block, to trip at or
+below the stock 95 °C and 110 °C, and to cool the GPU. Raising the trip,
+dropping the map or disabling the sensor is rejected (27 mutations).
+
 **5H `-110` (Assumption, narrowed).** In 5H, `SC_GPUCC_7280` is a module, and
 the module-less initramfs never loads it. The Adreno SMMU's GPUCC clock supplier
 therefore never appears. The candidate config builds GPUCC in. Only a boot can
@@ -192,4 +218,4 @@ No Adreno has run any of it.
 | Decision | Verdict |
 |---|---|
 | Further 6F host-only work (Mesa pinning, OPP or fuse policy proposals) | **GO** under the owner's deferral, isolated as above |
-| Any 6F output in an image, or any device step | **NO-GO**. The independent review of 6D/6E/6F is outstanding, the ZAP firmware is Inaccessible, and recovery is NO-GO |
+| Any 6F output in an image, or any device step | **NO-GO**. The independent review of 6D/6E/6F is outstanding, there is no thermal protection until F6 is decided, ZAP loading needs storage or private RAM delivery, and recovery is NO-GO |

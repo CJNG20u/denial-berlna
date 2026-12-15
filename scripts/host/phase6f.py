@@ -13,6 +13,8 @@ device, a payload, firmware or the 5H snapshot.
         ownership invariants, and every unsafe mutation is rejected
   cmdline FILE
         the required command-line tokens (separate_gpu_kms and 5H's)
+  efuse QFPROM_C NVMEM_CORE_C TSENS_C TSENS_V2_C THERMAL_KCONFIG CANDIDATE_DTB PROPOSAL_DTB
+        F6: why TSENS is blocked, and the two reviewed-proposal options
 """
 import copy
 import re
@@ -54,6 +56,8 @@ STOCK_BINS = {
 }
 STOCK_LEVEL = _ALL
 CEILING = min(max(b) for b in STOCK_BINS.values())  # 450 MHz
+# Stock gpuss-0/1-step passive trip (S: 0x17318 millidegrees).
+STOCK_GPU_PASSIVE_MC = 95000
 # Perpetua a6xx_catalog.c, chip 0x06030500: fuse -> supported-hw bit.
 P_SPEEDBINS = {0: 0, 117: 0, 129: 4, 172: 2, 190: 1}
 DELETED_OPPS = {OPP + "/opp-" + n for n in (
@@ -270,6 +274,20 @@ def check_candidate(nodes):
     require(nodes[GMU]["iommus"] == smmu + u32(5, 0x400), "GMU stream")
     require(nodes[GPU]["qcom,gmu"] == nodes[GMU]["phandle"], "GMU link")
     require(cells(nodes[GPU]["interrupts"]) == (0, 300, 4), "GPU IRQ")
+    # Thermal: both GPU zones read an enabled TSENS, trip passive at the stock
+    # 95 C (gpuss-N-step), critical at 110 C, and cool the GPU itself.
+    gpu = nodes[GPU]["phandle"]
+    for z in ("gpuss0-thermal", "gpuss1-thermal"):
+        base = "/thermal-zones/" + z
+        sensor = nodes[base]["thermal-sensors"][:4]
+        src = [p for p in nodes if nodes[p].get("phandle") == sensor]
+        require(len(src) == 1 and gate.enabled(nodes, src[0]) and "thermal-sensor@" in src[0], z + " sensor")
+        trips = {nodes[p]["type"]: cells(nodes[p]["temperature"])[0]
+                 for p in nodes if p.startswith(base + "/trips/")}
+        require(trips.get(b"passive\0", 10**9) <= STOCK_GPU_PASSIVE_MC, z + " passive trip")
+        require(trips.get(b"critical\0", 10**9) <= 110000, z + " critical trip")
+        require(any(nodes[p].get("cooling-device", b"")[:4] == gpu
+                    for p in nodes if p.startswith(base + "/cooling-maps/")), z + " cools the GPU")
     # OPPs: none above what every stock bin supports, each at its stock level.
     table = opps(nodes)
     require(table and all(hw is None for _, _, hw in table), "no supported-hw masks")
@@ -327,6 +345,16 @@ def mutate(nodes, name):
         m[MDSS]["status"] = OKAY
     elif name == "UFS enabled":
         m[SOC + "ufshc@1d84000"]["status"] = OKAY
+    elif name == "GPU passive trip raised":
+        trip = [q for q in m if q.startswith("/thermal-zones/gpuss0-thermal/trips/")
+                and m[q]["type"] == b"passive\0"][0]
+        m[trip]["temperature"] = u32(115000)
+    elif name == "GPU cooling map dropped":
+        for q in [q for q in m if q.startswith("/thermal-zones/gpuss1-thermal/cooling-maps/")]:
+            del m[q]
+    elif name == "TSENS disabled":
+        handle = m["/thermal-zones/gpuss0-thermal"]["thermal-sensors"][:4]
+        m[[q for q in m if m[q].get("phandle") == handle][0]]["status"] = OFF
     elif name == "GPU disabled":
         m[GPU]["status"] = OFF
     else:
@@ -339,7 +367,8 @@ MUTATIONS = ("zap-shader deleted", "zap-shader disabled", "dubai ZAP", "a615 ZAP
              "ZAP region mappable", "IPA GSI over ZAP", "speed-bin cell", "eFuse enabled",
              "550 MHz", "900 MHz", "450 MHz undervolt", "mask kept", "GMU disabled",
              "GPUCC disabled", "Adreno SMMU disabled", "GPU bypasses SMMU",
-             "GPU on apps SMMU", "MDSS enabled", "UFS enabled", "GPU disabled")
+             "GPU on apps SMMU", "MDSS enabled", "UFS enabled", "GPU disabled",
+             "GPU passive trip raised", "GPU cooling map dropped", "TSENS disabled")
 
 
 def check_mutations(nodes):
@@ -371,6 +400,33 @@ def check_cmdline(path):
     print("PASS command-line requirement: msm.separate_gpu_kms=1 with 5H's clock/PD policy")
 
 
+def check_efuse(qfprom, core, tsens, tsens_v2, kconfig, cand_dtb, prop_dtb):
+    q, c, t, v2, k = (Path(p).read_text() for p in (qfprom, core, tsens, tsens_v2, kconfig))
+    # The blocker: TSENS depends on the eFuse driver in Kconfig.
+    require(re.search(r"config QCOM_TSENS\n(?:\t.*\n)*?\tdepends on NVMEM_QCOM_QFPROM\n", k),
+            "QCOM_TSENS depends on NVMEM_QCOM_QFPROM")
+    # Option A: SC7280 (qcom,tsens-v2) uses ops with no calibrate hook.
+    require(re.search(r'\.compatible = "qcom,tsens-v2",\s*\.data = &data_tsens_v2', t), "tsens-v2 data")
+    ops = re.search(r"static const struct tsens_ops ops_generic_v2 = \{(.*?)\};", v2, re.S)[1]
+    require("calibrate" not in ops, "ops_generic_v2 has no calibrate hook")
+    require(re.search(r"struct tsens_plat_data data_tsens_v2 = \{\s*\.ops\s*= &ops_generic_v2,", v2),
+            "data_tsens_v2 uses ops_generic_v2")
+    # Option B: QFPROM writes need a second register region.
+    probe = q[q.index("static int qfprom_probe("):]
+    second = probe.index("platform_get_resource(pdev, IORESOURCE_MEM, 1);")
+    require(probe.index("qfprom_reg_write") > second and "if (res) {" in probe[second:second + 80],
+            "qfprom_reg_write only with resource 1")
+    require('device_property_present(config->dev, "read-only")' in c, "nvmem honours read-only")
+    cand, prop = load(cand_dtb), load(prop_dtb)
+    require(cand[EFUSE].get("status") == OFF, "the candidate keeps the eFuse node disabled (option A)")
+    e = prop[EFUSE]
+    require(gate.enabled(prop, EFUSE) and "read-only" in e and
+            cells(e["reg"]) == (0, 0x784000, 0, 0xa20), "option B: one corrected-values region, read-only")
+    print("PASS F6: TSENS is blocked only by Kconfig (depends on NVMEM_QCOM_QFPROM); SC7280 tsens-v2 "
+          "reads no eFuse (option A: driver built, node disabled); QFPROM writes need a second "
+          "region (option B: one region, read-only)")
+
+
 def main(argv):
     cmd, args = argv[0] if argv else "", argv[1:]
     if cmd == "sources" and len(args) == 4:
@@ -383,6 +439,8 @@ def main(argv):
         check_dt(*args)
     elif cmd == "cmdline" and len(args) == 1:
         check_cmdline(args[0])
+    elif cmd == "efuse" and len(args) == 7:
+        check_efuse(*args)
     else:
         sys.exit(__doc__)
 
