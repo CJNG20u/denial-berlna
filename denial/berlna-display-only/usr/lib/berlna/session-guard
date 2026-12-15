@@ -1,0 +1,51 @@
+#!/bin/bash
+# berlna display-only session guard (Phase 8). Root, from berlna-session-guard.service.
+#
+# The display-only kernel has no TSENS driver (the eFuse gate keeps it out), so
+# Linux cannot read SoC temperatures. This bounds the first graphical session:
+#   - caps every cpufreq policy at BERLNA_CPU_CAP_KHZ (highest available
+#     frequency at or below it; default 1804800 kHz)
+#   - every 10 s logs uptime, MemAvailable, deniald RSS and every thermal zone
+#     to the journal and /dev/kmsg (the USB console shows kmsg)
+#   - stops denial.service when a zone reads at least BERLNA_THERMAL_STOP_MC
+#     (default 70000 m°C), when MemAvailable falls below BERLNA_MEM_FLOOR_KIB
+#     (default 524288), or after BERLNA_SESSION_MAX_SEC (default 900 s)
+# It never reboots or powers off: the USB shell and the panel console remain.
+set -u
+cap=${BERLNA_CPU_CAP_KHZ:-1804800}
+stop_mc=${BERLNA_THERMAL_STOP_MC:-70000}
+floor=${BERLNA_MEM_FLOOR_KIB:-524288}
+max=${BERLNA_SESSION_MAX_SEC:-900}
+say() { echo "BERLNA-GUARD: $*"; echo "BERLNA-GUARD: $*" >/dev/kmsg 2>/dev/null; }
+stop_session() { say "STOP $*"; systemctl stop denial.service; say "denial.service stopped; console only"; exit 0; }
+
+for p in /sys/devices/system/cpu/cpufreq/policy*; do
+	[ -r "$p/scaling_available_frequencies" ] || continue
+	best=0
+	for f in $(cat "$p/scaling_available_frequencies"); do
+		[ "$f" -le "$cap" ] && [ "$f" -gt "$best" ] && best=$f
+	done
+	[ "$best" -gt 0 ] && echo "$best" >"$p/scaling_max_freq" &&
+		say "${p##*/} max $(cat "$p/scaling_max_freq") kHz (cap $cap)"
+done
+zones=$(ls -d /sys/class/thermal/thermal_zone* 2>/dev/null | wc -l)
+say "start: $zones thermal zone(s); stop at ${stop_mc} m°C, MemAvailable < ${floor} KiB or ${max} s"
+[ "$zones" -gt 0 ] || say "WARNING no thermal zone: temperature is not observable"
+start=$(cut -d. -f1 /proc/uptime)
+while sleep 10; do
+	now=$(cut -d. -f1 /proc/uptime)
+	avail=$(awk '/^MemAvailable:/ {print $2}' /proc/meminfo)
+	pid=$(pidof deniald | cut -d' ' -f1)
+	rss=$([ -n "$pid" ] && awk '/^VmRSS:/ {print $2}' "/proc/$pid/status" 2>/dev/null)
+	temps= hot=
+	for z in /sys/class/thermal/thermal_zone*; do
+		[ -r "$z/temp" ] || continue
+		t=$(cat "$z/temp" 2>/dev/null) || continue
+		temps="$temps $(cat "$z/type")=$t"
+		[ "$t" -ge "$stop_mc" ] && hot="$(cat "$z/type")=$t"
+	done
+	say "t=$((now - start))s avail=${avail}KiB deniald_rss=${rss:-none}KiB temps:${temps:- none}"
+	[ -z "$hot" ] || stop_session "thermal limit: $hot m°C"
+	[ "$avail" -ge "$floor" ] || stop_session "memory floor: MemAvailable ${avail} KiB"
+	[ $((now - start)) -lt "$max" ] || stop_session "time limit ${max} s"
+done

@@ -325,3 +325,23 @@ ended with status 143. The full retry passed 46/46 checks and six
 offline tests passed. RSS rose across the first two launches and remained
 elevated after idle. See [measurements and evidence](phase-7-client.md).
 CI skipped. Host only, hardware still NO-GO.
+
+## Phase 8 · First graphical boot preparation (host only)
+
+**Verified locally** on `942a2c6` plus this change. See the
+[Phase 8 report](phase-8-progress.md) and the
+[physical trial plan](../docs/phase-8-first-graphical-boot.md).
+- One integrated ARM64 Image: 6D display and the Tianma panel built in, and
+  6E.1 touch. Two DTBs (display, display-touch). The config delta is exactly
+  the recorded 18 options; the storage gate passes; GPU, TSENS and eFuse
+  are absent.
+- A static KMS test keeps the running mode and checks orientation and touch.
+  A PID-1 RAM-root step was validated in QEMU with the real 588 MB root.
+- A 307-package display root with exported kms_swrast selection and `cmp`,
+  and a bounded-session guard.
+
+Fixed before any hardware use: an un-exported `LIBGL_ALWAYS_SOFTWARE`, a
+missing `cmp`, and a fetcher that could not switch roots from the ACM shell.
+**Recovery remains NO-GO** for full restore. The RAM-only return path is
+evidenced by boots 1–4, and boot 5's return is unrecorded. No packaging, no
+device operation, no independent review claimed.

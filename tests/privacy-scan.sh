@@ -69,7 +69,8 @@ for f in "${files[@]}"; do
 	grep -oiE '\b([0-9a-f]{2}:){5}[0-9a-f]{2}\b' <<<"$content" \
 		| grep -viE '^(00:){5}00$|^(ff:){5}ff$' | grep . >/dev/null && bad "$f: MAC address"
 	grep -qE 'BEGIN [A-Z ]*PRIVATE KEY|ghp_[A-Za-z0-9]{30,}|github_pat_|AKIA[0-9A-Z]{16}' <<<"$content" && bad "$f: credential/key material"
-	grep -qE '/home/[a-z_][a-z0-9_-]*/' <<<"$content" && bad "$f: absolute home path"
+	# /home/denial/ is the RAM image's own diagnostic account (sysusers), not a host path.
+	grep -oE '/home/[a-z_][a-z0-9_-]*/' <<<"$content" | grep -vqx '/home/denial/' && bad "$f: absolute home path"
 	grep -qiE '\b(serialno|ro\.serialno|androidboot\.serialno)\]?: ?\[?[A-Z0-9]{8,}' <<<"$content" && bad "$f: device serial in getprop format"
 	grep -qE '^\[[a-z0-9._-]+\]: \[' <<<"$content" && [[ $(grep -cE '^\[[a-z0-9._-]+\]: \[' <<<"$content") -gt 20 ]] \
 		&& bad "$f: looks like a raw getprop dump"

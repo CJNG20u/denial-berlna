@@ -3,7 +3,7 @@
 repositories. HOST ONLY: reads pacman sync databases; installs nothing,
 runs no package code, touches no device.
 
-  resolve DBDIR LISTDIR [--droidloom] [--lock FILE] [--minimal | --emulation]
+  resolve DBDIR LISTDIR [--droidloom] [--lock FILE] [--minimal | --emulation | --display]
         Resolve image/packages/base + image/packages/phonewave (phonewave's
         image/build package lists) the way pacman would, with the repository
         order of `image/build --published`:
@@ -12,6 +12,7 @@ runs no package code, touches no device.
         packages, every repository's share, and unresolved dependencies.
         --minimal resolves only the graphical core (see MINIMAL) instead.
         --emulation selects the graphical core with software Mesa for QEMU.
+        --display selects the berlna display-only milestone set (see DISPLAY).
         --lock writes "repo name version sha256" lines: the pinned set.
 
 DBDIR holds <repo>.db for each repository; signatures are checked by the
@@ -33,6 +34,10 @@ MINIMAL = ["base", "denial", "mesa-denial", "vulkan-freedreno-denial"]
 # place of mesa-denial, which has no software or virtio renderer. For QEMU
 # tests and the display-only investigation; never the phone's GPU stack.
 EMULATION = ["base", "denial", "mesa", "vulkan-swrast"]
+# berlna DISPLAY-ONLY milestone (Phase 8): the emulation set validated in
+# Phase 7, so llvmpipe renders while MSM KMS (no GPU) scans out, plus
+# diffutils, whose cmp denial-session needs for a root-owned outputs.conf.
+DISPLAY = EMULATION + ["diffutils"]
 # What denial itself requires that a RAM-only diagnostic session would not
 # use; reported, not removed (that would need repackaging).
 DIAG_UNUSED = ["git", "xorg-xwayland", "zenity", "xdg-desktop-portal-gtk",
@@ -209,10 +214,11 @@ def main(argv):
     droidloom = "--droidloom" in argv
     minimal = "--minimal" in argv
     emulation = "--emulation" in argv
+    display = "--display" in argv
     lock = argv[argv.index("--lock") + 1] if "--lock" in argv else None
     repos = REPOS + (["droidloom"] if droidloom else [])
     res = Resolver(dbdir, repos)
-    wanted = (EMULATION if emulation else MINIMAL if minimal else
+    wanted = (DISPLAY if display else EMULATION if emulation else MINIMAL if minimal else
               read_list(Path(listdir) / "base") + read_list(Path(listdir) / "phonewave"))
     if droidloom:
         wanted += ["droidloom-runtime", "droidloom-image"]
@@ -223,7 +229,8 @@ def main(argv):
     unique = {p["name"]: (r, p) for r, p in res.chosen.values()}
     isize = sum(p["isize"] for _, p in unique.values())
     csize = sum(p["csize"] for _, p in unique.values())
-    label = ("EMULATION ONLY software-rendering core" if emulation else "minimal graphical core" if minimal
+    label = ("berlna display-only software-rendering core" if display
+             else "EMULATION ONLY software-rendering core" if emulation else "minimal graphical core" if minimal
              else "full image" + (" + Droidloom" if droidloom else ""))
     print(f"selection={label}")
     print(f"requested={len(wanted)} packages={len(unique)}")

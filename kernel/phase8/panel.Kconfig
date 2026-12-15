@@ -1,0 +1,10 @@
+
+config DRM_PANEL_MOTOROLA_BERLNA_TIANMA
+	tristate "Motorola Edge 2021 (berlna) Tianma NT36672E DSC panel"
+	depends on OF
+	depends on DRM_MIPI_DSI
+	select DRM_DISPLAY_DSC_HELPER
+	select DRM_DISPLAY_HELPER
+	help
+	  Phase 6D berlna panel: takes over the panel ABL left running, with
+	  inherited bias and no backlight or PMIC control. Scratch trees only.

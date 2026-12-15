@@ -1,0 +1,72 @@
+# berlna Phase 8: optional RAM root filesystem, SOURCED by the stage-1 init
+# (PID 1, BusyBox sh) after DIAG-SUMMARY. Only the private Phase 8 initramfs
+# variant carries this file; scripts/host/phase8-initramfs.sh inserts the one
+# line that sources it. Without berlna.rootfs=1 it does nothing.
+#
+# Requires berlna.usbnet=1 (the NCM link, phone 172.16.42.1, host .2 by the
+# init's DHCP). Then, as PID 1, because switch_root must run as PID 1:
+#   1. waits at most berlna.rootfs_wait seconds (default 300, 5..1800) for
+#      http://172.16.42.2:8080/rootfs.manifest. The ACM shell is already up;
+#      `touch /run/rootfs-cancel` there cancels at any point before step 4.
+#   2. runs fetch-rootfs --no-switch: memory check, download, SHA-256, extract
+#      into tmpfs; any failure removes both tmpfs.
+#   3. copies the touch firmware (if this initramfs has it) and the marker
+#      history into the new root
+#   4. stops every other process (the ACM shell, httpd, udhcpd) and execs
+#      switch_root into the new root's systemd
+# Every failure, timeout or cancellation returns to the init: the diagnostic
+# shell stays on ttyGS0 and nothing has touched storage.
+rootfs_step() {
+	cmdline_has berlna.rootfs=1 || return 0
+	if [ -z "$USBNET" ] && [ -z "$QEMU_TEST" ]; then
+		marker "ROOTFS-SKIP berlna.rootfs=1 needs berlna.usbnet=1"
+		return 0
+	fi
+	url=http://172.16.42.2:8080
+	wait=$(sed -n 's/.*berlna\.rootfs_wait=\([0-9]*\).*/\1/p' /proc/cmdline)
+	case $wait in '') wait=300 ;; *[!0-9]*) wait=300 ;; esac
+	[ ${#wait} -le 4 ] || wait=300
+	[ "$wait" -ge 5 ] || wait=5
+	[ "$wait" -le 1800 ] || wait=1800
+	if [ -n "$QEMU_TEST" ]; then
+		# Emulation only: virtio-net stands in for the NCM link.
+		ip link set eth0 up && ip addr add 172.16.42.1/24 dev eth0 || fail "rootfs: qemu eth0"
+	fi
+	marker "ROOTFS-WAIT up to ${wait}s for $url/rootfs.manifest (cancel: touch /run/rootfs-cancel)"
+	waited=0
+	until wget -q -T 5 -O /dev/null "$url/rootfs.manifest" 2>/dev/null; do
+		[ -e /run/rootfs-cancel ] && { marker "ROOTFS-CANCELLED before download; shell stays"; return 0; }
+		[ "$waited" -lt "$wait" ] || { marker "ROOTFS-TIMEOUT no manifest after ${wait}s; shell stays"; return 0; }
+		sleep 5
+		waited=$((waited + 5))
+	done
+	marker "ROOTFS-FETCH $url"
+	fetch-rootfs "$url" --no-switch
+	rc=$?
+	if [ "$rc" != 0 ]; then
+		marker "ROOTFS-FAIL rc=$rc (2 manifest 3 memory 4 download 5 SHA-256 6 extract 7 root); shell stays"
+		return 0
+	fi
+	new=/run/rootfs-new
+	if [ -e /run/rootfs-cancel ]; then
+		umount "$new" 2>/dev/null; rmdir "$new" 2>/dev/null
+		marker "ROOTFS-CANCELLED after verification; root removed, shell stays"
+		return 0
+	fi
+	if [ -d /lib/firmware/novatek ]; then
+		mkdir -p "$new/usr/lib/firmware" && cp -a /lib/firmware/novatek "$new/usr/lib/firmware/" &&
+			marker "ROOTFS-FIRMWARE touch firmware copied for resume" ||
+			fail "rootfs: touch firmware copy"
+	fi
+	mkdir -p "$new/var/log" && cp /run/markers "$new/var/log/berlna-stage1-markers" 2>/dev/null
+	marker "ROOTFS-SWITCH to systemd; the ACM shell restarts as serial-getty@ttyGS0"
+	# kill(-1) from PID 1 reaches every process but PID 1.
+	kill -TERM -1 2>/dev/null
+	sleep 1
+	kill -KILL -1 2>/dev/null
+	mount --move /proc "$new/proc" 2>/dev/null
+	mount --move /sys "$new/sys" 2>/dev/null
+	mount --move /dev "$new/dev" 2>/dev/null
+	exec switch_root "$new" /usr/lib/systemd/systemd
+}
+rootfs_step

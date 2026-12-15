@@ -51,7 +51,8 @@ else
 				die "$lock: the private $repo.db is not the recorded snapshot"
 		done < <(grep '^# db ' "$lock")
 		case $lock in
-		*droidloom*) flags=(--droidloom) ;; *minimal*) flags=(--minimal) ;; *) flags=() ;;
+		*droidloom*) flags=(--droidloom) ;; *minimal*) flags=(--minimal) ;;
+		*emulation*) flags=(--emulation) ;; *display*) flags=(--display) ;; *) flags=() ;;
 		esac
 		python3 -I -B scripts/host/denial-userspace.py resolve "$priv/db" "$pw/image/packages" \
 			"${flags[@]}" --lock "$gnupg/lock" >"$gnupg/out" || { cat "$gnupg/out"; die "unresolved: $lock"; }

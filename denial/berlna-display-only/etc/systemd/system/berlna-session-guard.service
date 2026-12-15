@@ -1,0 +1,12 @@
+# berlna display-only: bound the first graphical session (see the script).
+[Unit]
+Description=berlna display-only session guard
+Before=denial.service
+
+[Service]
+Type=simple
+ExecStart=/usr/lib/berlna/session-guard
+StandardOutput=journal
+
+[Install]
+WantedBy=multi-user.target

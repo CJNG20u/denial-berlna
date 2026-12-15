@@ -1,0 +1,267 @@
+#!/usr/bin/env bash
+# Phase 8B/8C host checks: the integrated display-first kernel. HOST ONLY: no
+# device, boot image, FIT, flashing or firmware. The 5H snapshot is only read
+# and hash-checked, before and after. Builds go to a fresh private scratch tree.
+#
+#   DT      two candidate DTBs from the unchanged 5H board:
+#             display        5H + 6D (MSM DPU/DSI/DSC, Tianma panel)
+#             display-touch  5H + 6D + 6E (NT36675 on SPI13)
+#           base equals the 5H control DTB; 6D/6E delta and mutation checks;
+#           GPU, UFS and eFuse nodes stay disabled (GMU only via GPU); schema
+#   CONFIG  5H + 6D display.config + 6E.1 touch-builtin.config + phase8
+#           display.config resolves to an exact, recorded delta. The storage
+#           gate passes with no exception. USB gadget options equal 5H.
+#   BUILD   one full ARM64 Image from a private archive of pinned Perpetua with
+#           the 5H patches, the 6D MDSS patch, the 6D panel driver built in and
+#           the 6E/6E.1 touch patches. Panel, MSM KMS, touch and simpledrm are
+#           built in; no KUnit hook; no firmware embedded.
+#
+# EVIDENCE: $OUT_DIR/phase8-runs/<UTC>-<commit>/ keeps transcripts, configs,
+# the Image and both DTBs (private, UNREVIEWED host outputs: not a boot
+# image, not authorized for any device). PHASE8_SKIP_BUILD=1 skips the Image.
+source "$(dirname "$0")/../scripts/lib.sh"
+assert_no_device_ops
+unset KCONFIG_CONFIG KBUILD_OUTPUT KCONFIG_ALLCONFIG
+export PATH="$TOOLS_PREFIX/usr/bin:${DTSCHEMA_VENV:-$SRC_DIR/.venv}/bin:$PATH"
+need python3 git cpp dtc dt-validate make clang ld.lld nm patch sha256sum fdtget
+work=$(mktemp -d "${TMPDIR:-/tmp}/phase8.XXXXXXXX")
+work=$(realpath "$work")
+cd "$REPO_ROOT"
+head=$(git rev-parse HEAD)
+dirty=$(git status --porcelain -- kernel tests scripts device | wc -l)
+runs=$(realpath -m "$OUT_DIR/phase8-runs")
+[[ $runs != "$(realpath "$REPO_ROOT")"/* ]] || die "evidence directory inside the repository"
+evidence="$runs/$(date -u +%Y%m%dT%H%M%SZ)-${head:0:12}$( ((dirty)) && echo -dirty)"
+mkdir -p -m 700 "$runs"
+mkdir -m 700 "$evidence"
+keep_evidence() {
+	local rc=$?
+	trap - EXIT
+	set +e
+	exec >&3 2>&4
+	wait "$teepid" 2>/dev/null
+	cp -p "$work"/logs/* "$evidence"/ 2>/dev/null
+	printf 'rc=%s\nverdict=%s\nfinished=%s\n' "$rc" \
+		"$( ((rc)) && echo FAIL || echo PASS)" "$(date -u +%FT%TZ)" >"$evidence/RESULT"
+	(cd "$evidence" && find . -maxdepth 1 -type f ! -name SHA256SUMS -printf '%P\n' |
+		LC_ALL=C sort | xargs -r sha256sum >SHA256SUMS)
+	chmod -R go-rwx "$evidence"
+	echo "Evidence: $evidence (rc=$rc, SHA256SUMS $(sha256sum "$evidence/SHA256SUMS" | cut -c1-16))"
+	rm -rf -- "$work"
+	exit "$rc"
+}
+exec 3>&1 4>&2
+mkdir "$work/logs"
+logs="$work/logs"
+exec > >(tee "$logs/runner.log") 2>&1
+teepid=$!
+trap keep_evidence EXIT
+trap 'exit 1' HUP INT TERM
+
+pinned=0c4e7e76fc3d54fdea38b6994f89443a24aa73b8
+snapshot="$OUT_DIR/preserved-phase5h"
+art="$snapshot/artifacts"
+image="$snapshot/UNSAFE-chainload-diag-5h/chainload-diag-5h-UNSAFE.img"
+stock="$OUT_DIR/firmware/effective/berlna-effective.dtb"
+d6d=kernel/phase6d d6e=kernel/phase6e d6e1=kernel/phase6e1 d=kernel/phase8
+drv=drivers/input/touchscreen/nt36536
+baseline() {
+	(cd "$snapshot" && printf '%s  SHA256SUMS.baseline\n' \
+		ce6b14ddaa0b2bc73ec394daf16956edf034517465ab7ab4df5b7bc43dde2cbd | sha256sum -c --quiet -)
+	(cd "$snapshot" && sha256sum --quiet -c SHA256SUMS.baseline)
+	printf '%s  %s\n' f41bdd3a44926d0801cb1a18c63954cb6a15e81b3bdab252efba5436c8c77ae1 "$image" |
+		sha256sum -c --quiet -
+	echo "PASS 5H manifest, all regular files and image SHA-256"
+}
+{
+	echo "repo_head=$head"
+	echo "repo_changes=$dirty"
+	echo "perpetua_pinned=$pinned"
+	for x in "$d"/* "$d6d"/{display.config,berlna-display.dtsi,candidate.dts,panel-motorola-berlna-tianma.c,tianma.h,0001-*.patch} \
+		"$d6e"/{berlna-touch.dtsi,candidate.dts,0001-*.patch} "$d6e1"/{touch-builtin.config,0002-*.patch} \
+		device/berlna/sm7325-motorola-berlna.dts "$0"; do
+		echo "sha256 $(sha256sum "$x" | cut -d' ' -f1) $x"
+	done
+	echo "sha256 $(sha256sum "$art/config-berlna-stage1" | cut -d' ' -f1) 5H config-berlna-stage1"
+	for tool in clang ld.lld make dtc dt-validate python3; do
+		echo "tool $tool: $("$tool" --version 2>&1 | head -1)"
+	done
+} >"$logs/INPUTS"
+baseline
+[[ $(git -C "$KERNEL_SRC" rev-parse HEAD) == "$pinned" ]] || die "expected the pinned Perpetua tree"
+for protected in "$OUT_DIR" "$KERNEL_SRC" "$REPO_ROOT"; do
+	[[ $work != "$(realpath "$protected")/"* ]] || die "use a separate TMPDIR for scratch builds"
+done
+[[ -f $stock ]] || die "the private stock DTB is required"
+if grep -rlnE 'phase8|phase6d|berlna-display|berlna-touch' device scripts/*.sh kernel/patches kernel/configs; then
+	die "a candidate leaked into a bootable path"
+fi
+
+# 1. DT. Both candidates come from the unchanged board.
+dts() {
+	cpp -nostdinc -undef -D__DTS__ -x assembler-with-cpp -I "$KERNEL_SRC/include" \
+		-I "$KERNEL_SRC/arch/arm64/boot/dts/qcom" -I device/berlna -I "$d6d" -I "$d6e" "$1" -o "$work/$2.pp"
+	dtc -q -I dts -O dtb -o "$work/$2.dtb" "$work/$2.pp"
+}
+dts device/berlna/sm7325-motorola-berlna.dts base
+dts "$d6d/candidate.dts" display
+dts "$d6e/candidate.dts" display-touch
+cmp "$work/base.dtb" "$art/sm7325-motorola-berlna.dtb"
+echo "PASS scratch base equals the 5H control DTB"
+python3 -I -B scripts/host/phase6d.py "$work/base.dtb" "$work/display.dtb"
+python3 -I -B scripts/host/phase6e.py "$work/display.dtb" "$work/display-touch.dtb"
+# What stays off in both. fdtget prints nothing for a node without status.
+status() { fdtget -t s "$1" "$2" status 2>/dev/null || echo okay; }
+for dtb in display display-touch; do
+	for node in /soc@0/gpu@3d00000 /soc@0/ufshc@1d84000 /soc@0/efuse@784000; do
+		[[ $(status "$work/$dtb.dtb" "$node") == disabled ]] || die "$dtb: $node is not disabled"
+	done
+	for node in /soc@0/display-subsystem@ae00000 /soc@0/display-subsystem@ae00000/display-controller@ae01000 \
+		/soc@0/display-subsystem@ae00000/dsi@ae94000 /soc@0/display-subsystem@ae00000/phy@ae94400; do
+		[[ $(status "$work/$dtb.dtb" "$node") == okay ]] || die "$dtb: $node is not enabled"
+	done
+	[[ $(fdtget -t s "$work/$dtb.dtb" /soc@0/display-subsystem@ae00000/dsi@ae94000/panel@0 compatible) == \
+		motorola,berlna-tianma-nt36672e ]] || die "$dtb: panel"
+done
+[[ $(status "$work/display.dtb" /soc@0/geniqup@ac0000/spi@a94000) == disabled ]] || die "display-only DTB enables SPI13"
+[[ $(status "$work/display-touch.dtb" /soc@0/geniqup@ac0000/spi@a94000) == okay ]] || die "display-touch DTB lacks SPI13"
+
+# The GMU node keeps its 5H status. msm adds it to the KMS match only through an
+# available GPU node, and its own probe only registers a component.
+git -C "$KERNEL_SRC" show "$pinned:drivers/gpu/drm/msm/msm_drv.c" >"$work/msm_drv.c"
+grep -q 'if (!np || !of_device_is_available(np) || !adreno_has_gpu(np))' "$work/msm_drv.c" ||
+	die "msm no longer gates the GMU on an available GPU"
+echo "PASS GPU, UFS and eFuse disabled in both (GMU reachable only through the GPU); MDSS/DPU/DSI/PHY and panel enabled; touch only in display-touch"
+schema="$OUT_DIR/kbuild/Documentation/devicetree/bindings/processed-schema.json"
+mkdir "$work/bindings"
+cp "$schema" "$work/bindings/"
+for dtb in base display display-touch; do
+	dt-validate -s "$schema" "$work/$dtb.dtb" 2>&1 | sed 's/^[^:]*: //' | sort >"$logs/schema-$dtb"
+done
+# The panel and touch compatibles are new (6D/6E carry their bindings): only
+# "unknown compatible" style diagnostics for exactly those may be added.
+for dtb in display display-touch; do
+	comm -13 "$logs/schema-base" "$logs/schema-$dtb" >"$logs/schema-delta-$dtb"
+	if grep -vE 'motorola,berlna-tianma-nt36672e|novatek,nt36675-spi' "$logs/schema-delta-$dtb"; then
+		die "$dtb adds a schema diagnostic outside the new compatibles"
+	fi
+done
+cp "$work"/{display,display-touch}.dtb "$logs/"
+for dtb in display display-touch; do mv "$logs/$dtb.dtb" "$logs/UNREVIEWED-$dtb.dtb"; done
+echo "PASS upstream schema adds nothing beyond the two new compatibles"
+
+# 2. CONFIG and BUILD.
+if [[ ${PHASE8_SKIP_BUILD:-0} == 1 ]]; then
+	echo "SKIP ARM64 Image build (PHASE8_SKIP_BUILD=1)"
+	baseline
+	echo "PASS Phase 8 host checks (no build)"
+	exit 0
+fi
+src="$work/src" obj="$work/kbuild"
+mkdir "$src" "$obj"
+git -C "$KERNEL_SRC" archive "$pinned" | tar -x -C "$src"
+for p in kernel/patches/*.patch; do
+	git -C "$src" apply "$REPO_ROOT/$p" || die "5H patch does not apply: $p"
+done
+cp device/berlna/sm7325-motorola-berlna.dts "$src/arch/arm64/boot/dts/qcom/"
+cp bootloader/include/berlna_diag.h bootloader/include/berlna_fb.h "$src/include/linux/"
+for p in "$d6d"/0001-*.patch "$d6e"/0001-*.patch "$d6e1"/0002-*.patch; do
+	patch -s --batch --fuzz=0 -d "$src" -p1 <"$p" || die "$p does not apply"
+done
+# The panel driver in tree, with its commands generated from the stock streams.
+mkdir "$work/gen"
+dtc -I dts -O dtb kernel/phase6c/fixture.dts -o "$work/gen/fixture.dtb"
+python3 -I -B tests/test-phase6c.py "$stock" "$SRC_DIR/lineage-kernel-sm7325" "$KERNEL_SRC" \
+	"$work/gen" generate >"$logs/panel-generate" 2>&1 || { cat "$logs/panel-generate"; die "panel commands"; }
+pd="$src/drivers/gpu/drm/panel"
+cp "$d6d"/{panel-motorola-berlna-tianma.c,tianma.h} "$pd/"
+cp "$work/gen/commands.h" "$pd/commands.h"
+sha256sum "$pd/commands.h" | sed "s#$pd/##" >"$logs/commands.h.sha256"
+cat "$d/panel.Kconfig" >>"$pd/Kconfig"
+echo 'obj-$(CONFIG_DRM_PANEL_MOTOROLA_BERLNA_TIANMA) += panel-motorola-berlna-tianma.o' >>"$pd/Makefile"
+ARCH=arm64 "$src/scripts/kconfig/merge_config.sh" -m -O "$obj" "$art/config-berlna-stage1" \
+	"$d6d/display.config" "$d6e1/touch-builtin.config" "$d/display.config" >"$logs/merge" 2>&1 ||
+	{ cat "$logs/merge"; die "merge failed"; }
+make -s -C "$src" O="$obj" ARCH=arm64 LLVM=1 olddefconfig >"$logs/olddefconfig" 2>&1 ||
+	{ cat "$logs/olddefconfig"; die "olddefconfig failed"; }
+cp "$obj/.config" "$logs/config-phase8"
+python3 -I - "$obj/.config" "$d6d/display.config" "$d6e1/touch-builtin.config" "$d/display.config" <<'PYCONFIG' ||
+import re, sys
+def config(path):
+    out = {}
+    for line in open(path):
+        m = re.fullmatch(r"(CONFIG_\w+)=(.*)|# (CONFIG_\w+) is not set", line.strip())
+        if m:
+            out[m[1] or m[3]] = m[2] if m[1] else "n"
+    return out
+have = config(sys.argv[1])
+want = {}
+for p in sys.argv[2:]:
+    want.update(config(p))
+want.update({"CONFIG_DRM_SIMPLEDRM": "y", "CONFIG_DRM_FBDEV_EMULATION": "y", "CONFIG_FRAMEBUFFER_CONSOLE": "y",
+             "CONFIG_USB_CONFIGFS_ACM": "y", "CONFIG_USB_CONFIGFS_NCM": "y", "CONFIG_MODULES": "y",
+             "CONFIG_NVMEM_QCOM_QFPROM": "n", "CONFIG_QCOM_TSENS": "n", "CONFIG_SC_GPUCC_7280": "m",
+             "CONFIG_QCOM_SPMI_TEMP_ALARM": "y"})
+bad = {k: (v, have.get(k, "n")) for k, v in want.items() if have.get(k, "n") != v}
+if bad:
+    sys.exit(f"unresolved: {bad}")
+PYCONFIG
+	die "config did not resolve"
+python3 -I -B scripts/host/phase6e1.py production-config "$obj/.config"
+tests/check-kernel-storage.sh "$obj/.config" || die "storage gate"
+python3 -I - "$art/config-berlna-stage1" "$obj/.config" >"$logs/config-delta" <<'PYDELTA' || die "config delta"
+import re, sys
+def config(path):
+    out = {}
+    for line in open(path):
+        m = re.fullmatch(r"(CONFIG_\w+)=(.*)|# (CONFIG_\w+) is not set", line.strip())
+        if m:
+            out[m[1] or m[3]] = m[2] if m[1] else "n"
+    return out
+a, b = map(config, sys.argv[1:])
+for k in sorted(set(a) | set(b)):
+    if a.get(k, "n") != b.get(k, "n"):
+        print(f"{k} {a.get(k, 'n')} -> {b.get(k, 'n')}")
+PYDELTA
+if grep -E '^CONFIG_(USB|PHY|TYPEC|EXTCON|SCSI|MMC|MTD|BLK|NVMEM|THERMAL|QCOM_TSENS|ARM_SMMU|CPU_FREQ|REGULATOR)' \
+	"$logs/config-delta"; then
+	die "the delta reaches USB, storage, thermal, SMMU, cpufreq or regulator options"
+fi
+if [[ -f $d/config-delta.expected ]]; then
+	diff "$d/config-delta.expected" "$logs/config-delta" || die "config delta differs from the recorded one"
+	echo "PASS config: $(wc -l <"$logs/config-delta") resolved changes over 5H, equal to the recorded delta"
+else
+	echo "NOTE no recorded delta yet: $(wc -l <"$logs/config-delta") changes in config-delta"
+fi
+SECONDS=0
+make -C "$src" O="$obj" ARCH=arm64 LLVM=1 -j"$(nproc)" Image >"$logs/build-Image" 2>&1 ||
+	{ tail -60 "$logs/build-Image"; die "Image build failed"; }
+grep -E 'error:' "$logs/build-Image" && die "build errors"
+# The one known upstream warning in dpu_crtc.c is tolerated; nothing else in our paths.
+if grep -E '(drivers/gpu/drm/(msm|panel)|nt36536|spi-geni|dma/qcom).*warning:' "$logs/build-Image" |
+	grep -v 'dpu_crtc.c:.*add explicit braces'; then
+	die "warnings in the display or touch path"
+fi
+cp "$obj/System.map" "$logs/System.map"
+map="$obj/System.map"
+for sym in dpu_kms_init msm_dsi_host_init dsi_phy_7nm_7280_cfgs tianma_driver nvt_ts_probe nvt_spi_driver \
+	spi_geni_driver gpi_driver simpledrm_platform_driver mdss_platform_driver msm_fbdev_driver_fbdev_probe; do
+	grep -qE " [tTdDbBrR] $sym$" "$map" || die "missing built-in $sym"
+done
+# The linker always emits the KUnit suite markers; the sections must be empty.
+for sec in __kunit_suites __kunit_init_suites; do
+	[[ $(awk -v s="${sec}_start" '$3 == s {print $1}' "$map") == \
+		$(awk -v e="${sec}_end" '$3 == e {print $1}' "$map") ]] || die "KUnit suites in the Image ($sec)"
+done
+if grep -iE ' [tTdD] [a-z0-9_]*kunit' "$map" | grep -vE ' __kunit_(init_)?suites_(start|end)$'; then
+	die "KUnit code in the Image"
+fi
+grep -q '^CONFIG_KUNIT=y' "$obj/.config" && die "CONFIG_KUNIT enabled"
+if grep -qE ' [tTdD] (qfprom_driver|tsens_driver|ufshcd_init)$' "$map"; then die "eFuse, TSENS or UFS built in"; fi
+cp "$obj/arch/arm64/boot/Image" "$logs/UNREVIEWED-Image"
+(cd "$logs" && sha256sum UNREVIEWED-Image UNREVIEWED-display.dtb UNREVIEWED-display-touch.dtb) >"$logs/outputs.sha256"
+echo "PASS ARM64 Image ($(du -h "$obj/arch/arm64/boot/Image" | cut -f1), ${SECONDS}s): MSM KMS, Tianma panel," \
+	"NT36675 touch and simpledrm built in; no GPU node, eFuse, TSENS, UFS or KUnit; not packaged"
+cat "$logs/outputs.sha256"
+baseline
+echo "PASS Phase 8 host checks"
