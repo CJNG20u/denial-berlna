@@ -215,7 +215,7 @@ U-Boot's code bytes are identical to boot 4; only the appended DTB changed.
 
 | Artifact | SHA-256 | Status |
 |---|---|---|
-| **Phase 5H diagnostic image** `$OUT_DIR/UNSAFE-chainload-diag-5h/chainload-diag-5h-UNSAFE.img` (19,456,000 bytes) | `f41bdd3a44926d0801cb1a18c63954cb6a15e81b3bdab252efba5436c8c77ae1` | **UNREVIEWED / NOT AUTHORIZED** |
+| **Phase 5H diagnostic image** `$OUT_DIR/UNSAFE-chainload-diag-5h/chainload-diag-5h-UNSAFE.img` (19,468,288 bytes; corrected in the final safety review) | `f41bdd3a44926d0801cb1a18c63954cb6a15e81b3bdab252efba5436c8c77ae1` | **UNREVIEWED / NOT AUTHORIZED** |
 | Diagnostic payload FIT | `b3cf057e8ff35415a222b3cecb618db810e133caa198c73b622e0b1a156ae721` | — |
 | Diagnostic payload DTB | `fb8f691f4631cb02c2619d7a1a03e0b606af7e3665578744b527edcbb4294944` | — |
 | Diagnostic U-Boot `u-boot-berlna-diag.bin` | `0f403ed2de8b83d6adf1be7326aaf87013fa856df230abe8feba242ff9ae2620` | code identical to boot 4 |

@@ -31,7 +31,7 @@ carries the inverted `lmb_alloc()` check and must not be booted again:
 
 | Item | Value |
 |---|---|
-| Phase 5C image (preserved) | `$OUT_DIR/preserved-phase5f/UNSAFE-chainload-production-5c/chainload-boot-UNSAFE.img` (private, outside the repo; `$OUT_DIR/UNSAFE-chainload/` now holds the corrected Phase 5G production build) |
+| Phase 5C image (preserved) | `$OUT_DIR/preserved-phase5f/UNSAFE-chainload-production-5c/chainload-boot-UNSAFE.img` (private, outside the repo; `$OUT_DIR/UNSAFE-chainload/` now holds the current Phase 5H production build, not proposed for boot) |
 | Size | 19,456,000 bytes |
 | SHA-256 | `ed6300fdf6d54926b5d6c650e121c9ec2ce69b6d146f4ed570978b215116bbba` |
 | Reviewed in | Phase 5C (`reports/phase-5c-final-review.md`) |
@@ -71,7 +71,7 @@ The next attempt, if independently reviewed and explicitly approved, uses the
 | Item | Value |
 |---|---|
 | Phase 5H diagnostic image | `$OUT_DIR/UNSAFE-chainload-diag-5h/chainload-diag-5h-UNSAFE.img` (private, outside the repo) |
-| Size | 19,456,000 bytes |
+| Size | 19,468,288 bytes |
 | SHA-256 | `f41bdd3a44926d0801cb1a18c63954cb6a15e81b3bdab252efba5436c8c77ae1` |
 | Payload FIT | `b3cf057e…ae721`: same kernel and initramfs as production; DTB with the console enabled and `BERLNA_DIAG_CMDLINE` |
 | U-Boot diagnostic binary | `$OUT_DIR/artifacts/u-boot-berlna-diag.bin`, SHA-256 `0f403ed2de8b83d6adf1be7326aaf87013fa856df230abe8feba242ff9ae2620` (code identical to boot 4; only the appended control DTB changed) |

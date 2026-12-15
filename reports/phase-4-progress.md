@@ -74,3 +74,18 @@ Motorola's own kernel and every mainline SM7325 phone respect; both are now
 added. Linux breadcrumbs (codes 33–44, magenta on panic) and an on-screen
 console are in the diagnostic payload only. The new diagnostic image is
 **UNREVIEWED / NOT AUTHORIZED**; recovery readiness remains **NO-GO**.
+
+## Phase 5H final safety review
+
+[`phase-5h-final-safety-review.md`](phase-5h-final-safety-review.md): author
+review of diagnostic image `f41bdd3a…7ae1` (19,468,288 bytes) after CI runs
+49418745343 and 49424385294 passed. It verified:
+- the artifact, against the built kernel and DTB;
+- the framebuffer write bounds, in source and in the compiled code;
+- the `simpledrm`/`dispcc`/GDSC interactions;
+- that the firmware protections take effect;
+- the panic diagnostics.
+
+Verdict: **technical GO** for one RAM-only boot, conditional on an
+independent review (or the owner's explicit acceptance of the author review)
+and fresh written owner approval. Recovery readiness remains **NO-GO**.
