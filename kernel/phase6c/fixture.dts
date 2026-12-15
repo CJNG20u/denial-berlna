@@ -1,0 +1,38 @@
+// SPDX-License-Identifier: GPL-2.0-only
+/dts-v1/;
+
+/* Standalone graph for tests. All providers are inert mock identities. */
+/ {
+	l12c: io { status = "disabled"; };
+	lab: positive { status = "disabled"; };
+	ibb: negative { status = "disabled"; };
+	tlmm: gpio {
+		status = "disabled";
+		gpio-controller;
+		#gpio-cells = <2>;
+	};
+
+	dsi {
+		status = "disabled";
+		#address-cells = <1>;
+		#size-cells = <0>;
+		panel@0 {
+			compatible = "motorola,berlna-tianma-nt36672e";
+			status = "disabled";
+			reg = <0>;
+			vddio-supply = <&l12c>;
+			lab-supply = <&lab>;
+			ibb-supply = <&ibb>;
+			reset-gpios = <&tlmm 44 0>;
+			port {
+				input: endpoint { remote-endpoint = <&output>; };
+			};
+		};
+		port {
+			output: endpoint {
+				remote-endpoint = <&input>;
+				data-lanes = <0 1 2 3>;
+			};
+		};
+	};
+};

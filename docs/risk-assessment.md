@@ -23,6 +23,12 @@ and regulator ownership tests passed. **Inaccessible** — physical readiness
 timing, actual PMIC state and fault recovery, kernel runtime and safe handoff.
 A host test cannot authorize real power transitions.
 
+**Verified in [6C](../reports/phase-6c-progress.md)** — both DSC serializers
+agree and an even pingpong can use the single SC7280 encoder for two soft
+slices in the model. **Inaccessible** — sustained encoder throughput,
+rounded PHY rates, panel acceptance of the derived 60 Hz cold start,
+touch power retention and safe framebuffer handoff. Keep native scanout off.
+
 ## Historical research blockers
 
 | # | Blocker | Resolution path |

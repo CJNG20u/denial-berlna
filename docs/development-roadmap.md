@@ -18,17 +18,20 @@
 
 **Verified** — [6A results](../reports/phase-6a-progress.md) and
 [resource inventory](phase-6a-inventory.md). [6B mock tests](../reports/phase-6b-progress.md)
-and ARM64 adapter compile passed. Next proposed step is 6C host feasibility. Hardware access remains NO-GO.
+and ARM64 adapter compile passed. [6C panel tests](../reports/phase-6c-progress.md)
+verified packet replay, PPS agreement and a single-encoder route on host.
+Hardware access remains NO-GO.
 
 [Implementation plan, evidence and exit tests](phase-6-plan.md). Steps
-6C onward are proposals. No build, implementation or device access is authorized.
+6D onward are proposals. The next recommended work is isolated DRM/KMS
+modeling. This roadmap grants no build or device approval.
 
 | Step | Depends on | Exit criterion |
 |---|---|---|
 | 6A · Host baseline | 5H | Resource inventory, negative tests, placement and storage gates |
 | 6B · PM7325B | 6A | Host model passed. Physical sequencing and WLED behavior unverified |
-| 6C · LCD | 6A | Tianma timing, DSC throughput and packetization proven on paper and in tests |
-| 6D · DRM/KMS | 6B + 6C | Native scanout, brightness and atomic flips without GPU rendering |
+| 6C · LCD | 6A + 6B RAM model | Host feasibility passed. Sustained DSC rate and panel cold start remain open |
+| 6D · DRM/KMS | 6B + 6C | Prove clocks, votes, routing and handoff in isolation before any review of native scanout |
 | 6E · Novatek | 6A, then stable panel power | Correct multitouch after volatile firmware initialization |
 | 6F · Adreno | 6A and verified firmware | GPUCC/SMMU probe, render node and hardware GLES readback |
 | 6G · Wayland | 6D, then 6E + 6F | Software composition first, then accelerated input and explicit sync |

@@ -293,7 +293,8 @@ int pm6_prepare(struct pm6 *p)
 			pm6_unprepare(p);
 			return -EIO;
 		}
-		p->ram->elapsed_ms += 80;
+		if (!p->trace_commands)
+			p->ram->elapsed_ms += 80;
 	}
 	return 0;
 fail:
@@ -396,7 +397,8 @@ int pm6_unprepare(struct pm6 *p)
 			p->fault = true;
 			return -EIO;
 		}
-		p->ram->elapsed_ms += 16 + 70; /* display-off and sleep-in */
+		if (!p->trace_commands)
+			p->ram->elapsed_ms += 16 + 70; /* display-off and sleep-in */
 		p->ram->reset_high = false;
 	}
 	ret = drop_vote(p, IBB);

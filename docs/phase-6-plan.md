@@ -1,6 +1,6 @@
 # Phase 6 · From the firmware console to native graphics and input
 
-**6A host checks implemented.** See the [inventory](phase-6a-inventory.md) and
+**6A–6C host checks implemented.** See the [inventory](phase-6a-inventory.md) and
 [results](../reports/phase-6a-progress.md). The [5H diagnostic session](../reports/phase-5h-physical-boot.md)
 is the regression baseline. Recovery remains [NO-GO](recovery-readiness.md).
 This plan authorizes no further implementation, rebuild or device access. The milestones
@@ -36,7 +36,7 @@ to check against the board, never a mainline binding or a drop-in DTS.
 
 | Area | Edge 30 (dubai) / shared code | Edge (2021) berlna |
 |---|---|---|
-| Scanout | P dubai uses a 1080×2400 simple framebuffer. It supplies no working berlna panel graph. | B inherits 1080×2460, stride 4320, at 0xe1000000. S and L identify Tianma NT36672E video LCD. P `panel-novatek-nt36672e.c` has a single 1080×2408 mode. A board variant, command sequence and DSC setup are missing. |
+| Scanout | P dubai uses a 1080×2400 simple framebuffer. It supplies no working berlna panel graph. | B inherits 1080×2460, stride 4320, at 0xe1000000. S and L identify Tianma NT36672E video LCD. P `panel-novatek-nt36672e.c` has a single 1080×2408 mode. The 6C board candidate is isolated. |
 | Power | P dubai uses PM7250B on SIDs 8/9. | S PM7325B SID 3, WLED node named @d800 with registers at fb00/fc00, LCDB at fd00. M `drivers/video/backlight/qcom-spmi-wled.c` has PM7325B branches and `drivers/regulator/qpnp-lcdb-regulator.c` has chip-specific settings. P `qcom-wled.c` lacks that match and no corresponding LCDB driver was found. B only pins USB rails. |
 | Touch | P dubai SPI13 Goodix GT9916, 1 MHz, 1080×2400. | S and L `yupik-berlna-touchscreen.dtsi` identify Novatek, SE13 at a94000, CS0, 9.6 MHz maximum, TLMM 52–55, IRQ 81, reset 105, 1080×2460. M `drivers/input/touchscreen/nt36xxx` registers I²C. P has a separate SPI candidate. |
 | GPU | P dubai enables GPU and selects its own signed `qcom/sm7325/motorola/dubai/a660_zap.mbn`. | S pairs A642L with 0x06030500. P calls it adreno-635.0 and matches that ID in `drivers/gpu/drm/msm/adreno/a6xx_catalog.c`. M `drivers/gpu/msm/adreno-gpulist.h` A642L agrees on 512 KiB GMEM, `a660_sqe.fw`, `a660_gmu.bin` and ZAP basename `a660_zap`. B disables GPU. |
@@ -91,6 +91,12 @@ physical check until 6D. Never infer electrical compatibility from a name.
 
 ### 6C · Panel and DSC feasibility
 
+**Verified on host** — [6C report](../reports/phase-6c-progress.md).
+The 46 ON and two OFF packets match S and L. The fixed 60 Hz VFP model,
+128-byte PPS, packet grouping and one-engine allocation passed offline.
+**Inaccessible** — cold start, sustained DSC rate and PHY margin. Keep
+the [fixture](../kernel/phase6c/fixture.dts) disabled and outside B.
+
 Use L `dsi-panel-mot-tiamma-nt36672e-678-1080p-video-common.dtsi` and S
 panel `mipi_mot_vid_tianma_1080p_dsc_678`. Derive a dedicated compatible,
 four-lane burst video link, reset on TLMM 44, rail delays, DCS initialization,
@@ -108,6 +114,10 @@ pixel and lane clocks, bandwidth vote and DPU resource allocation agree
 in host tests. Block native takeover if any remain unresolved.
 
 ### 6D · Native DRM/KMS without GPU rendering
+
+**Recommendation** — start with disabled host fixtures. Exercise the full
+atomic resource map, CCF rate rounding, bandwidth votes and takeover errors.
+Leave B and the active console untouched. Physical use remains NO-GO.
 
 Join 6B and 6C. Review DRM_MSM, KMS, MDSS, DPU, DSI and 7 nm PHY dependencies.
 Wire P `mdss`, `mdss_mdp`, `mdss_dsi`, `mdss_dsi_phy` and reciprocal

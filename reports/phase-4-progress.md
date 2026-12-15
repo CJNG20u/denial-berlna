@@ -124,3 +124,15 @@ QEMU and 32,196 snapshot hashes passed. Initial compile, schema, leak
 checker and shell issues are recorded in the report. No boot artifact or
 hardware change. The push requests CI skip to avoid repackaging.
 **Recommendation** — 6C host-only feasibility. Hardware and recovery NO-GO.
+
+## Phase 6C · Offline Tianma panel and DSC
+
+**Verified** — [6C report](phase-6c-progress.md) records the work based on
+`63d6724`. Stock and Lineage agree on 48 packets. Both PPS generators
+agree on 128 bytes. Seven new Python tests, four C panel groups, isolated
+ARM64 object, pinned timing and allocation helpers, 6B tests, 101 earlier
+Python tests and generic QEMU passed. All 32,196 baseline files reverified.
+Fixed header, duplicate macro and rectangle field errors. The push requests
+CI skip to prevent repackaging. No device operations or bootable changes.
+**Recommendation** — GO for isolated 6D host work. Physical DSC throughput
+and handoff remain unverified. Hardware and recovery remain NO-GO.

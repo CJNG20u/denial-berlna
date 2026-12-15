@@ -45,6 +45,7 @@ struct pm6 {
 	unsigned int users[2], uv[2], brightness;
 	bool initialized, inherited, inherited_light, fault;
 	bool panel, scanout, owns_io;
+	bool trace_commands; /* 6C supplies the waits from the verified LP trace. */
 };
 
 /* Callers serialize all operations, including simulated panel events. */

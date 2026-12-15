@@ -33,7 +33,8 @@ and [recovery assessment](docs/recovery-readiness.md).
 | 5H. Diagnostic boot | Verified physical Linux session, private baseline preserved |
 | 6A. [Dependency inventory](docs/phase-6a-inventory.md) and regression checks | Host checks passed against 5H |
 | 6B. [PM7325B bias and backlight](reports/phase-6b-progress.md) | RAM model tested, Linux adapter compile-checked, hardware disabled |
-| 6C–6H. [Native graphics, input and userspace](docs/phase-6-plan.md) | Proposed |
+| 6C. [Tianma panel and DSC](reports/phase-6c-progress.md) | Offline replay, PPS comparison and ARM64 compile passed. Physical throughput unverified |
+| 6D–6H. [Native graphics, input and userspace](docs/phase-6-plan.md) | Proposed, starting with isolated DRM/KMS host work |
 | Further device experiments | **NO-GO**: see [docs/boot-blockers.md](docs/boot-blockers.md) and [docs/recovery-plan.md](docs/recovery-plan.md) §7 |
 
 Build instructions and handoff: [docs/BUILDING.md](docs/BUILDING.md). Historical build results: [reports/build-report.md](reports/build-report.md).

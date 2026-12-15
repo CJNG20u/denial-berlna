@@ -1,0 +1,3 @@
+# Scratch object only. No in-tree config, binding or module entry point.
+obj-m := berlna-panel-mock.o
+berlna-panel-mock-y := pm7325b.o panel.o linux-panel.o
