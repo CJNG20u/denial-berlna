@@ -227,25 +227,20 @@ CONFIG_DRM_GPUVM n -> y
 CONFIG_DRM_MSM n -> y
 CONFIG_DRM_MSM_GPU_STATE n -> y
 CONFIG_DRM_SCHED n -> y
+CONFIG_NVMEM_QCOM_QFPROM n -> y
 CONFIG_QCOM_MDT_LOADER m -> y
+CONFIG_QCOM_TSENS n -> y
 CONFIG_QCOM_UBWC_CONFIG m -> y
 CONFIG_SC_GPUCC_7280 m -> y'
 	[[ $(cat "$logs/config-delta") == "$expected" ]] ||
 		{ diff <(echo "$expected") "$logs/config-delta"; die "unexpected config delta"; }
 	echo "PASS config: $(wc -l <"$logs/config-delta") resolved changes over 5H, GPU only"
-	# F6 option A: the proposal fragment resolves TSENS, and the storage gate
-	# flags exactly the eFuse driver (the reviewed exception it would need).
-	pobj="$work/kbuild-f6"
-	mkdir "$pobj"
-	ARCH=arm64 "$src/scripts/kconfig/merge_config.sh" -m -O "$pobj" "$art/config-berlna-stage1" \
-		"$d/gpu.config" "$d/proposal-efuse-readonly.config" >"$logs/merge-f6" 2>&1 || die "F6 merge"
-	make -s -C "$src" O="$pobj" ARCH=arm64 LLVM=1 olddefconfig >"$logs/olddefconfig-f6" 2>&1 || die "F6 olddefconfig"
-	grep -qx 'CONFIG_QCOM_TSENS=y' "$pobj/.config" && grep -qx 'CONFIG_NVMEM_QCOM_QFPROM=y' "$pobj/.config" ||
-		die "F6 option A does not resolve TSENS"
-	gate=$(tests/check-kernel-storage.sh "$pobj/.config" 2>&1 || true)
+	# F6 option A is part of the candidate: the storage gate's only finding is
+	# the eFuse driver, and the candidate DT gives that driver no device.
+	gate=$(tests/check-kernel-storage.sh "$obj/.config" 2>&1 || true)
 	[[ $gate == "FAIL enabled storage or persistent-state option: CONFIG_NVMEM_QCOM_QFPROM=y" ]] ||
 		{ echo "$gate"; die "F6: unexpected storage-gate result"; }
-	echo "PASS F6 option A: TSENS resolves =y; the storage gate flags only CONFIG_NVMEM_QCOM_QFPROM (needs a reviewed exception)"
+	echo "PASS F6 option A: TSENS built in; the storage gate flags only CONFIG_NVMEM_QCOM_QFPROM, whose node stays disabled"
 	SECONDS=0
 	make -C "$src" O="$obj" ARCH=arm64 LLVM=1 -j"$(nproc)" Image >"$logs/build-Image" 2>&1 ||
 		{ tail -60 "$logs/build-Image"; die "Image build failed"; }
@@ -255,7 +250,7 @@ CONFIG_SC_GPUCC_7280 m -> y'
 	fi
 	map="$obj/System.map"
 	for sym in a6xx_gpu_init a6xx_gmu_resume adreno_zap_shader_load qcom_pas_is_available \
-		qcom_mdt_load gpu_cc_sc7280_driver msm_gpu_probe; do
+		qcom_mdt_load gpu_cc_sc7280_driver msm_gpu_probe tsens_driver qfprom_driver; do
 		grep -qE " [tTdDbBrR] $sym$" "$map" || die "missing built-in $sym"
 	done
 	if grep -qE ' [tT] (dpu_kms_init|msm_dsi_host_init)$' "$map"; then die "KMS built in"; fi

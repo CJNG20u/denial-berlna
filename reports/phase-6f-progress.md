@@ -134,8 +134,14 @@ storage gate keep off. The pinned sources show two ways out, and
   has no way to write fuses, and would let the GPU read its real speed bin.
   F1 still applies to fuse `0x60`.
 
-Neither option is in any candidate. Each needs independent review and the
-owner's decision, because it reverses a Phase 3 choice. The candidate checks
+**Option A is now in the 6F candidate (owner direction, 2026-12-15),
+preparation only.** `gpu.config` builds QFPROM and TSENS in, and
+`efuse@784000` stays disabled. The checker rejects any enabled node with a
+`qfprom` compatible. The full run (Image 46 MB, `tsens_driver` and
+`qfprom_driver` built in) shows a 10-option config delta, and the storage gate's
+only finding is `CONFIG_NVMEM_QCOM_QFPROM=y`, whose node stays disabled. That
+exception still needs independent review before any hardware use. Option B
+stays a proposal and in no candidate. The candidate checks
 also require both GPU zones to read an enabled TSENS block, to trip at or
 below the stock 95 °C and 110 °C, and to cool the GPU. Raising the trip,
 dropping the map or disabling the sensor is rejected (27 mutations).

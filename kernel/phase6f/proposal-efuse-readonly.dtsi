@@ -5,7 +5,7 @@
  * the storage gate forbids NVMEM_QCOM_QFPROM.
  *
  * Option B of F6, for the GPU speed bin only (F1/F2). Thermal does not need
- * it: option A (proposal-efuse-readonly.config with the eFuse node still
+ * it: option A (gpu.config: the QFPROM driver built, the eFuse node still
  * disabled) lets TSENS bind, because SC7280's tsens-v2 ops read no eFuse.
  *
  * Phase 3 disabled QFPROM because the driver can blow fuses. It can only when

@@ -419,6 +419,10 @@ def check_efuse(qfprom, core, tsens, tsens_v2, kconfig, cand_dtb, prop_dtb):
     require('device_property_present(config->dev, "read-only")' in c, "nvmem honours read-only")
     cand, prop = load(cand_dtb), load(prop_dtb)
     require(cand[EFUSE].get("status") == OFF, "the candidate keeps the eFuse node disabled (option A)")
+    # No other node may offer the QFPROM driver a device.
+    for path, props in cand.items():
+        if b"qfprom" in props.get("compatible", b""):
+            require(not gate.enabled(cand, path), "an enabled QFPROM node: " + path)
     e = prop[EFUSE]
     require(gate.enabled(prop, EFUSE) and "read-only" in e and
             cells(e["reg"]) == (0, 0x784000, 0, 0xa20), "option B: one corrected-values region, read-only")
