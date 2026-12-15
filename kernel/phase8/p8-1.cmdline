@@ -1,0 +1,1 @@
+rdinit=/init loglevel=8 printk.devkmsg=on clk_ignore_unused pd_ignore_unused panic=45 panic_on_oops=1 initcall_debug console=tty0 fbcon=font:TER16x32 berlna.breadcrumb=1 msm.separate_gpu_kms=1

@@ -11,8 +11,8 @@ reviewed. The [Phase 8 report](../reports/phase-8-progress.md) has the evidence.
 |---|---|---|
 | 1 | Independent review of 6D, 6E/6E.1 and the Phase 8 integration (`kernel/phase8`, `tools/kms-test`, `tools/rootfs-transfer/rootfs-step`, `scripts/host/phase8-initramfs.sh`, the display-only overlay) by a human or a separate reviewer | **Open.** Only author self-audits exist |
 | 2 | Owner decision on the recovery gate: the RAM-only return path in §5 (Android returned after boots 1–4), against the unresolved full-restore gaps in [recovery readiness](recovery-readiness.md) | **Open.** An owner decision, not an agent GO |
-| 3 | Record whether Android returned after the fifth boot (slot, vbmeta digest) | **Open.** Not in the repository |
-| 4 | Package the reviewed Image, DTB and Phase 8 initramfs into a FIT and v3 chainload image with the 5H U-Boot, using the 5H diagnostic command line plus `msm.separate_gpu_kms=1` | **Not done on purpose.** Creating the gated candidate waits for 1 |
+| 3 | Fifth boot's return to Android | **Owner-reported** 2026-12-15 (returned, functioning normally). Slot and vbmeta are not recorded; the pre-P8-1 read-only check covers them |
+| 4 | Package with `scripts/host/phase8-package.sh package RUN REVIEW_RECORD` (5H diagnostic U-Boot, `kernel/phase8/p8-1.inputs`, `kernel/phase8/p8-1.cmdline`). `validate` mode passes and writes nothing | **Workflow ready; not run.** `package` refuses without a review record naming every digest |
 | 5 | Pre-boot checklist of [first-boot-runbook.md](first-boot-runbook.md) §1–§5 (battery, cable, logger, read-only Android baseline) | Owner, at the time |
 | 6 | For P8-2: a private touch firmware archive from `scripts/host/touch-firmware-pack.py`, verified against the pinned digest | Owner/host, private |
 | 7 | For P8-3: the display-only root image (`$OUT_DIR/phase8-rootfs/image`) and a host NCM address of 172.16.42.2 | Built privately; see the report |
@@ -50,14 +50,17 @@ Command line: 5H diagnostic line + `msm.separate_gpu_kms=1`. No `berlna.usbnet`.
 2. Wait for `SHELL-READY ttyGS0` on the ACM logger (as in 5H). The panel may
    go dark when MSM takes over; the USB console does not depend on it.
 3. From the ACM shell, read only:
-   `dmesg | grep -iE 'msm|dpu|dsi|tianma|panel|simpledrm|drm' ; ls -l /dev/dri ; cat /sys/class/drm/card*-DSI-1/status`
+   `dmesg | grep -iE 'msm|dpu|dsi|tianma|panel|simpledrm|drm|smmu' ; ls -l /dev/dri ; cat /sys/class/drm/card*-DSI-1/status`
+   and the PMIC temperatures:
+   `for z in /sys/class/thermal/thermal_zone*; do echo "$(cat $z/type) $(cat $z/temp)"; done`
 4. Run `berlna-kms-test --seconds 20`. Expected markers:
    `KMS-OPEN … driver=msm`, `KMS-CONNECTOR … type=16 status=1`,
    `KMS-MODE … 1080x2460 … (kept, not changed)`, `KMS-SCANOUT`,
    `KMS-FLIP-OK frames=300 measured=…Hz`, `KMS-DONE`.
 5. Owner confirms on the panel: white 8-pixel border on all four edges; red
    top-left, green top-right, blue bottom-left, yellow bottom-right; eight
-   vertical colour bars; a black band moving downwards. Then return (§5).
+   vertical colour bars; a black band moving downwards. Repeat the
+   temperature read, save `dmesg` through the logger, then return (§5).
 
 **Success:** all markers plus the visual check. **Failure codes:** 2 no msm card
 (MSM did not bind: read dmesg), 3 no connected DSI connector, 4 no running
@@ -107,7 +110,25 @@ Nothing is written to the phone, so a reset ends every trial:
    vbmeta digest, `orange`/unlocked, battery.
 
 Boots 1–4 returned to Android this way, with the slot and vbmeta digest
-unchanged where recorded. The fifth boot's return is not recorded. This is
+unchanged where recorded. The owner reports that the fifth boot also
+returned (slot and vbmeta not recorded). This is
 evidence for the RAM-only return path only. A damaged Android installation
 would still need the unresolved full-restore path in
 [recovery-readiness.md](recovery-readiness.md).
+
+## 6. Shortest remaining path to P8-1
+
+1. **Reviewer** (not Claude Code):
+   - work through [the P8-1 review packet](../reports/phase-8-review-packet.md);
+   - rebuild with `tests/check-phase8.sh` and compare the DTB digests and the
+     build-ID-masked Image digest with `kernel/phase8/p8-1.inputs`;
+   - run `scripts/host/phase8-package.sh validate RUN`;
+   - write a review record outside the repository: reviewer, every digest,
+     the command-line digest, `independent-review: approved`.
+2. **Owner**: decide the recovery question for RAM-only trials (8A) and
+   accept or refuse the P8-1 thermal position (packet §5).
+3. **Host**: `scripts/host/phase8-package.sh package RUN REVIEW_RECORD`. This
+   creates `$OUT_DIR/UNSAFE-chainload-phase8-p8-1/`; check that its payload
+   digests equal the validated ones.
+4. **Owner**: read-only Android baseline ([first-boot-runbook.md §8](first-boot-runbook.md)), then written approval
+   of one `fastboot boot` of that exact image digest, then P8-1 as in §3.

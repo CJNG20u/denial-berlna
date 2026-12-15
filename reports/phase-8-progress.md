@@ -13,7 +13,7 @@ That document now has a Phase 8A section that separates the two questions:
 - **RAM-only return path: evidenced.** Boots 1–4 returned to Android after a
   reset, with slot `_a` and the vbmeta digest unchanged where recorded. The
   Phase 8 kernel passes the storage gate with no exception. The fifth boot's
-  return is **not recorded**: the owner should add it.
+  return is **owner-reported** (2026-12-15), without a slot or vbmeta record.
 - **Full restore of a damaged installation: NO-GO, unchanged.** The 17-8-2
   `super`, device-unique partitions and a trusted blankflash are missing.
   17-12 is a one-way move (rollback 34 → 37). The backed-up Magisk `boot_a`
@@ -163,8 +163,8 @@ without it. **Open:** M3 (takeover), hardware timing, shared rails and wake.
 
 1. **Independent review** of 6D, 6E/6E.1 and all Phase 8 code. Only author
    self-audits exist; this report is not a review.
-2. **Owner recovery decision** (8A): accept the RAM-only return path or not,
-   and record the fifth boot's return.
+2. **Owner recovery decision** (8A): accept the RAM-only return path or not.
+   The fifth boot's return is now owner-reported.
 3. **Packaging** of the reviewed Image, DTB and initramfs into the FIT and v3
    chainload image is deliberately not done: it creates the gated candidate.
 4. **Hardware unknowns** that no host test can close: M3 takeover on SC7280,
@@ -195,3 +195,60 @@ without it. **Open:** M3 (takeover), hardware timing, shared rails and wake.
 
 The private outputs are listed in the runbook §2. Push requests CI skip, as
 for every host-only phase since 5H.
+
+## P8-1 readiness (continuation of b5501ff, host only)
+
+**Owner confirmation (owner-reported, 2026-12-15).** The phone returned to
+Android after the fifth temporary Linux boot and works normally. Recorded in
+[recovery-readiness.md](../docs/recovery-readiness.md) separately from the
+verified slot and vbmeta records of boots 1, 2 and 4. The pre-P8-1 read-only
+Android check provides the missing slot and vbmeta evidence.
+
+**Artifacts re-verified** (all `SHA256SUMS -c` pass): Phase 8 DTBs, both
+initramfs variants, the touch firmware cpio, the RAM root image, and the 5H
+baseline (32,196 files, image `f41bdd3a…7ae1`, unchanged).
+
+**Host integration fixes**
+- *No Phase 8 packaging path.* `scripts/package-chainload.sh` is hard-wired to
+  the 5H artifacts. Added `scripts/host/phase8-package.sh`:
+  - `validate` checks seven pinned inputs (`kernel/phase8/p8-1.inputs`), the
+    command line (`kernel/phase8/p8-1.cmdline`) and U-Boot's 128 MiB
+    extraction limit;
+  - it builds the payload DTB, which must differ from the reviewed DTB only by
+    bootargs, and the FIT, in a temporary directory;
+  - it checks the FIT hashes, the ABL placement contract (PASS, plus the same
+    GUARDED item as 5H) and the GPU, UFS, eFuse and SPI13 nodes, then deletes
+    everything. Its output digests are deterministic over repeated runs.
+  - `package` additionally requires a review record outside the repository
+    that names every digest. The missing-record, unapproved-record and
+    record-without-digests cases were each refused; no boot image exists.
+- *Kernel Image digest not reproducible.* A rebuild of the same sources gave
+  a different Image SHA-256. The differences are confined to GNU build-ID
+  notes:
+  - Random scratch paths in debug info changed the 64- and 32-bit vDSO
+    build-IDs.
+  - The kernel's own build-ID changed even at a fixed build path. It hashes
+    non-loaded ELF sections.
+  - `.BTF` (6.8 MiB, loaded) and every other loaded byte were identical.
+  - Ten builds (the original `07dc3d20…` and nine rebuilds, including fixed
+    path, prefix-map and pahole variants) all give the same digest with
+    build-IDs masked: `cc16cca2…a17f`. The 5H Image (control) differs.
+  - Added `scripts/host/image-buildid-digest.py`, which zeroes only the
+    20-byte NT_GNU_BUILD_ID descriptors. `tests/check-phase8.sh` records
+    this digest; that runner line is not yet exercised by a full build.
+  - The experimental build changes were reverted. The pinned P8-1 kernel is
+    still the original `07dc3d20…`; the reviewer compares a rebuild by the
+    masked digest.
+
+**Thermal limitation.**
+- P8-1 adds no sensor. The load is a ~20 s single-threaded test over a scanout
+  ABL already runs. The runbook now reads the existing PMIC thermal zones
+  before and after the test, read-only.
+- Before P8-3, a real temperature source is required. Recommended: PMK8350
+  ADC7 and ADC-TM5 with the stock thermistor channels, which reads no fuse.
+  The alternative is option A (TSENS, behind the eFuse gate). See
+  [review packet §5](phase-8-review-packet.md).
+
+**Stop point.** Independent review ([packet](phase-8-review-packet.md)) and
+the owner's written authorization. Shortest path:
+[runbook §6](../docs/phase-8-first-graphical-boot.md).

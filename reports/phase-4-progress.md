@@ -345,3 +345,21 @@ missing `cmp`, and a fetcher that could not switch roots from the ACM shell.
 **Recovery remains NO-GO** for full restore. The RAM-only return path is
 evidenced by boots 1–4, and boot 5's return is unrecorded. No packaging, no
 device operation, no independent review claimed.
+
+## Phase 8 · P8-1 readiness (host only)
+
+- **Owner report** recorded: the fifth boot returned to Android and the phone
+  works normally. There is no slot or vbmeta record for that return. It is
+  labelled owner-reported, separately from the verified records of boots 1, 2
+  and 4.
+- **Phase 8 artifacts re-verified** by SHA-256. The P8-1 inputs are frozen in
+  `kernel/phase8/p8-1.inputs` and `p8-1.cmdline`.
+- **Packaging workflow** `scripts/host/phase8-package.sh`:
+  - `validate` builds the payload DTB and FIT only in a temporary directory,
+    and passes the FIT hashes and the ABL placement contract (GUARDED, as for
+    5H). It writes no boot image.
+  - `package` refuses without an external review record that names every
+    digest.
+- **Review packet**: [phase-8-review-packet.md](phase-8-review-packet.md).
+- Stopped at the independent review gate. No boot image exists, and there was
+  no device operation.

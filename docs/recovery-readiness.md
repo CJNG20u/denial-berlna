@@ -98,7 +98,7 @@ two recovery questions, because the next trials write nothing to the phone.
 
 | Question | Evidence | Status |
 |---|---|---|
-| Can a RAM-only trial return to the installed Android? | `fastboot boot` writes no partition. Boots 1–4 returned to Android after a reset, with slot `_a` and the vbmeta digest unchanged where recorded ([5D](../reports/phase-5d-first-boot-results.md), [5F](../reports/phase-5f-progress.md), [5G](../reports/phase-5g-progress.md), [5H](../reports/phase-5h-progress.md)). The fifth boot's return is **not recorded**. The Phase 8 kernel passes the storage gate with no exception, keeps `ufshc@1d84000` disabled and adds no storage driver (`tests/check-phase8.sh`). `panic_on_oops=1 panic=45` resets on a kernel oops. | **Evidenced for RAM-only trials**, subject to the owner's decision. The new native display path drives panel rails and the reset line, so a dark panel is possible. The return path does not depend on the panel. |
+| Can a RAM-only trial return to the installed Android? | `fastboot boot` writes no partition. Boots 1–4 returned to Android after a reset, with slot `_a` and the vbmeta digest unchanged where recorded ([5D](../reports/phase-5d-first-boot-results.md), [5F](../reports/phase-5f-progress.md), [5G](../reports/phase-5g-progress.md), [5H](../reports/phase-5h-progress.md)). The fifth boot's return is **owner-reported** (below); its slot and vbmeta digest were not recorded. The Phase 8 kernel passes the storage gate with no exception, keeps `ufshc@1d84000` disabled and adds no storage driver (`tests/check-phase8.sh`). `panic_on_oops=1 panic=45` resets on a kernel oops. | **Evidenced for RAM-only trials**, subject to the owner's decision. The new native display path drives panel rails and the reset line, so a dark panel is possible. The return path does not depend on the panel. |
 | Can a damaged Android installation be restored to its current state? | Backup: both slots of the 19-partition boot chain, including the Magisk-patched `boot_a` that is running now. With the bootloader unlocked (`orange`), that image restores the current boot exactly. The missing stock 17-8-2 `boot` matters only to remove Magisk or relock. **Missing:** the installed 17-8-2 `super` (system/vendor), device-unique partitions (persist, modem state, calibration; excluded by design), userdata, and any trusted blankflash. The official 17-12 package restores a working Android but raises rollback 34 → 37, with no way back to 17-8-2. | **NO-GO** (unchanged). Not exercised by any planned Phase 8 trial. |
 
 **Legitimate exact-firmware sources, re-checked.** A web search on
@@ -112,3 +112,14 @@ something outside the plan (for example, a mistaken flash). Then the result
 is either a one-way upgrade to 17-12 or loss of device-unique data. The owner
 accepts or refuses that risk before each trial. No agent can make that
 decision.
+
+**Owner confirmation, fifth boot (recorded 2026-12-15).** The owner reports
+that after the fifth temporary Linux boot the phone returned to Android and
+is functioning normally. This is an **owner report**. Unlike boots 1, 2 and 4,
+no slot suffix, vbmeta digest or `boot_completed` value was recorded for this
+return. The read-only Android check before P8-1 (first-boot-runbook.md §8)
+provides that evidence. The tally is now:
+- 5 of 5 RAM-only boots returned to Android;
+- 3 of them with an owner-verified slot and vbmeta record (boots 1, 2 and 4);
+- 1 with "Android recovered" only (boot 3);
+- 1 owner-reported (boot 5).

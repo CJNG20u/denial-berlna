@@ -260,8 +260,12 @@ grep -q '^CONFIG_KUNIT=y' "$obj/.config" && die "CONFIG_KUNIT enabled"
 if grep -qE ' [tTdD] (qfprom_driver|tsens_driver|ufshcd_init)$' "$map"; then die "eFuse, TSENS or UFS built in"; fi
 cp "$obj/arch/arm64/boot/Image" "$logs/UNREVIEWED-Image"
 (cd "$logs" && sha256sum UNREVIEWED-Image UNREVIEWED-display.dtb UNREVIEWED-display-touch.dtb) >"$logs/outputs.sha256"
+# The kernel's own GNU build-ID varies between builds (it hashes non-loaded
+# ELF sections); every loaded byte does not. Compare rebuilds by this digest.
+python3 -I -B scripts/host/image-buildid-digest.py "$logs/UNREVIEWED-Image" |
+	sed 's#  .*/#  #' >"$logs/image-buildid-masked.sha256"
 echo "PASS ARM64 Image ($(du -h "$obj/arch/arm64/boot/Image" | cut -f1), ${SECONDS}s): MSM KMS, Tianma panel," \
 	"NT36675 touch and simpledrm built in; no GPU node, eFuse, TSENS, UFS or KUnit; not packaged"
-cat "$logs/outputs.sha256"
+cat "$logs/outputs.sha256" "$logs/image-buildid-masked.sha256"
 baseline
 echo "PASS Phase 8 host checks"
