@@ -183,3 +183,23 @@ No device operations, firmware loading, PMIC writes, storage change or 5H rebuil
 **Recommendation** — independent review of 6D and 6E. 6F Adreno hardware
 work NO-GO; 6F host-only inventory conditional on that review. Recovery
 remains NO-GO.
+
+## Phase 6E.1 · Touch lifecycle remediation, host only
+
+**Verified** — [6E.1 progress](phase-6e1-progress.md) records the patch
+stack based on `f789cf0f9cdd06cbb2534c49d1f89e676b3abb60`. The isolated
+ARM64 module and built-in checks, synthetic archive, decoder and rail tests
+passed. The first fixture path collision was corrected. Phase 6B through 6E,
+the 6A inventory, 101 Python tests, storage, DT and initramfs gates passed.
+Generic QEMU passed including the framebuffer rerun with monitor access.
+The 5H snapshot stayed unchanged, including the image SHA-256
+`f41bdd3a44926d0801cb1a18c63954cb6a15e81b3bdab252efba5436c8c77ae1`.
+
+**Inaccessible** — Hardware timing, takeover, shared rails and wake behavior
+remain unverified. No independent approval is claimed. Recovery and hardware
+remain **NO-GO**. No Phase 6F work. CI skip requested to avoid packaging.
+
+**Verified KUnit** — All 21 fixed cases passed with 229 allocation faults
+in the final sweep. The 6E control reproduced the four expected failures
+and the follower use-after-free under KASAN. The KTAP negative tests
+rejected 28 mutated transcripts. No hosted test result is claimed.

@@ -1,0 +1,331 @@
+#!/usr/bin/env bash
+# Phase 6E.1 checks: driver lifecycle remediation. HOST ONLY: no device, no
+# boot target, no flashing, no firmware beyond SYNTHETIC fixtures. All
+# builds go to a fresh private temporary directory; the 5H kbuild and
+# snapshot are only read and hash-verified, before and after.
+#
+#   KERNEL RUNTIME   two instrumented arm64 test kernels (KASAN, lockdep, debug
+#                    objects, slab/page fault injection) run the KUnit suite
+#                    against the real driver in QEMU, twice: 6E.1 must pass
+#                    clean, 6E (0001 only) must be caught (KASAN UAF).
+#   USERSPACE SIM    the shared report decoder on the host (ASan/UBSan).
+#   STATIC/HOST      patches, production module, built-in config, firmware
+#                    packaging with synthetic fixtures, shared-rail rules.
+#
+# Set PHASE6E1_SKIP_KUNIT=1 to skip the QEMU runs (they take minutes).
+source "$(dirname "$0")/../scripts/lib.sh"
+assert_no_device_ops
+unset KCONFIG_CONFIG KBUILD_OUTPUT KCONFIG_ALLCONFIG
+export PATH="$TOOLS_PREFIX/usr/bin:$PATH"
+need python3 git cc cpp dtc make clang ld.lld nm readelf sha256sum patch qemu-system-aarch64 cpio
+work=$(mktemp -d "${TMPDIR:-/tmp}/phase6e1.XXXXXXXX")
+work=$(realpath "$work")
+trap 'rm -rf -- "$work"' EXIT
+trap 'exit 1' HUP INT TERM
+cd "$REPO_ROOT"
+d6e=kernel/phase6e
+d=kernel/phase6e1
+snapshot="$OUT_DIR/preserved-phase5h"
+image="$snapshot/UNSAFE-chainload-diag-5h/chainload-diag-5h-UNSAFE.img"
+ko="$work/module-kbuild"
+logs="$work/logs"
+mkdir "$logs"
+pinned=0c4e7e76fc3d54fdea38b6994f89443a24aa73b8
+drv=drivers/input/touchscreen/nt36536
+binding=Documentation/devicetree/bindings/input/touchscreen/novatek,nvt-ts-spi.yaml
+p1="$d6e/0001-input-nt36536-add-berlna-nt36675-variant.patch"
+p2="$d/0002-input-nt36536-lifecycle-hardening.patch"
+p3="$d/0003-input-nt36536-kunit-lifecycle-tests.patch"
+production=d7ff2fcb35eda51ea82f1757046593455bc38fd733a33acc6a2f98752239c538
+
+baseline() {
+	(cd "$snapshot" && printf '%s  SHA256SUMS.baseline\n' \
+		ce6b14ddaa0b2bc73ec394daf16956edf034517465ab7ab4df5b7bc43dde2cbd | sha256sum -c --quiet -)
+	(cd "$snapshot" && sha256sum --quiet -c SHA256SUMS.baseline)
+	printf '%s  %s\n' f41bdd3a44926d0801cb1a18c63954cb6a15e81b3bdab252efba5436c8c77ae1 "$image" |
+		sha256sum -c --quiet -
+	echo "PASS 5H manifest, all regular files and image SHA-256"
+}
+baseline
+[[ $(git -C "$KERNEL_SRC" rev-parse HEAD) == "$pinned" ]] || die "expected the pinned Perpetua tree"
+for protected in "$OUT_DIR" "$KERNEL_SRC" "$REPO_ROOT"; do
+	[[ $work != "$(realpath "$protected")/"* ]] || die "use a separate TMPDIR for scratch builds"
+done
+
+# Nothing bootable references 6E or 6E.1; no firmware image is tracked.
+if grep -rlnE 'phase6e|berlna-touch|nt36675|nvt-kunit' device scripts/*.sh kernel/patches kernel/configs; then
+	die "touch candidate leaked into a bootable path"
+fi
+if git ls-files | grep -iE '\.(bin|fw|img|cpio)$' | grep -iE 'novatek|nt366|touch|kunit'; then
+	die "firmware or archive tracked"
+fi
+
+# 1. Patches: 0001+0002 (driver), +0003 (tests); 0001+0003 (the 6E driver
+#    under the same tests). Applied to the pinned upstream driver.
+tree() { # name patches...
+	local t="$work/$1"; shift
+	mkdir -p "$t"
+	git -C "$KERNEL_SRC" archive "$pinned" "$drv" "$binding" | tar -x -C "$t"
+	for p; do patch -s --batch --fuzz=0 -d "$t" -p1 <"$p" || die "$p does not apply"; done
+}
+tree fixed "$p1" "$p2"
+tree tested "$p1" "$p2" "$p3"
+tree legacy "$p1" "$p3"
+tree e6 "$p1"
+f="$work/fixed/$drv"
+# The test patch leaves both drivers exactly as they are.
+for x in nt36xxx.c nt36xxx.h nt36xxx_fw_update.c nt36xxx_report.h nt36xxx_mem_map.h; do
+	cmp -s "$work/tested/$drv/$x" "$f/$x" || die "0003 changed $x"
+	cmp -s "$work/legacy/$drv/$x" "$work/e6/$drv/$x" || die "0003 changed 6E $x"
+done
+cmp -s "$work/tested/$drv/nt36xxx_kunit.c" "$work/legacy/$drv/nt36xxx_kunit.c"
+# 0003 adds test files and Kconfig/Makefile entries only.
+if grep -E '^\+\+\+ ' "$p3" | grep -vE 'nt36xxx_kunit\.(c|dtso)$|/Kconfig$|/Makefile$'; then
+	die "0003 touches driver code"
+fi
+
+# Static remediation invariants of the 6E.1 driver.
+if grep -inE 'erase|flash_write|write_flash|program_flash' "$f"/*.c; then die "flash path"; fi
+grep -q 'pen_switch_lock' "$f"/*.[ch] && die "L4: pen_switch_lock still present"
+grep -qE '^static (bool|uint8_t) (bTouchIsAwake|recovery_cnt)' "$f/nt36xxx.c" && die "L3: lifecycle globals"
+python3 -I - "$f/nt36xxx.c" "$f/nt36xxx_fw_update.c" <<'PY' || die "M1/L2 structure"
+import re, sys
+s, fw = (open(path).read() for path in sys.argv[1:])
+# Match the actual receiver, regardless of indentation or line wrapping.
+def code(text):
+    return re.sub(r"/\*.*?\*/|//[^\n]*", "", text, flags=re.S)
+s, fw = code(s), code(fw)
+drives = re.findall(r"\bgpiod_(?:set_value\w*|direction_output\w*)\s*\(", s + fw)
+guarded = re.findall(r"if\s*\(\s*!(\w+)->variant->reset_asis\s*\)\s*"
+                     r"gpiod_set_value_cansleep\(\1->reset_gpio,\s*0\);", s)
+assert len(drives) == len(guarded) == 1, (drives, guarded)
+assert re.search(r"->reset_asis\s*\?\s*GPIOD_ASIS\s*:\s*GPIOD_OUT_HIGH", s)
+assert re.search(r"nt36675_variant = \{.*?\.reset_asis = true,", s, re.S)
+# The per-download parser map is the sole manually owned allocation.
+assert not re.search(r"\b(?:kfree|kvfree|devm_kfree)\s*\(", s)
+assert re.findall(r"\bkfree\s*\(([^)]*)\)", fw) == ["bin_map"]
+assert "bin_map = kcalloc(" in fw and "devm_" not in fw
+def body(sig):
+    i = s.index(sig); j = s.index("\n{", i); depth = 0
+    for k in range(j + 1, len(s)):
+        depth += {"{": 1, "}": -1}.get(s[k], 0)
+        if depth == 0:
+            return s[j:k + 1]
+probe = body("static int32_t nvt_ts_probe(")
+for ptr, size in (("data", "sizeof(*data)"), ("data->xbuf", "NVT_XBUF_LEN"),
+                  ("data->rbuf", "NVT_READ_LEN"), ("data->fwbuf", "NVT_XBUF_LEN")):
+    allocation = f"{ptr} = devm_kzalloc(dev, {size}, GFP_KERNEL);"
+    assert probe.index(allocation) < probe.index("nvt_release_claim")
+assert re.search(r"devm_request_threaded_irq\([^;]*?\bIRQF_ONESHOT\s*\|\s*IRQF_NO_AUTOEN\s*,", probe)
+# M1: no SPI, reset, sleep or firmware in probe; follower errors returned.
+for bad in ("CTP_SPI_", "nvt_eng_reset", "nvt_bootloader_reset", "msleep", "wait_event",
+            "nvt_update_firmware", "nvt_ts_check_chip_ver_trim"):
+    assert bad not in probe, bad
+assert re.search(r"ret = devm_drm_panel_add_follower\(.*?\);\s*if \(ret\)\s*return dev_err_probe", probe, re.S)
+assert probe.index("devm_drm_panel_add_follower") < probe.index("nvt_quiesce")
+# L2: one frame read per interrupt, recovery on that frame.
+assert "nvt_handle_frame();" in body("static irqreturn_t nvt_ts_work_func(")
+irq = body("static void nvt_handle_frame(")
+assert irq.count("CTP_SPI_READ(") == 1, irq.count("CTP_SPI_READ(")
+assert "nvt_wdt_fw_recovery(point_data)" in irq and "nvt_fw_recovery(point_data)" in irq
+# L5: a failed recovery download disables the interrupt from the thread.
+assert "nvt_irq_disable_nosync" in irq
+print("PASS static: devres-only state, no probe SPI/busy-wait, one frame read per IRQ")
+PY
+echo "PASS 0002 and 0003 apply to pinned Perpetua on 0001; 0003 is test-only"
+
+# 2. USERSPACE SIMULATION: the report decoder, 6E.1 against 6E (L1).
+export ASAN_OPTIONS=detect_leaks=0
+for t in fixed legacy; do
+	def=; [[ $t == legacy ]] && def=-DNVT_6E
+	cc -std=c11 -Wall -Wextra -Werror -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=all \
+		$def -I"$work/$t/$drv" tests/phase6e1.c -o "$work/decode-$t"
+	"$work/decode-$t"
+done
+cc -std=c11 -O1 -I"$work/legacy/$drv" tests/phase6e1.c -o "$work/decode-x"
+"$work/decode-x" >/dev/null 2>&1 && die "the 6E decoder passed the 6E.1 edge rule"
+echo "PASS userspace decoder simulation: stock edge clamped (6E.1), dropped (6E)"
+
+# 3. Build from a private archive of the exact commit. Each variant gets
+# its own driver sources and O= directory. Nothing in a persistent tree is
+# replaced, even on failure, interruption or a subsequent --skip run.
+src="$work/src"
+mkdir "$src" "$ko"
+git -C "$KERNEL_SRC" archive "$pinned" | tar -x -C "$src"
+cp "$work/fixed/$binding" "$src/$binding"
+cp -r "$f/." "$src/$drv/"
+build() {
+	local source=$1 output=$2 log=$3
+	shift 3
+	make -s -C "$source" O="$output" ARCH=arm64 LLVM=1 -j"$(nproc)" "$@" >"$logs/$log" 2>&1 ||
+		{ tail -60 "$logs/$log"; die "build failed ($log)"; }
+	if grep -Ei 'warning:|error:' "$logs/$log"; then die "build diagnostics ($log)"; fi
+}
+# Merge by symbol so olddefconfig sees each choice once. Validate both
+# enabled and disabled options against the resulting .config.
+check_config() {
+	python3 -I - "$@" <<'PYCONFIG'
+import re, sys
+def config(path):
+    result = {}
+    with open(path) as stream:
+        for line in stream:
+            m = re.fullmatch(r"(CONFIG_\w+)=(.*)|# (CONFIG_\w+) is not set", line.strip())
+            if m:
+                result[m[1] or m[3]] = m[2] if m[1] else "n"
+    return result
+actual = config(sys.argv[1])
+for path in sys.argv[2:]:
+    for key, want in config(path).items():
+        if actual.get(key, "n") != want:
+            sys.exit(f"{key} expected {want}, got {actual.get(key)}")
+PYCONFIG
+}
+configure() {
+	local obj=$1
+	shift
+	ARCH=arm64 "$src/scripts/kconfig/merge_config.sh" -m -O "$obj" \
+		"$snapshot/artifacts/config-berlna-stage1" kernel/phase6d/display.config "$@" \
+		>"$logs/merge-${obj##*/}" 2>&1 || { cat "$logs/merge-${obj##*/}"; die "merge failed"; }
+	build "$src" "$obj" "config-${obj##*/}" olddefconfig
+	check_config "$obj/.config" kernel/phase6d/display.config "$@"
+}
+configure "$ko"
+build "$src" "$ko" prepare-module modules_prepare
+mkdir "$work/module"
+cp "$f"/*.[ch] "$work/module/"
+printf 'obj-m := nt36536_ts.o\nnt36536_ts-y := nt36xxx.o nt36xxx_fw_update.o\n' >"$work/module/Kbuild"
+build "$src" "$ko" build-module W=1 KCFLAGS=-Werror M="$work/module" nt36xxx.o nt36xxx_fw_update.o
+make -s -C "$ko" ARCH=arm64 LLVM=1 KBUILD_MODPOST_WARN=1 M="$work/module" modules \
+	>"$work/link.log" 2>&1 || { cat "$work/link.log"; die "module link failed"; }
+mod="$work/module/nt36536_ts.ko"
+readelf -h "$mod" | grep 'Machine:.*AArch64'
+nm "$mod" | grep -i kunit && die "test hook in the production module"
+nm -u "$mod" | awk '{print $2}' | sort -u >"$work/symbols"
+for api in devm_drm_panel_add_follower devm_request_threaded_irq devm_alloc_workqueue_noprof \
+	__devm_add_action cancel_work_sync dev_err_probe disable_irq_nosync sha256 request_firmware; do
+	grep -qx "$api" "$work/symbols" || die "missing driver API $api"
+done
+grep -qx kfree "$work/symbols" || die "missing parser map release"
+for gone in free_irq destroy_workqueue request_threaded_irq input_free_device; do
+	grep -qx "$gone" "$work/symbols" && die "manual lifetime call $gone remains"
+done
+if grep -E 'regulator_|regmap|spmi|ioremap|backlight|mipi_dsi|pinctrl_select|gpiod_direction_output' \
+	"$work/symbols"; then
+	die "rail, PMIC, display or pin control in the touch driver"
+fi
+# modules_prepare has no Module.symvers. Check imports against the pinned
+# source, including the generated dev_printk exports in drivers/base/core.c.
+grep -rhoE --include='*.c' --include='*.S' 'EXPORT_SYMBOL(_GPL)?\([a-zA-Z0-9_]+\)' \
+	"$src"/{drivers,kernel,lib,mm,fs,crypto,arch/arm64} |
+	cut -d'(' -f2 | cut -d')' -f1 >"$work/exports"
+sed -nE 's/^define_dev_printk_level\(([^,]+),.*/\1/p' "$src/drivers/base/core.c" >>"$work/exports"
+sort -u -o "$work/exports" "$work/exports"
+missing=$(comm -23 "$work/symbols" "$work/exports")
+[[ -z $missing ]] || die "unexported imports: $missing"
+echo "PASS ARM64 production module: W=1 clean, source exports checked, no test hooks"
+
+# Built-in configuration (M2): the fragment over the 6D configuration,
+# resolved and the touch stack compiled built-in, in its own tree.
+bk="$work/builtin-kbuild"
+mkdir "$bk"
+configure "$bk" "$d/touch-builtin.config"
+build "$src" "$bk" prepare-builtin prepare
+build "$src" "$bk" builtin "$drv/" drivers/spi/ drivers/dma/qcom/
+for o in "$drv/built-in.a" drivers/spi/spi-geni-qcom.o drivers/dma/qcom/gpi.o; do
+	[[ -s $bk/$o ]] || die "missing built-in object $o"
+done
+nm "$bk/$drv"/*.o >"$work/builtin-symbols"
+grep -qE ' [tT] nvt_ts_probe$' "$work/builtin-symbols" || die "probe not built in"
+grep -qi kunit "$work/builtin-symbols" && die "test hook in the built-in object"
+echo "PASS built-in configuration: touch, GENI SPI and GPI DMA resolve =y and compile built in"
+
+# 4. Private firmware packaging, SYNTHETIC fixtures only.
+fx="$work/fixture-data"
+python3 -I -B scripts/host/phase6e1.py fixtures "$fx" >"$work/fixtures"
+cat "$work/fixtures"
+grep -q "$production" "$work/fixtures" && die "a fixture equals the production image"
+grep -q "^PINNED = \"$production\"$" scripts/host/touch-firmware-pack.py || die "packer digest"
+python3 -I - "$f/nt36xxx.c" "$production" <<'PY' || die "driver digest differs from the packer"
+import re, sys
+s = open(sys.argv[1]).read()
+body = re.search(r"nt36675_berlna_tm_sha256\[32\] = \{(.*?)\};", s, re.S).group(1)
+assert "".join("%02x" % int(x, 16) for x in re.findall(r"0x([0-9a-f]{2})", body)) == sys.argv[2]
+PY
+pk="python3 -I -B scripts/host/touch-firmware-pack.py"
+a="$fx/novatek/nvt-kunit-a.bin"
+h=$(sha256sum "$a" | cut -d' ' -f1)
+mkdir "$work/pack"
+$pk pack "$a" "$work/pack/fw.cpio" --fixture "$h"
+$pk verify "$work/pack/fw.cpio" --fixture "$h"
+grep -qx 'kind: SYNTHETIC TEST FIXTURE' "$work/pack/fw.cpio.manifest"
+(cd "$work/pack" && mkdir x && cd x && cpio -idm --quiet <../fw.cpio &&
+	[[ $(stat -c %a lib/firmware/novatek/novatek_ts-NT36675-21061805-603a-berlna.bin) == 444 ]] &&
+	cmp -s lib/firmware/novatek/novatek_ts-NT36675-21061805-603a-berlna.bin "$a")
+$pk pack "$a" "$work/pack/again.cpio" --fixture "$h" >/dev/null
+cmp -s "$work/pack/fw.cpio" "$work/pack/again.cpio" || die "packing is not deterministic"
+refuse() { # why args...
+	local why=$1; shift
+	if $pk "$@" >"$work/refuse" 2>&1 || ! grep -q 'REFUSED' "$work/refuse"; then
+		cat "$work/refuse"; die "packer accepted: $why"
+	fi
+}
+ln -s "$a" "$work/pack/link.bin"
+cp "$a" "$work/pack/big.bin"; head -c 2000000 /dev/zero >>"$work/pack/big.bin"
+cp "$work/pack/fw.cpio" "$work/pack/bad.cpio"
+python3 -I - "$work/pack/bad.cpio" <<'PYCORRUPT'
+from pathlib import Path
+import sys
+path = Path(sys.argv[1])
+data = bytearray(path.read_bytes())
+data[1000] ^= 1
+path.write_bytes(data)
+PYCORRUPT
+refuse "overwrite" pack "$a" "$work/pack/fw.cpio" --fixture "$h"
+refuse "wrong digest" pack "$a" "$work/pack/w.cpio" --fixture "$(printf '0%.0s' {1..64})"
+refuse "fixture in production mode" pack "$a" "$work/pack/p.cpio"
+refuse "production digest as fixture" pack "$a" "$work/pack/q.cpio" --fixture "$production"
+refuse "symlink input" pack "$work/pack/link.bin" "$work/pack/l.cpio" --fixture "$h"
+refuse "oversize input" pack "$work/pack/big.bin" "$work/pack/b.cpio" --fixture "$h"
+refuse "output in the repository" pack "$a" "$REPO_ROOT/reports/x.cpio" --fixture "$h"
+refuse "input in the repository" pack "$REPO_ROOT/README.md" "$work/pack/r.cpio" --fixture "$h"
+refuse "corrupted archive" verify "$work/pack/bad.cpio" --fixture "$h"
+[[ ! -e $REPO_ROOT/reports/x.cpio ]] || die "archive written into the repository"
+echo "PASS firmware packaging with synthetic fixtures: deterministic, hash-verified, 9 refusals"
+
+# 5. Shared rails (M4): the 6E candidate DT keeps L10C/L6B ownership rules.
+cpp -nostdinc -undef -D__DTS__ -x assembler-with-cpp -I "$KERNEL_SRC/include" \
+	-I "$KERNEL_SRC/arch/arm64/boot/dts/qcom" -I device/berlna -I kernel/phase6d \
+	-I "$d6e" "$d6e/candidate.dts" -o "$work/candidate.pp"
+dtc -q -I dts -O dtb -o "$work/candidate.dtb" "$work/candidate.pp"
+python3 -I -B scripts/host/phase6e1.py rails "$work/candidate.dtb"
+
+# 6. KERNEL RUNTIME: the KUnit lifecycle suite in an instrumented kernel.
+if [[ ${PHASE6E1_SKIP_KUNIT:-0} == 1 ]]; then
+	echo "SKIP KUnit runtime (PHASE6E1_SKIP_KUNIT=1)"
+else
+	for run in tested:FIXED legacy:LEGACY; do
+		mode=${run#*:}
+		kb="$work/kunit-$mode"
+		tree="$work/${run%%:*}"
+		mkdir "$kb"
+		# Hard-link only immutable upstream files. The driver (including
+		# test Kconfig/Makefile) is already installed before allnoconfig.
+		cp -al --update=none "$src/." "$tree/"
+		cp "$d/kunit.config" "$kb/frag.config"
+		printf 'CONFIG_EXTRA_FIRMWARE_DIR="%s"\n' "$fx" >>"$kb/frag.config"
+		echo "Building isolated KUnit kernel ($mode)"
+		build "$tree" "$kb" "config-$mode" KCONFIG_ALLCONFIG="$kb/frag.config" allnoconfig
+		check_config "$kb/.config" "$kb/frag.config"
+		build "$tree" "$kb" "build-$mode" Image
+		timeout 2400 qemu-system-aarch64 -M virt -cpu max -smp 2 -m 2048 -nographic -no-reboot \
+			-nic none -kernel "$kb/arch/arm64/boot/Image" -append "console=ttyAMA0 \
+kunit.filter_glob=nt36675_lifecycle kunit_shutdown=poweroff panic=-1 kasan_multi_shot" \
+			>"$logs/kunit-$mode.log" 2>&1 || { tail -40 "$logs/kunit-$mode.log"; die "QEMU failed ($mode)"; }
+		python3 -I -B tests/test-phase6e1.py "$logs/kunit-$mode.log" "$mode" ||
+			{ grep -E 'FAILED|not ok|BUG:|WARNING:|Expected |actual |allocation faults|panic' "$logs/kunit-$mode.log"; die "KTAP failure"; }
+	done
+fi
+
+baseline
+echo "PASS Phase 6E.1 host checks"
