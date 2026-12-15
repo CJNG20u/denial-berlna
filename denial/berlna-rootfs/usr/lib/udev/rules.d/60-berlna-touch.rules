@@ -1,0 +1,5 @@
+# NT36675 (6E): the touch axes equal the panel's 1080x2460 portrait mode, so
+# libinput needs no transform; bind it to the panel's output.
+SUBSYSTEM=="input", KERNEL=="event*", ATTRS{name}=="NVTCapacitiveTouchScreen", \
+  ENV{ID_INPUT_TOUCHSCREEN}="1", ENV{LIBINPUT_CALIBRATION_MATRIX}="1 0 0 0 1 0", \
+  ENV{WL_OUTPUT}="DSI-1"

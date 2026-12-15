@@ -3,7 +3,7 @@
 repositories. HOST ONLY: reads pacman sync databases; installs nothing,
 runs no package code, touches no device.
 
-  resolve DBDIR LISTDIR [--droidloom] [--lock FILE] [--minimal]
+  resolve DBDIR LISTDIR [--droidloom] [--lock FILE] [--minimal | --emulation]
         Resolve image/packages/base + image/packages/phonewave (phonewave's
         image/build package lists) the way pacman would, with the repository
         order of `image/build --published`:
@@ -11,6 +11,7 @@ runs no package code, touches no device.
         and report package count, download and installed size, the largest
         packages, every repository's share, and unresolved dependencies.
         --minimal resolves only the graphical core (see MINIMAL) instead.
+        --emulation selects the graphical core with software Mesa for QEMU.
         --lock writes "repo name version sha256" lines: the pinned set.
 
 DBDIR holds <repo>.db for each repository; signatures are checked by the
@@ -28,6 +29,10 @@ REPOS = ["denial-phone", "core", "extra", "alarm", "aur", "denial"]
 # the Adreno. phonewave-system is left out: it depends on phonewave-image,
 # the meta-package of the whole image.
 MINIMAL = ["base", "denial", "mesa-denial", "vulkan-freedreno-denial"]
+# EMULATION ONLY: the same core with Arch's Mesa (llvmpipe) and lavapipe in
+# place of mesa-denial, which has no software or virtio renderer. For QEMU
+# tests and the display-only investigation; never the phone's GPU stack.
+EMULATION = ["base", "denial", "mesa", "vulkan-swrast"]
 # What denial itself requires that a RAM-only diagnostic session would not
 # use; reported, not removed (that would need repackaging).
 DIAG_UNUSED = ["git", "xorg-xwayland", "zenity", "xdg-desktop-portal-gtk",
@@ -203,10 +208,12 @@ def main(argv):
     dbdir, listdir = argv[1], argv[2]
     droidloom = "--droidloom" in argv
     minimal = "--minimal" in argv
+    emulation = "--emulation" in argv
     lock = argv[argv.index("--lock") + 1] if "--lock" in argv else None
     repos = REPOS + (["droidloom"] if droidloom else [])
     res = Resolver(dbdir, repos)
-    wanted = MINIMAL if minimal else read_list(Path(listdir) / "base") + read_list(Path(listdir) / "phonewave")
+    wanted = (EMULATION if emulation else MINIMAL if minimal else
+              read_list(Path(listdir) / "base") + read_list(Path(listdir) / "phonewave"))
     if droidloom:
         wanted += ["droidloom-runtime", "droidloom-image"]
     for w in wanted:
@@ -216,7 +223,8 @@ def main(argv):
     unique = {p["name"]: (r, p) for r, p in res.chosen.values()}
     isize = sum(p["isize"] for _, p in unique.values())
     csize = sum(p["csize"] for _, p in unique.values())
-    label = "minimal graphical core" if minimal else "full image" + (" + Droidloom" if droidloom else "")
+    label = ("EMULATION ONLY software-rendering core" if emulation else "minimal graphical core" if minimal
+             else "full image" + (" + Droidloom" if droidloom else ""))
     print(f"selection={label}")
     print(f"requested={len(wanted)} packages={len(unique)}")
     print(f"download_mib={mib(csize):.1f} installed_mib={mib(isize):.1f}")

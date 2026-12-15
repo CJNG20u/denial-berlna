@@ -1,0 +1,3 @@
+# EMULATION ONLY: QEMU's virtio multi-touch stands in for the NT36675.
+SUBSYSTEM=="input", KERNEL=="event*", ATTRS{name}=="QEMU Virtio MultiTouch", \
+  ENV{ID_INPUT_TOUCHSCREEN}="1", ENV{WL_OUTPUT}="Virtual-1"

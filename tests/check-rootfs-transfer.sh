@@ -11,6 +11,7 @@
 #   errors    malformed manifest, exhausted retries, invalid tar, incomplete root
 #   phone     the real minimal phone root (303 packages): switch_root to its
 #             systemd (PHASE7_SKIP_PHONE=1 skips this slow case)
+# PHASE7_ONLY=graphics runs the separate software-rendering root in RAM.
 # PHASE7_ONLY=errors or phone selects a standalone group. PHASE7_SKIP_OK=1
 # skips a completed baseline. PHASE7_LOGDIR selects an existing log parent.
 # No device; the 5H snapshot is only read (its initramfs is copied).
@@ -18,7 +19,7 @@ source "$(dirname "$0")/../scripts/lib.sh"
 assert_no_device_ops
 export PATH="$TOOLS_PREFIX/usr/bin:$PATH"
 need timeout qemu-system-aarch64 python3 cpio gzip unshare socat
-case ${PHASE7_ONLY:-all} in all|errors|phone) ;; *) die "invalid PHASE7_ONLY";; esac
+case ${PHASE7_ONLY:-all} in all|errors|phone|graphics) ;; *) die "invalid PHASE7_ONLY";; esac
 work=$(mktemp -d "${TMPDIR:-/tmp}/rootfs-transfer.XXXXXXXX")
 logs=$(mktemp -d "${PHASE7_LOGDIR:-${TMPDIR:-/tmp}}/transfer-logs.XXXXXXXX")
 echo "Evidence: $logs"
@@ -46,6 +47,50 @@ mkdir "$work/ird"
 	cpio -id --quiet --no-absolute-filenames 2>/dev/null || true)
 [[ -x $work/ird/bin/busybox ]] || die "5H initramfs did not unpack"
 install -m 0755 "$t/fetch-rootfs" "$work/ird/usr/bin/fetch-rootfs"
+# Test-only instrumentation in the guest's disposable tmpfs after verification.
+# Observe the real launcher without adding a fake Qualcomm display.
+cat >"$work/ird/inspect-root" <<'EOF'
+cp /bin/busybox "$new/usr/bin/cmp" || exit 1
+chmod 755 "$new/usr/bin/cmp" || exit 1
+units="$new/etc/systemd/system"
+cat >"$units/transfer-probe.service" <<'UNIT'
+[Unit]
+After=systemd-logind.service dbus.service denial.service
+[Service]
+Type=simple
+StandardOutput=journal+console
+ExecStart=/bin/bash /transfer-probe
+UNIT
+ln -s ../transfer-probe.service "$units/multi-user.target.wants/"
+cat >"$new/transfer-probe" <<'PROBE'
+sleep 40
+systemctl --failed --no-legend --no-pager
+systemctl show denial -p ActiveState -p SubState -p NRestarts
+journalctl -b -u denial --no-pager -o cat | tail -15
+free -m
+if systemctl is-active --quiet dbus && systemctl is-active --quiet systemd-logind &&
+   test -d /home/denial && /usr/bin/cmp -s -- /etc/os-release /etc/os-release; then
+    echo "TRANSFER services ready"
+else
+    echo "TRANSFER services failed"
+fi
+PROBE
+EOF
+if [[ ${PHASE7_ONLY:-all} == graphics ]]; then
+	# No USB gadget on virt. Keep the emulation overlay's ttyAMA0 console.
+	sed -i '/^units=/,$d' "$work/ird/inspect-root"
+	# Isolate the shell and test client from the optional first-run wizard.
+	cat >>"$work/ird/inspect-root" <<'EOF'
+rm -f "$new/etc/systemd/system/getty.target.wants/serial-getty@ttyGS0.service"
+cat >"$new/usr/lib/tmpfiles.d/emulation-welcome.conf" <<'RULES'
+d /home/denial/.config 0700 denial denial -
+d /home/denial/.config/denial 0700 denial denial -
+f /home/denial/.config/denial/welcome 0600 denial denial -
+RULES
+EOF
+fi
+sed -i '/^\[ \$switch = 1 \]/r '"$work/ird/inspect-root" "$work/ird/usr/bin/fetch-rootfs"
+grep -Fq 'cp /bin/busybox' "$work/ird/usr/bin/fetch-rootfs" || die "guest instrumentation missing"
 cat >"$work/ird/init" <<'EOF'
 #!/bin/sh
 mount -t proc proc /proc; mount -t sysfs sys /sys; mount -t devtmpfs dev /dev
@@ -74,6 +119,14 @@ serve() { # DIR [faults...]
 	sleep 1
 	kill -0 "$srv" || die "server startup failed"
 }
+if [[ ${PHASE7_ONLY:-all} == graphics ]]; then
+	"$t/make-image.sh" "$OUT_DIR/phase7-emu/root" "$work/img-emu" >"$logs/emu-manifest"
+	serve "$work/img-emu"
+	python3 -I emulation/run-graphical-test.py "$kernel" "$work/initrd.gz" "$logs" "$port" | tee "$logs/results.txt"
+	cp "$work/serve.log" "$logs/graphics-server.log"
+	exit 0
+fi
+
 boot() { # MODE MEMORY TIMEOUT
 	timeout -k 10 "$3" qemu-system-aarch64 -M virt -cpu max -smp 4 -m "$2" -nographic -no-reboot \
 		-kernel "$kernel" -initrd "$work/initrd.gz" \
@@ -83,7 +136,7 @@ boot() { # MODE MEMORY TIMEOUT
 	local vm=$! rc=0
 	if [[ $1 == phone ]]; then
 		while kill -0 "$vm" 2>/dev/null; do
-			if grep -Eq 'systemd\[1\]: systemd [0-9]+' "$logs/console-$1.log"; then
+			if grep -Eq "TRANSFER services (ready|failed)" "$logs/console-$1.log"; then
 				kill "$vm" 2>/dev/null || true
 				break
 			fi
@@ -194,7 +247,8 @@ else
 	pack=$SECONDS
 	serve "$work/img-phone"
 	SECONDS=0
-	boot phone 4096 2400
+	boot phone 4096 600
+	grep -q "TRANSFER services ready" "$work/phone.log" || die "phone: services failed"
 	grep -q 'fetch-rootfs: SHA-256 verified' "$work/phone.log" || { tail -30 "$work/phone.log"; die "phone: not verified"; }
 	grep -qE 'systemd\[1\]: systemd [0-9]+' "$work/phone.log" ||
 		{ tail -30 "$work/phone.log"; die "phone: no switch to systemd"; }

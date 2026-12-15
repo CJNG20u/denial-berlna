@@ -294,3 +294,23 @@ All six error paths released both mounts. An empty retry fixture initially
 failed size validation and passed after correction. See the
 [commands, measurements and saved evidence](phase-7-transfer.md).
 Local tests only. No CI result claimed. Hardware and packaging gates unchanged.
+
+## Phase 7 graphical integration checkpoint
+
+**Verified locally** on `9a6bd0b` plus this change. The 303-package RAM
+root reached D-Bus and logind and correctly lacked Qualcomm DRM in QEMU.
+An existing 306-package Mesa variant kept the identical Denial shell and
+compositor. QMP touch stalled, disk journal replay interfered with cmp
+and an early graphical RAM run caught the Welcome loading screen (19/20).
+That run still delivered a key from the built-in keyboard to GTK and
+recovered from forced compositor exit. See the [final test measurements
+and hardware checklist](phase-7-graphics.md). The preserved 5H baseline
+passed all 32,196 checksum entries. No hardware operation or packaging.
+CI skipped for this host-only change. Hardware stays NO-GO.
+
+**Verified final run.** Welcome retained focus in two intermediate runs
+(20/23 and 19/23). With Denial's onboarding marker in the temporary
+guest, `PHASE7_ONLY=graphics tests/check-rootfs-transfer.sh` passed
+23/23 including real Wayland text entry, restart and guest poweroff.
+The home screen was visible by 121 s. The clipped GTK dialog, memory
+growth and first-run behavior remain open.
