@@ -203,3 +203,14 @@ remain **NO-GO**. No Phase 6F work. CI skip requested to avoid packaging.
 in the final sweep. The 6E control reproduced the four expected failures
 and the follower use-after-free under KASAN. The KTAP negative tests
 rejected 28 mutated transcripts. No hosted test result is claimed.
+
+## Phase 6E.1 · Review of Codex's remediation
+
+**Verified** — [6E.1 review](phase-6e1-review.md): Claude Code reviewed Codex's
+0002/0003 and reran `tests/check-phase6e1.sh` at `6553349` (21/21 KUnit, 229
+faults, 6E control UAF reproduced, 5H unchanged). H1, M1, M2, L1, L2, L4 and L5
+are fixed. Five non-blocking maintenance items were recorded.
+
+**Not met** — No DeepSeek review exists locally. 6D and 6E 0001 have only the
+author's self-audit. 6F host-only waits for that independent review. Recovery
+remains **NO-GO**.
