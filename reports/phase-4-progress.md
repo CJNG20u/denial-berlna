@@ -314,3 +314,14 @@ guest, `PHASE7_ONLY=graphics tests/check-rootfs-transfer.sh` passed
 23/23 including real Wayland text entry, restart and guest poweroff.
 The home screen was visible by 121 s. The clipped GTK dialog, memory
 growth and first-run behavior remain open.
+
+## Phase 7 portrait client and repeat launches
+
+**Verified locally** on `957749a` plus this change. The original GTK
+dialog exceeded its Wayland bounds. Changing the app scale alone still
+left clipped controls. A client-specific portrait height and an emulation
+settings seed resolved clipping for Zenity. The first portrait test
+ended with status 143. The full retry passed 46/46 checks and six
+offline tests passed. RSS rose across the first two launches and remained
+elevated after idle. See [measurements and evidence](phase-7-client.md).
+CI skipped. Host only, hardware still NO-GO.

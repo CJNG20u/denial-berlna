@@ -5,6 +5,7 @@ and exercise the graphical session. Not berlna hardware; software rendering
 
   PHASE7_ONLY=graphics tests/check-rootfs-transfer.sh
 
+Set PHASE7_SOAK=1 for five more client cycles and a 30 s idle sample.
 Only the loopback root transfer server is forwarded to the guest. The test drives the serial console
 (root autologin on ttyAMA0, emulation overlay only) and QMP, and records:
 boot, failed units, denial.service, deniald's log, screenshots before and
@@ -14,6 +15,7 @@ Prints PASS/FAIL lines; exit status is the number of failures.
 """
 import base64
 import json
+import os
 import re
 import socket
 import struct
@@ -107,6 +109,37 @@ def ppm_stats(path):
     colours = len({px[i:i + 3] for i in range(0, len(px), 3 * 97)})
     lit = sum(1 for i in range(0, len(px), 3 * 97) if px[i] | px[i + 1] | px[i + 2]) / (len(px) / (3 * 97))
     return w, h, colours, lit
+
+
+def entry_target(path):
+    """Locate the focused GTK entry by its blue horizontal borders."""
+    _, size, _, pixels = Path(path).read_bytes().split(b"\n", 3)
+    w, h = map(int, size.split())
+
+    def focus(x, y):
+        offset = 3 * (y * w + x)
+        r, g, b = pixels[offset:offset + 3]
+        return b > 160 and b - g > 20 and g - r > 20
+
+    rows = [y for y in range(h // 5, 4 * h // 5)
+            if all(focus(x, y) for x in (w * 2 // 5, w // 2, w * 3 // 5))]
+    if not rows or not h // 40 < rows[-1] - rows[0] < h // 5:
+        raise ValueError("no focused GTK entry in screenshot")
+    mid = (rows[0] + rows[-1]) / (2 * h)
+    # Clipped dialogs have the blue focus outline spanning both screen edges.
+    fits = not any(focus(x, y) for x in (0, w - 1) for y in rows)
+    return mid, fits
+
+
+def client_fits(trace):
+    """Compare the GTK content rectangle (excluding shadows) in logical units."""
+    bounds = re.findall(r"xdg_toplevel#\d+\.configure_bounds\((\d+), (\d+)\)", trace)
+    windows = re.findall(r"xdg_surface#\d+\.set_window_geometry\(-?\d+, -?\d+, (\d+), (\d+)\)", trace)
+    if not bounds or not windows:
+        return False
+    width, height = map(int, windows[-1])
+    max_width, max_height = map(int, bounds[-1])
+    return 0 < width <= max_width and 0 < height <= max_height
 
 
 def main(kernel, initrd, outdir, port):
@@ -218,15 +251,51 @@ def main(kernel, initrd, outdir, port):
         (out / "baseline.txt").write_text(baseline)
         check(rc == 0 and "NRestarts=0" in baseline, "no automatic restarts before client launch")
         rc, fd0 = s.run("ls /proc/$(pidof deniald)/fd | wc -l")
-        s.run("runuser -u denial -- env XDG_RUNTIME_DIR=/run/user/1000 WAYLAND_DISPLAY="
-              f"{sock} GDK_SCALE=1 GDK_BACKEND=wayland GSK_RENDERER=cairo WAYLAND_DEBUG=client zenity --entry --title=Denial --text=Input >/tmp/zenity.log 2>&1 &")
+
+        soak = os.environ.get("PHASE7_SOAK") == "1"
+        if soak:
+            def sample(stage):
+                rc, stats = s.run("p=$(pidof deniald); echo SAMPLE $p $(ls /proc/$p/fd | wc -l) "
+                                  "$(awk '/^MemAvailable:/{print $2}' /proc/meminfo) "
+                                  "$(awk '/^VmRSS:/{print $2}' /proc/$p/status) "
+                                  "$(awk '/^RssAnon:/{print $2}' /proc/$p/status)")
+                m = re.search(r"^SAMPLE (\d+) (\d+) (\d+) (\d+) (\d+)$", stats, re.M)
+                if rc or not m or m[1] != initial_pid:
+                    raise RuntimeError(f"invalid compositor sample at {stage}")
+                line = stage + "," + ",".join(m.groups())
+                print("INFO", line, flush=True)
+                with (out / "samples.csv").open("a") as f:
+                    print(line, file=f)
+
+            (out / "samples.csv").write_text("stage,pid,fds,available_kib,rss_kib,anon_kib\n")
+            sample("before-first")
+
+        # The mobile shell fills portrait space with a fixed-aspect dialog.
+        # Size only the test client's window, leaving other GTK apps alone.
+        rc, _ = s.run("mkdir -p /tmp/entry/gtk-4.0 && "
+                      "echo 'window { min-height: 800px; }' >/tmp/entry/gtk-4.0/gtk.css")
+        if rc:
+            raise RuntimeError("cannot set the test dialog height")
+
+        def launch():
+            s.run("runuser -u denial -- env XDG_RUNTIME_DIR=/run/user/1000 WAYLAND_DISPLAY="
+                  f"{sock} XDG_CONFIG_HOME=/tmp/entry GDK_SCALE=1 GDK_BACKEND=wayland GSK_RENDERER=cairo WAYLAND_DEBUG=client "
+                  "zenity --entry --title=Denial --text=Input >/tmp/zenity.log 2>&1 &")
+
+        launch()
         time.sleep(15)
         rc, o = s.run("pidof zenity")
         check(rc == 0 and o.strip(), f"Wayland client (zenity, GTK4) connected and running on {sock}")
         q.cmd("screendump", filename=str(out / "shot-2.ppm"))
         changed = Path(out / "home.ppm").read_bytes() != Path(out / "shot-2.ppm").read_bytes()
         check(changed, "the screen changed with the client mapped")
-        tap(0.5, 0.61)
+        rc, geometry = s.run("grep -E 'set_window_geometry|preferred_scale|set_destination|"
+                             "create_buffer|xdg_toplevel.*configure' /tmp/zenity.log | head -20")
+        (out / "geometry-1.txt").write_text(geometry)
+        check(rc == 0 and client_fits(geometry), "GTK content fits the Wayland output bounds")
+        y, visible = entry_target(out / "shot-2.ppm")
+        check(visible, "GTK focus outline clears both panel edges")
+        tap(0.5, y)
         time.sleep(5)
         q.cmd("screendump", filename=str(out / "keyboard.ppm"))
         tap(0.25, 0.79)
@@ -253,6 +322,33 @@ def main(kernel, initrd, outdir, port):
         rc, o = s.run("free -m | awk 'NR==2{print $2, $3, $7}'; ps -o rss=,comm= -C deniald,Xwayland,zenity")
         (out / "memory.txt").write_text(o)
         print("INFO memory (total used available MiB; then RSS KiB):", " ".join(o.split()))
+
+        if soak:
+            sample("after-first")
+            for i in range(2, 7):
+                launch()
+                time.sleep(10)
+                rc, geometry = s.run("grep -E 'ack_configure|attach\\(wl_buffer|set_window_geometry|"
+                                     "preferred_scale|set_destination|create_buffer|xdg_toplevel.*configure' "
+                                     "/tmp/zenity.log | head -50")
+                (out / f"geometry-{i}.txt").write_text(geometry)
+                check(rc == 0 and "ack_configure" in geometry and "attach(wl_buffer" in geometry,
+                      f"cycle {i} configured and attached a buffer")
+                q.cmd("screendump", filename=str(out / f"client-{i}.ppm"))
+                check(client_fits(geometry), f"cycle {i} fits the Wayland output bounds")
+                _, visible = entry_target(out / f"client-{i}.ppm")
+                check(visible, f"cycle {i} entry clears both panel edges")
+                sample(f"open-{i}")
+                rc, _ = s.run("pkill -TERM zenity")
+                time.sleep(6)
+                gone, _ = s.run("pidof zenity")
+                check(rc == 0 and gone == 1, f"cycle {i} closed")
+                sample(f"closed-{i}")
+            time.sleep(30)
+            sample("idle")
+            rc, fds = s.run("ls /proc/$(pidof deniald)/fd | wc -l")
+            check(rc == 0 and fds.strip().isdigit() and int(fds) <= int(fd0) + 2,
+                  f"file descriptors after idle ({fd0.strip()} -> {fds.strip()})")
 
         # Failure handling: the compositor is killed; systemd restarts it.
         rc, pid0 = s.run("pidof deniald")

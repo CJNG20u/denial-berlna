@@ -1,5 +1,7 @@
 # Phase 7 graphical integration in QEMU
 
+See [the follow-up client test](phase-7-client.md) for the portrait GTK fixture and repeated memory measurements.
+
 **Verified locally** on main at `9a6bd0b` plus this change. All timings
 below are wall time under ARM64 TCG, with a 4 GiB guest. The two roots
 answer different questions.

@@ -86,7 +86,13 @@ cat >"$new/usr/lib/tmpfiles.d/emulation-welcome.conf" <<'RULES'
 d /home/denial/.config 0700 denial denial -
 d /home/denial/.config/denial 0700 denial denial -
 f /home/denial/.config/denial/welcome 0600 denial denial -
+C /home/denial/.config/denial/settings.json 0600 denial denial - /usr/share/emu-settings.json
 RULES
+# Denial mobile enlarges clients again by 1.5. Keep the shell at 2.75,
+# give applications the full logical width, and keep the VM awake.
+cat >"$new/usr/share/emu-settings.json" <<'JSON'
+{"version":1,"apps":{"scale":1.0},"power":{"idleDpmsTimeoutSeconds":900}}
+JSON
 EOF
 fi
 sed -i '/^\[ \$switch = 1 \]/r '"$work/ird/inspect-root" "$work/ird/usr/bin/fetch-rootfs"
