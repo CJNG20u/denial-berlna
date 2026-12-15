@@ -227,3 +227,20 @@ maps 6D and 6E for an independent reviewer.
 
 **Not met** — No independent review of 6D, 6E 0001 or these maintenance
 changes. Phase 6F has not started. Recovery remains **NO-GO**.
+
+## Phase 6F · Adreno 642L host-only candidate (owner deferral)
+
+**Owner decision** — The owner approved 6F host-only work in writing and deferred
+the independent review of 6D/6E. That review stays mandatory before any
+integrated hardware test. No independent review is claimed.
+
+**Verified** — [6F progress](phase-6f-progress.md): a GPU-only DT candidate,
+a config delta and `tests/check-phase6f.sh`. The checks cover pinned sources,
+the private stock DT, the DT delta, 23 rejected mutations, schema, an exact
+eight-option config delta, and a full ARM64 Image with 0 warnings. 5H is
+unchanged. Findings: F1 (an unknown fuse reaches 550 MHz where stock caps
+0x60 at 450 MHz), F2 (no speed bin enables 900 MHz), F3 (no zap node selects
+the SECVID write) and F4 (`separate_gpu_kms=1` is required).
+
+**Not done** — Mesa, firmware and runtime. The berlna ZAP is Inaccessible.
+Images and device steps are **NO-GO**. Recovery remains **NO-GO**.

@@ -1,0 +1,6 @@
+# Phase 6F: tokens any future GPU candidate command line must carry, on top
+# of the 5H command line (scripts/lib.sh BERLNA_CMDLINE). Checked by
+# tests/check-phase6f.sh. Not a boot artifact.
+msm.separate_gpu_kms=1
+clk_ignore_unused
+pd_ignore_unused

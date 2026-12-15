@@ -1,0 +1,63 @@
+// SPDX-License-Identifier: (GPL-2.0+ OR BSD-3-Clause)
+/*
+ * Phase 6F host-only Adreno 642L candidate for the Motorola edge 2021
+ * (berlna). Stock KGSL reports chip id 0x06030500, which Perpetua's
+ * a6xx_catalog.c serves as adreno-635.0 with a660_sqe.fw, a660_gmu.bin and
+ * a660_zap.mbn. Scratch composition only: never packaged or booted.
+ *
+ * GPU only. The display candidates (6D/6E) keep the GPU disabled, and this
+ * candidate keeps MDSS disabled. With the default separate_gpu_kms=0 the
+ * GPU is a component of the MSM display master and would never bind here;
+ * it needs msm.separate_gpu_kms=1 (kernel/phase6f/cmdline.require), which
+ * also stops a GPU failure from blocking a later display takeover.
+ *
+ * GPUCC (3d90000), the GMU (3d6a000) and the Adreno SMMU (3da0000) already
+ * have no disabling status in the stage-1 board. Only the GPU changes.
+ */
+
+&gpu {
+	status = "okay";
+
+	/*
+	 * The QFPROM eFuse block stays disabled (Phase 3: it exposes a
+	 * fuse-blowing path), so the speed bin cannot be read. Without a
+	 * speed bin a6xx sets no supported-hw mask and the OPP core enables
+	 * every listed OPP. The table below therefore lists only what every
+	 * stock berlna bin supports.
+	 */
+	/delete-property/ nvmem-cells;
+	/delete-property/ nvmem-cell-names;
+};
+
+/*
+ * Stock bins (KGSL gpu-pwrlevel-bins) top out at 450, 550, 608, 700 or
+ * 812 MHz; the lowest is 450 MHz (speed bin 0x60). Keep 315 and 450 MHz at
+ * the stock RPMh levels (LOW_SVS, SVS), the same levels Perpetua uses.
+ */
+&gpu_opp_table {
+	/delete-node/ opp-550000000-0;
+	/delete-node/ opp-550000000-1;
+	/delete-node/ opp-608000000;
+	/delete-node/ opp-700000000;
+	/delete-node/ opp-812000000;
+	/delete-node/ opp-840000000;
+	/delete-node/ opp-900000000;
+
+	opp-315000000 {
+		/delete-property/ opp-supported-hw;
+	};
+
+	opp-450000000 {
+		/delete-property/ opp-supported-hw;
+	};
+};
+
+/*
+ * The zap shader must stay present and available: without it a6xx writes
+ * RBBM_SECVID_TRUST_CNTL directly, which a production-fused part refuses.
+ * A berlna-specific name that no file provides. The approved berlna image
+ * is Inaccessible; never substitute dubai's or the a615 files.
+ */
+&gpu_zap_shader {
+	firmware-name = "qcom/sm7325/motorola/berlna/a660_zap.mbn";
+};

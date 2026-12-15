@@ -1,0 +1,9 @@
+// SPDX-License-Identifier: (GPL-2.0+ OR BSD-3-Clause)
+/*
+ * Phase 6F scratch-only composition: the unchanged stage-1 board plus the
+ * GPU candidate, without the 6D display or 6E touch candidates.
+ * tests/check-phase6f.sh compiles it outside the repo. Do not add it to any
+ * Makefile, payload, FIT or boot image.
+ */
+#include "sm7325-motorola-berlna.dts"
+#include "berlna-gpu.dtsi"
