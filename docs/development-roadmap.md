@@ -14,10 +14,14 @@
   followed by the [first interactive native Linux session](../reports/phase-5h-physical-boot.md).
   Keep this exact private image and its manifest as the reference.
 
-## Phase 6 · Proposed order
+## Phase 6 · Host checks and proposed order
 
-[Implementation plan, evidence and exit tests](phase-6-plan.md). These
-milestones are proposals. No build, implementation or device access is authorized.
+**Verified** — [6A results](../reports/phase-6a-progress.md) and
+[resource inventory](phase-6a-inventory.md). Next proposed step is 6B
+host-only modeling and driver work. Hardware access remains NO-GO.
+
+[Implementation plan, evidence and exit tests](phase-6-plan.md). Steps
+6B onward are proposals. No build, implementation or device access is authorized.
 
 | Step | Depends on | Exit criterion |
 |---|---|---|

@@ -1,0 +1,31 @@
+{
+  "kernel": "7.3.7-berlna-stage1",
+  "arch": "aarch64",
+  "soc": "SM7325",
+  "soc_id": 475,
+  "online": "0-7",
+  "memtotal_kb": 7458660,
+  "schedutil_policies": [0, 4, 7],
+  "idle": "psci_idle",
+  "pm7325_millicelsius": 37000,
+  "ufs": "disabled",
+  "mdss": "disabled",
+  "console": "simpledrm",
+  "markers": [
+    ["init-start", 3123350],
+    ["KERNEL-OK", 3147953],
+    ["USB-OK", 3237739],
+    ["DIAG-SUMMARY", 4119260],
+    ["USB-CONFIGURED", 4251621],
+    ["SHELL-READY", 19432211]
+  ],
+  "init_errors": 0,
+  "shell": "ttyGS0",
+  "late_smmu": {
+    "supplier": "3d90000.clock-controller",
+    "node": "3da0000.iommu",
+    "time_us": 13309586,
+    "errno": -110
+  },
+  "pending_etm": 8
+}

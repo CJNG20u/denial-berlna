@@ -48,6 +48,10 @@ else
 	result "DTB content assertions" "FAIL (see $LOGS/check-dtb.log)"; cat "$LOGS/check-dtb.log" >&2; exit 1
 fi
 
+# Cross-check the actual compiled tree, driver closure and compressed/expanded limits.
+python3 -I -B "$REPO_ROOT/tests/test-phase6a.py" "$ART"
+result "Phase 6A dependency regressions" "PASS"
+
 # 4. initramfs safety
 if "$REPO_ROOT/tests/check-initramfs-safety.sh" "$ART/initramfs-berlna-stage1.cpio.gz" > "$LOGS/check-initramfs.log" 2>&1; then
 	result "initramfs safety checks" "PASS"

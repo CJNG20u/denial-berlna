@@ -25,6 +25,19 @@ while IFS= read -r path; do
 done <<<"$applets"
 ok "static AArch64 BusyBox, required applets enabled, $links verified symlinks"
 
+# Phase 6A accepts only the static diagnostic root. Check both directions:
+# BusyBox must provide every required link, and nothing else may be added.
+{
+    printf '%s\0' bin/busybox bin/diag init etc/passwd etc/group etc/denial-berlna-release
+    printf '%s\n' "$applets" | tr '\n' '\0'
+} | LC_ALL=C sort -z | cmp -s - <(find "$TMP" ! -type d -printf '%P\0' | LC_ALL=C sort -z) \
+    || bad "unexpected or missing files (modules and firmware unapproved)"
+for path in init bin/diag etc/passwd etc/group etc/denial-berlna-release; do
+    [[ -f "$TMP/$path" && ! -L "$TMP/$path" ]] || bad "expected a regular /$path"
+done
+cmp -s "$TMP/init" "$REPO_ROOT/initramfs/init" || bad "init differs from source"
+cmp -s "$TMP/bin/diag" "$REPO_ROOT/initramfs/diag" || bad "diag differs from source"
+
 # Scripts we ship must not touch storage, flash, reboot, or install anything.
 for s in init bin/diag; do
 	code=$(grep -vE '^\s*#' "$TMP/$s")

@@ -17,6 +17,8 @@ reject() {
 }
 
 cp "$original" "$copy"
+# A preserved input is read-only. Only the private scratch copy may be mutated.
+chmod u+w "$copy"
 fdtput -t u "$copy" /soc@0/rsc@18200000/regulators-0/ldo2 regulator-min-microvolt 3180000
 reject 'FAIL  vreg_l2b_3p07 min=3180000'
 cp "$original" "$copy"

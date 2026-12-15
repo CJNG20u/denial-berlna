@@ -103,3 +103,14 @@ and fresh written owner approval. Recovery readiness remains **NO-GO**.
 - **Assumption** — the [Phase 6 sequence](../docs/phase-6-plan.md) remains
   untested. Internal storage remains disabled. Recovery and device access
   remain **NO-GO**.
+
+## Phase 6A · Dependency inventory and host regressions
+
+**Verified** — [6A report](phase-6a-progress.md) covers the 6A changes
+on `2c95bb2`. All 32,196 preserved regular files reverified. 15 new and
+86 existing Python tests passed, plus storage, DT, initramfs, QEMU chainload
+and 20 breadcrumb checks. Placement remains GUARDED. The read-only scratch
+copy failure was fixed in the mutation test. QEMU's denied monitor socket
+required a permitted offline rerun. No new build, target changes or device
+access. Push requests CI skip to prevent automatic diagnostic repackaging.
+**Recommendation** — 6B host work only. Recovery and hardware remain NO-GO.

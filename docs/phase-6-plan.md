@@ -1,8 +1,9 @@
 # Phase 6 · From the firmware console to native graphics and input
 
-**Planning only.** The [5H diagnostic session](../reports/phase-5h-physical-boot.md)
+**6A host checks implemented.** See the [inventory](phase-6a-inventory.md) and
+[results](../reports/phase-6a-progress.md). The [5H diagnostic session](../reports/phase-5h-physical-boot.md)
 is the regression baseline. Recovery remains [NO-GO](recovery-readiness.md).
-No implementation, rebuild or device access is authorized. The milestones
+This plan authorizes no further implementation, rebuild or device access. The milestones
 below describe future acceptance criteria. Any physical observation requires
 the [review gate](first-boot-checklist.md), verified recovery readiness,
 independent review and fresh written owner approval for the exact operation
@@ -36,7 +37,7 @@ to check against the board, never a mainline binding or a drop-in DTS.
 | Area | Edge 30 (dubai) / shared code | Edge (2021) berlna |
 |---|---|---|
 | Scanout | P dubai uses a 1080×2400 simple framebuffer. It supplies no working berlna panel graph. | B inherits 1080×2460, stride 4320, at 0xe1000000. S and L identify Tianma NT36672E video LCD. P `panel-novatek-nt36672e.c` has a single 1080×2408 mode. A board variant, command sequence and DSC setup are missing. |
-| Power | P dubai uses PM7250B on SIDs 8/9. | S PM7325B SID 3, WLED at d800, LCDB at fd00. M `drivers/video/backlight/qcom-spmi-wled.c` has PM7325B branches and `drivers/regulator/qpnp-lcdb-regulator.c` has chip-specific settings. P `qcom-wled.c` lacks that match and no corresponding LCDB driver was found. B only pins USB rails. |
+| Power | P dubai uses PM7250B on SIDs 8/9. | S PM7325B SID 3, WLED node named @d800 with registers at fb00/fc00, LCDB at fd00. M `drivers/video/backlight/qcom-spmi-wled.c` has PM7325B branches and `drivers/regulator/qpnp-lcdb-regulator.c` has chip-specific settings. P `qcom-wled.c` lacks that match and no corresponding LCDB driver was found. B only pins USB rails. |
 | Touch | P dubai SPI13 Goodix GT9916, 1 MHz, 1080×2400. | S and L `yupik-berlna-touchscreen.dtsi` identify Novatek, SE13 at a94000, CS0, 9.6 MHz maximum, TLMM 52–55, IRQ 81, reset 105, 1080×2460. M `drivers/input/touchscreen/nt36xxx` registers I²C. P has a separate SPI candidate. |
 | GPU | P dubai enables GPU and selects its own signed `qcom/sm7325/motorola/dubai/a660_zap.mbn`. | S pairs A642L with 0x06030500. P calls it adreno-635.0 and matches that ID in `drivers/gpu/drm/msm/adreno/a6xx_catalog.c`. M `drivers/gpu/msm/adreno-gpulist.h` A642L agrees on 512 KiB GMEM, `a660_sqe.fw`, `a660_gmu.bin` and ZAP basename `a660_zap`. B disables GPU. |
 
@@ -59,7 +60,7 @@ reserved memory, USB rails, ACM diagnostics and existing watchdog policy.
 Recheck the baseline manifest. A failed check blocks promotion. Keep the last
 passing artifact separate. No automatic retry or hardware fallback.
 
-### 6A · Host evidence and test fixtures
+### 6A · Host evidence and test fixtures (verified against 5H)
 
 Build a traceable resource table from S, M and L covering supplies, consumers,
 pin states, polarity, reset timing and firmware provenance. Cross-check

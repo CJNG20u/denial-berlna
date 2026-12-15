@@ -11,6 +11,13 @@ selection, signed berlna ZAP, sustained thermal behavior and userspace fit.
 **Assumption** — missing GPUCC explains the late Adreno SMMU timeout.
 See [Phase 6](phase-6-plan.md) for the evidence needed to close each risk.
 
+**Verified in [6A](phase-6a-inventory.md)** — stock WLED register ranges
+differ from the node suffix. LCDB enables are shared and DSI uses the USB
+PHY supply L10C. GPU OPP selection references a disabled eFuse provider.
+**Inaccessible** — safe handoff and shutdown order, dedicated touch power
+wiring, authenticated firmware and a safe speed-bin strategy. Keep these
+consumers off pending review.
+
 ## Historical research blockers
 
 | # | Blocker | Resolution path |

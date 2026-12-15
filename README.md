@@ -17,7 +17,7 @@ online, 7,458,660 kB RAM, a framebuffer console and USB ACM. Internal storage
 stayed disabled. Init reported zero errors before a later Adreno SMMU timeout.
 
 See the [physical boot evidence and baseline hashes](reports/phase-5h-physical-boot.md)
-and [Phase 6 plan](docs/phase-6-plan.md). Native LCD control, touch,
+and [Phase 6A host results](reports/phase-6a-progress.md). Native LCD control, touch,
 GPU acceleration and Denial Mobile remain unverified. **Recovery and all
 further device access remain NO-GO** under the [review gate](docs/first-boot-checklist.md)
 and [recovery assessment](docs/recovery-readiness.md).
@@ -31,7 +31,8 @@ and [recovery assessment](docs/recovery-readiness.md).
 | 3.6 Installed firmware, read-only ADB-root extraction | ✅ 39/39 copies verified against the device; slot-A vbmeta chain matches the phone; DT identical; **stock slot-A boot missing** (Magisk); recovery NOT READY |
 | 4–5G. Safety and chainload investigation | Four attempts documented through [the fourth boot](reports/phase-5h-progress.md) |
 | 5H. Diagnostic boot | Verified physical Linux session, private baseline preserved |
-| 6. Native graphics, input and userspace | Plan only |
+| 6A. [Dependency inventory](docs/phase-6a-inventory.md) and regression checks | Host checks passed against 5H |
+| 6B–6H. [Native graphics, input and userspace](docs/phase-6-plan.md) | Proposed |
 | Further device experiments | **NO-GO**: see [docs/boot-blockers.md](docs/boot-blockers.md) and [docs/recovery-plan.md](docs/recovery-plan.md) §7 |
 
 Build instructions and handoff: [docs/BUILDING.md](docs/BUILDING.md). Historical build results: [reports/build-report.md](reports/build-report.md).
