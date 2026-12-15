@@ -17,16 +17,16 @@
 ## Phase 6 · Host checks and proposed order
 
 **Verified** — [6A results](../reports/phase-6a-progress.md) and
-[resource inventory](phase-6a-inventory.md). Next proposed step is 6B
-host-only modeling and driver work. Hardware access remains NO-GO.
+[resource inventory](phase-6a-inventory.md). [6B mock tests](../reports/phase-6b-progress.md)
+and ARM64 adapter compile passed. Next proposed step is 6C host feasibility. Hardware access remains NO-GO.
 
 [Implementation plan, evidence and exit tests](phase-6-plan.md). Steps
-6B onward are proposals. No build, implementation or device access is authorized.
+6C onward are proposals. No build, implementation or device access is authorized.
 
 | Step | Depends on | Exit criterion |
 |---|---|---|
 | 6A · Host baseline | 5H | Resource inventory, negative tests, placement and storage gates |
-| 6B · PM7325B | 6A | Verified bias sequencing and WLED limits |
+| 6B · PM7325B | 6A | Host model passed. Physical sequencing and WLED behavior unverified |
 | 6C · LCD | 6A | Tianma timing, DSC throughput and packetization proven on paper and in tests |
 | 6D · DRM/KMS | 6B + 6C | Native scanout, brightness and atomic flips without GPU rendering |
 | 6E · Novatek | 6A, then stable panel power | Correct multitouch after volatile firmware initialization |

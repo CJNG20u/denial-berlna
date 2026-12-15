@@ -18,6 +18,11 @@ PHY supply L10C. GPU OPP selection references a disabled eFuse provider.
 wiring, authenticated firmware and a safe speed-bin strategy. Keep these
 consumers off pending review.
 
+**Verified in [6B](../reports/phase-6b-progress.md)** — simulated faults
+and regulator ownership tests passed. **Inaccessible** — physical readiness
+timing, actual PMIC state and fault recovery, kernel runtime and safe handoff.
+A host test cannot authorize real power transitions.
+
 ## Historical research blockers
 
 | # | Blocker | Resolution path |

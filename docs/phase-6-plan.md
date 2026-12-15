@@ -72,6 +72,9 @@ unknown firmware and oversized payloads fail host validation.
 
 ### 6B · LCD power and backlight
 
+**Verified on host** — [6B results](../reports/phase-6b-progress.md).
+Model checks passed. Real PMIC programming and hardware acceptance remain blocked.
+
 After 6A, derive PM7325B SPMI children and bindings for LCDB boost, positive
 and negative bias, panel I/O and WLED. Reconcile M with L
 `berlna-sde-display.dtsi`, including the 8 ms bias delays, string mask,

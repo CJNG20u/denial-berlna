@@ -1,0 +1,51 @@
+// SPDX-License-Identifier: GPL-2.0-only
+/dts-v1/;
+
+/* Synthetic parent only. Never included by a device tree or boot package. */
+/ {
+	model = "berlna offline PM7325B fixture";
+	compatible = "motorola,berlna-pm6-fixture";
+	#address-cells = <1>;
+	#size-cells = <0>;
+	interrupt-parent = <&mock_intc>;
+
+	mock_intc: interrupt-controller {
+		interrupt-controller;
+		#address-cells = <0>;
+		#interrupt-cells = <4>;
+	};
+
+	regulator@fd00 {
+		compatible = "qcom,pm7325b-lcdb";
+		reg = <0xfd00>;
+		interrupts = <3 0xfd 1 1>;
+		interrupt-names = "sc";
+		qcom,power-up-delay-ms = <8>;
+		qcom,power-down-delay-ms = <8>;
+		status = "disabled";
+
+		lab {
+			regulator-min-microvolt = <5600000>;
+			regulator-max-microvolt = <6000000>;
+		};
+
+		ibb {
+			regulator-min-microvolt = <5600000>;
+			regulator-max-microvolt = <6000000>;
+		};
+	};
+
+	backlight@fb00 {
+		compatible = "qcom,pm7325b-wled";
+		reg = <0xfb00>, <0xfc00>;
+		reg-names = "ctrl", "sink";
+		interrupts = <3 0xfb 1 1>;
+		interrupt-names = "ovp";
+		qcom,current-limit-microamp = <25000>;
+		qcom,current-boost-limit = <1050>;
+		qcom,ovp-millivolt = <23500>;
+		qcom,enabled-strings = <0 1 2>;
+		max-brightness = <4095>;
+		status = "disabled";
+	};
+};

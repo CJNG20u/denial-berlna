@@ -1,0 +1,3 @@
+# Isolated external object for compile checks only. No in-tree selection.
+obj-m := berlna-pm6-mock.o
+berlna-pm6-mock-y := pm7325b.o linux.o

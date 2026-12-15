@@ -1,0 +1,73 @@
+# SPDX-License-Identifier: GPL-2.0-only OR BSD-2-Clause
+%YAML 1.2
+---
+$id: http://devicetree.org/schemas/regulator/qcom,pm7325b-lcdb.yaml#
+$schema: http://devicetree.org/meta-schemas/core.yaml#
+
+title: Qualcomm PM7325B LCD bias pair on Motorola berlna
+
+maintainers:
+  - denial-berlna contributors <berlna@example.invalid>
+
+description:
+  Local disabled fixture profile. LAB and IBB share one boost and enable.
+  Voltages are magnitudes. The internal boost is not a consumer output.
+
+properties:
+  compatible:
+    const: qcom,pm7325b-lcdb
+
+  reg:
+    items:
+      - items:
+          - const: 0xfd00
+
+  interrupts:
+    items:
+      - items:
+          - const: 3
+          - const: 0xfd
+          - const: 1
+          - const: 1
+
+  interrupt-names:
+    const: sc
+
+  qcom,power-up-delay-ms:
+    description: Internal LCDB power-up delay.
+    const: 8
+
+  qcom,power-down-delay-ms:
+    description: Internal LCDB power-down delay.
+    const: 8
+
+  status:
+    const: disabled
+
+patternProperties:
+  "^(lab|ibb)$":
+    type: object
+    $ref: regulator.yaml#
+    properties:
+      regulator-min-microvolt:
+        const: 5600000
+      regulator-max-microvolt:
+        const: 6000000
+    required:
+      - regulator-min-microvolt
+      - regulator-max-microvolt
+    additionalProperties: false
+
+required:
+  - compatible
+  - reg
+  - interrupts
+  - interrupt-names
+  - qcom,power-up-delay-ms
+  - qcom,power-down-delay-ms
+  - lab
+  - ibb
+  - status
+
+additionalProperties: false
+...

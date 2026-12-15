@@ -1,0 +1,86 @@
+# SPDX-License-Identifier: GPL-2.0-only OR BSD-2-Clause
+%YAML 1.2
+---
+$id: http://devicetree.org/schemas/leds/backlight/qcom,pm7325b-wled.yaml#
+$schema: http://devicetree.org/meta-schemas/core.yaml#
+
+title: Qualcomm PM7325B WLED backlight on Motorola berlna
+
+maintainers:
+  - denial-berlna contributors <berlna@example.invalid>
+
+description:
+  Local disabled fixture profile using WLED5 properties. Only normal
+  illumination is modeled. No flash, calibration or default turn-on.
+
+properties:
+  compatible:
+    const: qcom,pm7325b-wled
+
+  reg:
+    minItems: 2
+    maxItems: 2
+    items:
+      items:
+        - enum: [0xfb00, 0xfc00]
+
+  reg-names:
+    items:
+      - const: ctrl
+      - const: sink
+
+  interrupts:
+    items:
+      - items:
+          - const: 3
+          - const: 0xfb
+          - const: 1
+          - const: 1
+
+  interrupt-names:
+    const: ovp
+
+  qcom,current-limit-microamp:
+    description: Full scale current per enabled string.
+    const: 25000
+
+  qcom,current-boost-limit:
+    description: Boost current limit in milliamperes.
+    $ref: /schemas/types.yaml#/definitions/uint32
+    const: 1050
+
+  qcom,ovp-millivolt:
+    description: Overvoltage protection threshold in millivolts.
+    $ref: /schemas/types.yaml#/definitions/uint32
+    const: 23500
+
+  qcom,enabled-strings:
+    description: Zero-based string indices.
+    $ref: /schemas/types.yaml#/definitions/uint32-array
+    items:
+      - const: 0
+      - const: 1
+      - const: 2
+
+  max-brightness:
+    $ref: /schemas/types.yaml#/definitions/uint32
+    const: 4095
+
+  status:
+    const: disabled
+
+required:
+  - compatible
+  - reg
+  - reg-names
+  - interrupts
+  - interrupt-names
+  - qcom,current-limit-microamp
+  - qcom,current-boost-limit
+  - qcom,ovp-millivolt
+  - qcom,enabled-strings
+  - max-brightness
+  - status
+
+additionalProperties: false
+...

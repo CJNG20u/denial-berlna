@@ -114,3 +114,13 @@ copy failure was fixed in the mutation test. QEMU's denied monitor socket
 required a permitted offline rerun. No new build, target changes or device
 access. Push requests CI skip to prevent automatic diagnostic repackaging.
 **Recommendation** — 6B host work only. Recovery and hardware remain NO-GO.
+
+## Phase 6B · Host-only PM7325B model
+
+**Verified** — [6B report](phase-6b-progress.md) records results on the
+changes based on `eb665ec`. Eight sanitizer test groups, 22 binding
+mutations, isolated ARM64 object, both 5H trees, 101 existing Python tests,
+QEMU and 32,196 snapshot hashes passed. Initial compile, schema, leak
+checker and shell issues are recorded in the report. No boot artifact or
+hardware change. The push requests CI skip to avoid repackaging.
+**Recommendation** — 6C host-only feasibility. Hardware and recovery NO-GO.
