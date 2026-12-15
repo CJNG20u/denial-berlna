@@ -36,7 +36,7 @@ MDSS = SOC + "display-subsystem@ae00000"
 ZAPMEM = "/reserved-memory/zap@8b71a000"
 OKAY, OFF = b"okay\0", b"disabled\0"
 CHIP_ID = 0x06030500
-ZAP_NAME = b"qcom/sm7325/motorola/berlna/a660_zap.mbn\0"
+ZAP_NAME = b"qcom/sm7325/motorola/berlna/a660_zap.mdt\0"
 
 # RPMh corners (dt-bindings/power/qcom-rpmpd.h).
 LOW_SVS, SVS, SVS_L1, SVS_L2, NOM, NOM_L1 = 64, 128, 192, 224, 256, 320
@@ -286,6 +286,8 @@ def mutate(nodes, name):
         m[ZAP]["status"] = OFF
     elif name == "dubai ZAP":
         m[ZAP]["firmware-name"] = b"qcom/sm7325/motorola/dubai/a660_zap.mbn\0"
+    elif name == "squashed ZAP name":
+        m[ZAP]["firmware-name"] = b"qcom/sm7325/motorola/berlna/a660_zap.mbn\0"
     elif name == "a615 ZAP":
         m[ZAP]["firmware-name"] = b"qcom/sm7325/motorola/berlna/a615_zap.mdt\0"
     elif name == "legacy ZAP lookup":
@@ -332,7 +334,7 @@ def mutate(nodes, name):
     return m
 
 
-MUTATIONS = ("zap-shader deleted", "zap-shader disabled", "dubai ZAP", "a615 ZAP",
+MUTATIONS = ("zap-shader deleted", "zap-shader disabled", "dubai ZAP", "a615 ZAP", "squashed ZAP name",
              "legacy ZAP lookup", "ZAP region dropped", "ZAP region shifted",
              "ZAP region mappable", "IPA GSI over ZAP", "speed-bin cell", "eFuse enabled",
              "550 MHz", "900 MHz", "450 MHz undervolt", "mask kept", "GMU disabled",

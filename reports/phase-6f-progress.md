@@ -58,11 +58,11 @@ separately.
 `zap_shader_load_mdt()` uses `of_get_available_child_by_name(..., "zap-shader")`.
 On `-ENODEV`, a6xx writes `RBBM_SECVID_TRUST_CNTL` directly. A production-fused
 part is expected to refuse that write (**Assumption**: the result is an access
-violation). The candidate keeps the node and its `memory-region`, and names
-`qcom/sm7325/motorola/berlna/a660_zap.mbn`. No file provides that name, so GPU
-start fails closed at `request_firmware` (**Inaccessible**: the approved berlna
-ZAP). Dubai's path, the a615 files and the legacy name lookup are each rejected
-by mutation.
+violation). The candidate keeps the node and its `memory-region` and names
+`qcom/sm7325/motorola/berlna/a660_zap.mdt` (see F5). The tests reject each of
+these mutations:
+- Dubai's path, the a615 files and the legacy name lookup.
+- A squashed `.mbn` name, which the stock partition does not provide.
 
 **F4 (process) · GPU-only requires `separate_gpu_kms`.** With the default
 `separate_gpu_kms=0`, `adreno_probe()` only adds a component to the MSM display
@@ -82,6 +82,37 @@ matches P:
 | ZAP | PAS ID 13, basename `a660_zap`, `no-map` carve-out `0x8b71a000`+`0x2000` |
 | Speed-bin cell | `0x1e9`, 2 bytes, bits 5..12 |
 | Stock power-level bins | Six bins: 812, 812, 700, 608, 550 and 450 MHz at LOW_SVS..NOM_L1. Each frequency is at the RPMh level P uses |
+
+**F5 · berlna's own signed GPU firmware, found offline (Verified).** The official
+`T1RMS33.1-110-17-12` package was unpacked read-only by host parsers, and nothing
+from it was executed. Its `radio.img`:
+1. is a Motorola `SINGLE_N_LONELY` container, ending in `LONELY_N_SINGLE`;
+2. holds `NON-HLOS.bin`, an Android sparse image;
+3. which unsparses to the ext4 `modem` partition, read with `debugfs`;
+4. whose `image/` folder holds `a660_zap.mdt` with `.b00`–`.b02`, plus
+   `a660_sqe.fw` and `a660_gmu.bin`.
+
+The vendor partition's `a615_zap`, `a619_gmu` and `a630_sqe` belong to other
+GPUs. [`gpu-firmware.py`](../scripts/host/gpu-firmware.py) pins the file digests
+and checks the ZAP:
+
+| Check | Result |
+|---|---|
+| ELF | QDSP6 ELF32, and `.mdt` is `.b00` + `.b01` |
+| Integrity | Every segment matches the SHA-384 table in the signed hash segment. A one-byte change in `.b02` is refused |
+| Signer | Motorola attestation chain (Root CA 7230 → Attestation CA 723-10) |
+| Device binding | `HW_ID 001920E102E80000` = SM7325, OEM `0x02E8`, `DEBUG 0` (production), `SW_ID 2` |
+| Carve-out | `qcom_mdt_get_size()` span `0x7b8` fits the `0x2000` carve-out |
+
+This is the device-signed image TrustZone authenticates (PAS 13). It is legitimate
+for berlna, and it is not a substitute. Denial's own Motorola port mounts the
+stock `modem` partition read-only (ext4, `noload`) and binds `image/` at
+`qcom/<soc>/motorola/<codename>/` (phonewave `stock-firmware.conf`). The kernel
+then loads the files in place, and the repository never carries them. The stock
+SQE and GMU differ from linux-firmware 20261124. Which pair to load is a
+hardware-test decision: linux-firmware's is the mainline-tested and
+redistributable choice. **Not done:** no firmware was loaded or packaged, and no
+blob is in Git. Copies stay private under `$OUT_DIR/phase6f-firmware/`.
 
 **5H `-110` (Assumption, narrowed).** In 5H, `SC_GPUCC_7280` is a module, and
 the module-less initramfs never loads it. The Adreno SMMU's GPUCC clock supplier
@@ -117,14 +148,41 @@ inputs (see `INPUTS`).
 - The schema negative control first relied on the `dt-validate` exit status,
   which was wrong. The runner now judges its output.
 
+## GPU diagnostics (host and emulated validation)
+
+[`msm-gpu-diag`](../tools/gpu-diag/msm-gpu-diag.c) talks to the pinned UAPI
+directly, with no Mesa or libdrm, so it can run from a RAM-only initramfs. It has
+four modes:
+- **`info`:** chip ID (low 32 bits, plus the speed bin that Perpetua puts in bits
+  32+), GMEM, maximum frequency, rings, VA range, faults and suspends.
+- **`submit`:** one `CP_MEM_WRITE`, a fence wait and a read-back, with fault and
+  timestamp deltas.
+- **`syncobj`:** DRM timeline syncobjs (ETIME, signal, query, wait, transfer).
+- **`selftest`:** PM4 encoding.
+
+[`gpu-bringup-report.sh`](../tools/gpu-diag/gpu-bringup-report.sh) is for a future
+approved boot only. It is read-only. It collects the GPU kernel messages, firmware
+digests, DRM drivers, devcoredumps, the diag results, and Mesa's renderer, flagging
+any software fallback.
+
+`tests/check-gpu-diag.sh` checks the following:
+
+| Check | Kind | Result |
+|---|---|---|
+| Host and static aarch64 builds against the pinned UAPI | Host | `-Werror` clean |
+| Every type-7 header (128 × 16,384) against the kernel's `PKT7()` | Host | Equal |
+| aarch64 selftest | **Emulated** (QEMU user) | PASS |
+| Timeline syncobjs on the build host's amdgpu | Host GPU, generic DRM path only | PASS |
+| `info`/`submit` against a non-msm node | Host | Refused (SKIP) |
+
+No Adreno has run any of it.
+
 ## Not done, and why
 
-- **Mesa/Freedreno.** No pinned Mesa tree exists locally. The plan's GLES readback
-  milestone needs a pinned Mesa that recognises `0x06030500` and a GPU that
-  runs. It is next for host work, but needs a new pinned source fetch.
-- **Firmware.** No SQE, GMU or ZAP image was fetched, packaged or loaded. The
-  berlna ZAP is **Inaccessible**. The vendor directory's `a615_zap.*` and
-  dubai's image must never be substituted.
+- **Mesa/Freedreno.** See the [6G report](phase-6g-progress.md). Denial's
+  `mesa-denial` (Mesa `98a55f45`) supports the whole `0x06030500` family.
+- **Firmware loading.** No firmware was loaded or packaged (see F5). Whether TZ
+  accepts the ZAP on this phone is **Inaccessible** until a hardware test.
 - **Runtime.** GPUCC, GDSC, RPMh, interconnect, SMMU and GMU behaviour, thermal
   limits and the `-110` hypothesis all need hardware. They wait for the
   independent review, recovery readiness and fresh owner approval.

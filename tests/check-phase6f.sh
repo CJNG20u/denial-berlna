@@ -80,7 +80,7 @@ baseline() {
 	echo "perpetua_pinned=$pinned"
 	echo "perpetua_head=$(git -C "$KERNEL_SRC" rev-parse HEAD)"
 	echo "phase6f_skip_build=${PHASE6F_SKIP_BUILD:-0}"
-	for x in "$d"/* scripts/host/phase6f.py scripts/host/phase6a.py scripts/host/phase6e1.py \
+	for x in "$d"/* scripts/host/phase6f.py scripts/host/gpu-firmware.py scripts/host/phase6a.py scripts/host/phase6e1.py \
 		device/berlna/sm7325-motorola-berlna.dts "$0"; do
 		echo "sha256 $(sha256sum "$x" | cut -d' ' -f1) $x"
 	done
@@ -117,6 +117,15 @@ for f in drivers/gpu/drm/msm/adreno/a6xx_catalog.c drivers/gpu/drm/msm/adreno/a6
 done
 $py sources "$work"/{a6xx_catalog.c,a6xx_gpu.c,adreno_gpu.c,kodiak.dtsi}
 $py stock "$stock"
+# The device's own signed GPU firmware (private copy from the official
+# T1RMS33.1-110-17-12 package; see reports/phase-6f-progress.md).
+fwdir="$OUT_DIR/phase6f-firmware/image"
+if [[ -d $fwdir ]]; then
+	python3 -I -B scripts/host/gpu-firmware.py zap "$fwdir"
+	python3 -I -B scripts/host/gpu-firmware.py microcode "$fwdir"
+else
+	echo "SKIP stock GPU firmware: no private copy at \$OUT_DIR/phase6f-firmware"
+fi
 
 # 2. DT: the scratch base equals the 5H control DTB byte for byte.
 dts() {

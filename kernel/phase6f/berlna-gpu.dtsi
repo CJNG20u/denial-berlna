@@ -55,9 +55,13 @@
 /*
  * The zap shader must stay present and available: without it a6xx writes
  * RBBM_SECVID_TRUST_CNTL directly, which a production-fused part refuses.
- * A berlna-specific name that no file provides. The approved berlna image
- * is Inaccessible; never substitute dubai's or the a615 files.
+ * berlna's own signed ZAP is in its stock modem partition (image/: the
+ * split a660_zap.mdt and .b00-.b02, Motorola-signed for SM7325). As on
+ * Denial's other Motorola port, the early userspace binds that folder at
+ * qcom/sm7325/motorola/berlna/ (stock-firmware.conf) and qcom_mdt_load()
+ * reads the segments in place: nothing is copied, renamed or re-signed.
+ * Never substitute dubai's image or the vendor partition's a615 files.
  */
 &gpu_zap_shader {
-	firmware-name = "qcom/sm7325/motorola/berlna/a660_zap.mbn";
+	firmware-name = "qcom/sm7325/motorola/berlna/a660_zap.mdt";
 };
