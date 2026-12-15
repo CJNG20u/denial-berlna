@@ -1,5 +1,8 @@
 # Phase 5H progress: early Linux investigation, firmware-protection fix, diagnostics
 
+**Verified subsequent result** — [fifth physical boot and private baseline](phase-5h-physical-boot.md).
+The investigation and gate decisions below predate that session.
+
 **Host-side work only. No ADB, fastboot, flashing, reboot, partition change
 or slot change was performed in this phase.** The only physical result used
 is the owner's fourth RAM-only boot (Phase 5G image), as reported by the owner

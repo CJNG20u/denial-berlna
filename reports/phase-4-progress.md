@@ -89,3 +89,17 @@ review of diagnostic image `f41bdd3a…7ae1` (19,468,288 bytes) after CI runs
 Verdict: **technical GO** for one RAM-only boot, conditional on an
 independent review (or the owner's explicit acceptance of the author review)
 and fresh written owner approval. Recovery readiness remains **NO-GO**.
+
+## Phase 5H physical result and Phase 6 planning
+
+- **Verified** — [fifth boot](phase-5h-physical-boot.md) reached a Linux ACM
+  shell. Init reported zero errors before the Adreno SMMU timeout. The
+  private 5H snapshot passed SHA-256 verification for 32,196 regular files.
+  The exact image digest identifies the baseline given dirty build metadata.
+- **Verified** — [5H CI](phase-5h-final-safety-review.md) passed on
+  `a1bf023` and `fed1fc3`. Documentation reviewed against `5b181ab`.
+  No new build or hardware test. Documentation push requests CI skip to
+  honor the no-rebuild constraint.
+- **Assumption** — the [Phase 6 sequence](../docs/phase-6-plan.md) remains
+  untested. Internal storage remains disabled. Recovery and device access
+  remain **NO-GO**.

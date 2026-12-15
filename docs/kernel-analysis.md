@@ -39,8 +39,8 @@ vendor module (display, audio, camera, Wi-Fi techpacks). That still leaves a Lin
   - PMIC set: berlna has PM7325B (SID 3, WLED + LCDB + vibrator), PMR735A (SID 4), and 2× PM8008 (camera LDOs on I²C);
     dubai has PM7250B. Regulator tables must be re-derived from downstream `yupik-berlna-overlay.dtsi` and the Moto common DTS.
   - Panel: LCD NT36672E 1080×2460 @ up to 144 Hz (dubai is an OLED at 1080×2400). Needs a panel driver/mode with
-    berlna's init sequence, plus WLED and LCDB (`qcom,pm7325b-lcdb`?) support.
-  - Touch: Novatek SPI (dubai: Goodix SPI). Mainline has no Novatek SPI touch driver.
+    berlna's init sequence, plus WLED and LCDB (`qcom,lcdb-pm7325b`) support.
+  - Touch: Novatek SPI (dubai: Goodix SPI). Perpetua has a [candidate SPI driver](phase-6-plan.md) requiring board validation.
   - Audio: WCD937x + Awinic AW882xx amp (dubai: different amp; not analyzed).
   - Board-specific GPIOs (touch reset 105 / IRQ 81 verified from downstream), reserved-memory map (must be
     copied from downstream, because a wrong carveout can cause a remoteproc crash or hang at boot).

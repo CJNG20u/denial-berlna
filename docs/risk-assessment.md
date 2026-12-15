@@ -1,6 +1,17 @@
 # Risk Assessment, Open Questions & Blockers
 
-## Blockers (for device experiments, not for host development)
+## Current gate after Phase 5H
+
+**Verified** — the [diagnostic chainload](../reports/phase-5h-physical-boot.md)
+reached Linux despite the earlier B1/B2 concerns. [Recovery](recovery-readiness.md)
+and all further device access remain NO-GO.
+
+**Inaccessible** — safe PM7325B takeover, DSC throughput, touch firmware
+selection, signed berlna ZAP, sustained thermal behavior and userspace fit.
+**Assumption** — missing GPUCC explains the late Adreno SMMU timeout.
+See [Phase 6](phase-6-plan.md) for the evidence needed to close each risk.
+
+## Historical research blockers
 
 | # | Blocker | Resolution path |
 |---|---|---|

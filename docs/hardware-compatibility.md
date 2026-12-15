@@ -1,22 +1,24 @@
 # Hardware Compatibility Matrix (mainline / Linux Perpetua target)
 
-Status is about **this target (berlna on mainline)**, not about the SoC in general. Nothing has been booted, so
-no component is "Verified supported **on berlna**". The highest status used is *Potentially supported*,
-meaning a mainline driver exists **and** a same-SoC device uses it.
+**Verified** entries cover only observations in the [5H physical report](../reports/phase-5h-physical-boot.md).
+See the [Phase 6 comparison](phase-6-plan.md) for source revisions and open dependencies.
+Other capabilities remain assumptions until tested on berlna.
 
 Classes: **VS** verified supported · **PS** potentially supported · **RD** requires development ·
 **U** unsupported · **?** unknown.
 
 | Component | berlna hardware (evidence: hardware-audit.md) | Mainline status / evidence | Class |
 |---|---|---|---|
-| CPU | 4×A78 + 4×A55, SM7325 | `kodiak.dtsi`/`sm7325.dtsi`, CPUfreq via EPSS. Used by Nothing Phone 1 and Edge 30 | PS |
-| RAM | 8 GB LPDDR | Memory node and reserved-memory must match berlna's downstream map | RD (DT data only) |
+| CPU | 4×A78 + 4×A55, SM7325 | `kodiak.dtsi`/`sm7325.dtsi`, CPUfreq and PSCI idle registered, CPUs 0–7 online | VS |
+| RAM | 8 GB LPDDR | 7,458,660 kB MemTotal | VS |
 | GPU | Adreno 642L | `a6xx_catalog.c` chip `0x06030500` (SC7280 class); dubai enables `&gpu`. Needs **Moto-signed zap shader** from device firmware | PS |
-| Display | NT36672E LCD 1080×2460 @144 Hz, DSI0, video mode | DPU 7.2 + DSI: PS. Panel: mainline `panel-novatek-nt36672e` supports only a 1080×2408 mode → new panel variant/init sequence needed. `simple-framebuffer` usable as interim **if ABL leaves the display on (unverified)** | RD |
+| Console | Firmware framebuffer | simpledrm and fbcon active | VS |
+| Display | NT36672E LCD 1080×2460 @144 Hz, DSI0, video mode | Native DPU 7.2 and DSI untested. Panel: mainline `panel-novatek-nt36672e` supports only a 1080×2408 mode → new panel variant/init sequence needed. | RD |
 | Backlight | PM7325B WLED + LCDB bias | `qcom-wled` lacks a `pm7325b` compatible. LCDB has no mainline driver found | RD |
-| Touchscreen | Novatek TDDI, SPI (QUP SE13) | Mainline `novatek-nvt-ts` is I²C only (NT11205/NT36672A) | RD |
-| USB | DWC3 `a600000`, Type-C via pmic_glink UCSI | `dwc3-qcom`, `ucsi_glink`. Dubai uses `qcom,sm7325-pmic-glink` | PS |
-| Internal storage | UFS `1d84000` | `ufs-qcom` + kodiak UFS PHY; enabled on dubai | PS |
+| Touchscreen | Novatek TDDI, SPI (QUP SE13) | Perpetua NT36536 SPI candidate includes NT36675 tables. Board match unverified | RD |
+| USB ACM | DWC3 gadget | Interactive shell on ttyGS0 | VS |
+| USB role switching | DWC3 `a600000`, Type-C via pmic_glink UCSI | `dwc3-qcom`, `ucsi_glink`. Dubai uses `qcom,sm7325-pmic-glink` | PS |
+| Internal storage | UFS `1d84000` | `ufs-qcom` + kodiak UFS PHY; enabled on dubai, intentionally disabled on berlna | PS |
 | Wi-Fi | WCN6750 (WPSS) | `ath11k_ahb` WCN6750 + `remoteproc_wpss`; dubai/spacewar enable it. Needs board data/calibration from device | PS |
 | Bluetooth | WCN6750 | `hci_qca` `qcom,wcn6750-bt`; enabled on dubai | PS |
 | Audio | WCD937x + LPASS macros + AW882xx amp | WCD937x driver exists. Kodiak audio (AudioReach/q6) is used on FP5/RB3Gen2. Awinic part not identified; machine driver/topology needed | RD |

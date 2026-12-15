@@ -1,36 +1,39 @@
-# Development Roadmap (prioritized)
+# Development roadmap
 
-Every phase ends at a **review gate**: an independent agent review (Codex CLI) plus human owner approval.
-Steps marked ⚠ modify or reboot the phone and need explicit per-operation approval.
+## Verified through Phase 5H
 
-## Phase 1: Research (this commit) ✅
-Hardware audit, upstream analysis, strategy, compatibility matrix, recovery plan.
+- **1–3** · [Board research](hardware-audit.md), [stage-1 build](../reports/build-report.md)
+  and [RAM-only chainloader](../bootloader/README.md). The FIT supplies Linux with
+  its own DTB. The old direct-boot limitation no longer blocks this route.
+- **4–5C** · [Host safety work and CI history](../reports/phase-4-progress.md).
+  [Recovery readiness](recovery-readiness.md) remains **NO-GO**. The exact
+  installed stock boot image and a verified emergency recovery path are missing.
+- **5D–5G** · Three early stops, [U-Boot allocation fix](../reports/phase-5g-progress.md),
+  then a fourth attempt that reached kernel handoff and reset.
+- **5H** · [Firmware protections and console diagnostics](../reports/phase-5h-progress.md)
+  followed by the [first interactive native Linux session](../reports/phase-5h-physical-boot.md).
+  Keep this exact private image and its manifest as the reference.
 
-**Review gate R1:** independent review of all `docs/`, using `reports/initial-audit.md` §Review checklist.
+## Phase 6 · Proposed order
 
-## Phase 2: Host-side kernel development (no device interaction)
-1. Install `lld`, `bc`, `dtc` (owner approval for host packages).
-2. Clone mainline (or `linux-perpetua@perpetua/v7.3`) and the Moto downstream tag `MMI-T1RM33.1-110-17-8-2` outside this repo.
-3. Extract from downstream into a reviewed data sheet: reserved-memory, PMIC regulator constraints, GPIOs (touch, panel reset, keys), panel timings/init, board-id.
-4. Write `sm7325-motorola-berlna.dts` (start: copy dubai-common structure; swap PMIC includes; disable everything except UFS, USB, keys, simple-framebuffer, pstore).
-5. `make dtbs_check` clean; kernel builds with `LLVM=1`.
-6. Research and document the boot packaging (blockers B1/B2), then pack a header-v3 boot image **on the host only**.
+[Implementation plan, evidence and exit tests](phase-6-plan.md). These
+milestones are proposals. No build, implementation or device access is authorized.
 
-**Review gate R2:** DTS diff + regulator table + boot packaging reviewed independently.
+| Step | Depends on | Exit criterion |
+|---|---|---|
+| 6A · Host baseline | 5H | Resource inventory, negative tests, placement and storage gates |
+| 6B · PM7325B | 6A | Verified bias sequencing and WLED limits |
+| 6C · LCD | 6A | Tianma timing, DSC throughput and packetization proven on paper and in tests |
+| 6D · DRM/KMS | 6B + 6C | Native scanout, brightness and atomic flips without GPU rendering |
+| 6E · Novatek | 6A, then stable panel power | Correct multitouch after volatile firmware initialization |
+| 6F · Adreno | 6A and verified firmware | GPUCC/SMMU probe, render node and hardware GLES readback |
+| 6G · Wayland | 6D, then 6E + 6F | Software composition first, then accelerated input and explicit sync |
+| 6H · Userspace | 6G | Denial Mobile session, then isolated Droidloom app |
 
-## Phase 3: Recovery readiness ⚠
-Complete the checklist in `recovery-plan.md` (stock firmware, getvar, fastboot reachability).
-
-## Phase 4: First RAM boot ⚠
-Single `fastboot boot` of a minimal initramfs kernel (USB NCM + pstore). Nothing is flashed, but this is still a hardware-risk experiment (`boot-blockers.md` P3), and it is currently impossible without writing `vendor_boot` (P1). Success = the host sees a USB gadget.
-
-## Phase 5: Incremental bring-up ⚠
-ADSP + pmic_glink (USB-C role, battery) → GPU (freedreno, zap from device firmware) → Wi-Fi/BT → panel driver
-(NT36672E berlna variant + WLED/LCDB) → SPI touch → audio → modem.
-
-## Phase 6: Denial Mobile userspace ⚠
-Boot Arch Linux ARM + Denial from a non-destructive location first. Then propose the berlna DTS/config to Linux
-Perpetua and mainline.
-
-## Later
-Cameras (CAMSS + sensor drivers), sensors via SSC, fingerprint, suspend tuning.
+**Review gate for every milestone.** Record evidence, failures and exact
+artifact hashes. Independent review and human owner approval are required.
+Before any device access, including reads, satisfy the
+[first-boot checklist](first-boot-checklist.md), verify recovery readiness
+and obtain fresh written approval per operation, target and artifact.
+Internal storage stays disabled. Later work on battery management, networking,
+audio, suspend and upstream submissions requires separate plans.

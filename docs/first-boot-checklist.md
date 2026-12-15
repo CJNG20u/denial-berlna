@@ -2,6 +2,11 @@
 
 **NO-GO.** This document records conditions for review. It grants no authorization and contains no device commands.
 
+**Verified update after Phase 5H.** The owner reports the fifth trial and
+the [preserved capture](../reports/phase-5h-physical-boot.md) confirms Linux
+userspace. The table records earlier decisions. No permission carries forward.
+Recovery remains NO-GO.
+
 | Gate | Phase 4 / 4.5 / 5A / 5B status |
 |---|---|
 | Exact device, channel, installed build and boot state | **Verified on device (Phase 5B, read-only ADB).** XT2141-2, `berlna`, `lahaina`, build `T1RM33.1-110-17-8-2`, slot `_a`, `verifiedbootstate=orange`, `flash.locked=0`, HAB CID 50 / CSV 34, Magisk installed. The runtime vbmeta digest matches the private slot-A chain exactly. |

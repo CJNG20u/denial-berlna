@@ -80,10 +80,10 @@ no berlna DTS. `mobile.config` enables `ANDROID_BINDER_IPC`, `ANDROID_BINDERFS`,
 ## 4. Motorola official downstream kernel
 
 - [MotorolaMobilityLLC/kernel-msm](https://github.com/MotorolaMobilityLLC/kernel-msm), tag
-  **`MMI-T1RM33.1-110-17-8-2`** → `42d38240ab5a91ad4bca47fe344aad2148ac7f0a`. This is the **exact running build** and the
-  authoritative reference for panel init sequences, GPIOs, regulators, and the touch protocol. GPL-2.0.
-  It is published by Motorola, so the source obligation is met, but vendor DT and techpack repos may be split. **A**: the companion
-  display/audio/camera techpacks are in separate MotorolaMobilityLLC repos (not yet enumerated).
+  **`MMI-T1RM33.1-110-17-8-2`** (tag object `42d38240ab5a91ad4bca47fe344aad2148ac7f0a`).
+  **Verified** — [commit 78c86034](https://github.com/MotorolaMobilityLLC/kernel-msm/tree/78c86034c0606de627dd3592d889543749703f4d)
+  contains PM7325B and A642L driver references. The berlna overlays are absent
+  from this checkout. Use the [stock DT comparison](phase-6-plan.md) for board data.
 
 ## 5. LineageOS
 

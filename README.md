@@ -11,22 +11,36 @@ This project isn't affiliated with Motorola, Qualcomm, or the Denial project.
 
 ## Status
 
+**Verified · Phase 5H reached an interactive Linux shell on physical berlna.**
+The fifth RAM-only trial ran ARM64 Linux 7.3.7-berlna-stage1 with eight CPUs
+online, 7,458,660 kB RAM, a framebuffer console and USB ACM. Internal storage
+stayed disabled. Init reported zero errors before a later Adreno SMMU timeout.
+
+See the [physical boot evidence and baseline hashes](reports/phase-5h-physical-boot.md)
+and [Phase 6 plan](docs/phase-6-plan.md). Native LCD control, touch,
+GPU acceleration and Denial Mobile remain unverified. **Recovery and all
+further device access remain NO-GO** under the [review gate](docs/first-boot-checklist.md)
+and [recovery assessment](docs/recovery-readiness.md).
+
 | Phase | State |
 |---|---|
 | 1. Read-only hardware & upstream research | ✅ Done |
-| 2. Host-side stage-1 kernel (DTS, config, initramfs, scripts, CI) | ✅ Compiled and host-validated, **untested on hardware** |
-| 3. RAM-only bootloader (U-Boot chainload), stage-1 audit, recovery prep | ✅ Built, structurally validated, QEMU-emulated; **untested on hardware**; stock firmware **blocked** |
+| 2. Host-side stage-1 kernel (DTS, config, initramfs, scripts, CI) | ✅ Compiled and host-validated before the 5H diagnostic trial |
+| 3. RAM-only bootloader (U-Boot chainload), stage-1 audit, recovery prep | ✅ Built, structurally validated, QEMU-emulated before 5H. Installed stock boot still missing |
 | 3.5 Stock firmware analysis (`T1RMS33.1-110-17-8`, third-party, older build) | ✅ Analysed; DT verified against stock; **not** the installed build, so analysis firmware only |
 | 3.6 Installed firmware, read-only ADB-root extraction | ✅ 39/39 copies verified against the device; slot-A vbmeta chain matches the phone; DT identical; **stock slot-A boot missing** (Magisk); recovery NOT READY |
-| Device experiments | **NO-GO**: see [docs/boot-blockers.md](docs/boot-blockers.md) and [docs/recovery-plan.md](docs/recovery-plan.md) §7 |
+| 4–5G. Safety and chainload investigation | Four attempts documented through [the fourth boot](reports/phase-5h-progress.md) |
+| 5H. Diagnostic boot | Verified physical Linux session, private baseline preserved |
+| 6. Native graphics, input and userspace | Plan only |
+| Further device experiments | **NO-GO**: see [docs/boot-blockers.md](docs/boot-blockers.md) and [docs/recovery-plan.md](docs/recovery-plan.md) §7 |
 
-Build instructions and handoff: [docs/BUILDING.md](docs/BUILDING.md). Latest results: [reports/build-report.md](reports/build-report.md).
+Build instructions and handoff: [docs/BUILDING.md](docs/BUILDING.md). Historical build results: [reports/build-report.md](reports/build-report.md).
 
 Key findings:
 - No native Linux port for berlna existed. This repo contains a first stage-1 mainline DTS (`device/berlna/`).
 - SM7325 is supported in mainline, and the **Motorola Edge 30 (dubai)** DTS was the structural template.
 - The stock Android 5.4 kernel can't host Denial (no `DRM_MSM`, `FHANDLE`, `USER_NS`, `DEVTMPFS`).
-- Header-v3 boot keeps the DTB in `vendor_boot`, so a RAM boot can't supply our DTB yet (blocker P1).
+- The [U-Boot chainloader](bootloader/README.md) carries the Linux DTB in a FIT inside the RAM-only image.
 
 ## Documents
 
@@ -68,14 +82,3 @@ approves its own risky operations, no personal identifiers or proprietary firmwa
 
 The documentation in this repository is provided for research. Referenced upstream projects keep their own
 licenses (Linux: GPL-2.0; Denial: see upstream).
-
-
-## Phase 4 independent review
-
-Host development and QEMU testing may continue. Hardware boot remains **UNTESTED**.
-Recovery, a temporary trial, persistent installation and Denial Mobile deployment
-remain **NO-GO**. The [audit](reports/phase-4-independent-audit.md) and
-[agent checkpoint](reports/phase-4-progress.md) distinguish verified host evidence
-from open hardware issues. See the [review gate](docs/first-boot-checklist.md),
-[proposed first-boot procedure](docs/first-boot-procedure.md), and
-[recovery readiness assessment](docs/recovery-readiness.md).
