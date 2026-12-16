@@ -1,0 +1,24 @@
+--- a/berlna-adc-diag.h
++++ b/berlna-adc-diag.h
+@@ -3 +3,3 @@
+-static void berlna_adc_config(struct adc5_chip *adc, const char *phase)
++#include "berlna-gpio2.h"
++
++static int berlna_adc_config(struct adc5_chip *adc, const char *phase)
+@@ -13 +15 @@
+-		return;
++		return ret;
+@@ -17,0 +20 @@
++	return 0;
+@@ -20 +23 @@
+-/* PM7325B GPIO2 only. No device_add, pinctrl, write, scan or retry.
++/* PM7325B GPIO2 only. One gated bias update before IIO registration.
+@@ -36 +39,2 @@
+-	berlna_adc_config(adc, "inherited");
++	if (berlna_adc_config(adc, "inherited"))
++		return;
+@@ -67,0 +72,4 @@
++	if (!ret)
++		ret = berlna_gpio2_unbias(adc, target, id, mode, pull, enable);
++	if (!ret)
++		dev_info(adc->dev, "BERLNA-ADC gpio2 verified sid=03 mode=00 pull=05 enable=80\n");

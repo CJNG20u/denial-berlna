@@ -43,6 +43,9 @@ diag=${PHASE8_ADC_DIAG:-0}
 thermal=${PHASE8_THERMAL:-0}
 [[ $thermal == 0 || $thermal == 1 ]] || die "PHASE8_THERMAL must be 0 or 1"
 (( !diag || thermal )) || die "ADC diagnostics require PHASE8_THERMAL=1"
+gpio=${PHASE8_GPIO2:-0}
+[[ $gpio == 0 || $gpio == 1 ]] || die "PHASE8_GPIO2 must be 0 or 1"
+(( !gpio || diag )) || die "GPIO2 requires ADC diagnostics"
 variant= thermal_syms= thermal_note=
 if ((thermal)); then
 	variant=-thermal thermal_syms="adc5_driver adc_tm5_driver qcom_refgen_driver"
@@ -51,6 +54,10 @@ fi
 if ((diag)); then
 	variant=-thermal-adc
 	thermal_note+=", early GPIO2 and ADC snapshots"
+fi
+if ((gpio)); then
+	variant=-thermal-gpio
+	thermal_note+=", guarded GPIO2 pull change"
 fi
 work=$(mktemp -d "${TMPDIR:-/tmp}/phase8.XXXXXXXX")
 work=$(realpath "$work")
@@ -126,6 +133,14 @@ if grep -rlnE 'phase8|phase6d|berlna-display|berlna-touch' device scripts/*.sh k
 	die "a candidate leaked into a bootable path"
 fi
 
+if ((gpio)); then
+	# This build changes a driver only. Reuse the exact ninth-boot DTB.
+	prior="$runs/20261216T042925Z-9242142f6242-thermal-adc"
+	dtbs=display-thermal
+	cp "$prior/UNREVIEWED-$dtbs.dtb" "$work/$dtbs.dtb"
+	echo "daf2c522500bdf55ca864ba936b8ac84147dafca975e7df074a862b917a144ab  $work/$dtbs.dtb" | sha256sum -c -
+	cp "$work/$dtbs.dtb" "$logs/UNREVIEWED-$dtbs.dtb"
+else
 # 1. DT. Both candidates come from the unchanged board.
 dts() {
 	cpp -nostdinc -undef -D__DTS__ -x assembler-with-cpp -I "$KERNEL_SRC/include" \
@@ -189,6 +204,8 @@ done
 for dtb in $dtbs; do cp "$work/$dtb.dtb" "$logs/UNREVIEWED-$dtb.dtb"; done
 echo "PASS upstream schema adds nothing beyond the two new compatibles"
 
+fi
+
 # 2. CONFIG and BUILD.
 if [[ ${PHASE8_SKIP_BUILD:-0} == 1 ]]; then
 	echo "SKIP ARM64 Image build (PHASE8_SKIP_BUILD=1)"
@@ -220,6 +237,11 @@ if ((diag)); then
 		die "ADC7 diagnostic base differs from r2"
 	patch -s --batch --fuzz=0 -d "$src" -p1 <"$d/0002-berlna-adc-diag.patch" || die "ADC diagnostics patch"
 	cp "$d/berlna-adc-diag.h" "$src/drivers/iio/adc/"
+	if ((gpio)); then
+		echo "286cf64c77792e31135073ef72bff8ded9fcabee348b682e59d427e7f5e646d5  $d/berlna-adc-diag.h" | sha256sum -c -
+		patch -s --batch --fuzz=0 -d "$src/drivers/iio/adc" -p1 <"$d/0003-berlna-gpio2.patch"
+		cp "$d/berlna-gpio2.h" "$src/drivers/iio/adc/"
+	fi
 fi
 # The panel driver in tree, with its commands generated from the stock streams.
 mkdir "$work/gen"
@@ -295,6 +317,7 @@ if [[ -f $expected ]]; then
 else
 	echo "NOTE no recorded delta yet: $(wc -l <"$logs/config-delta") changes in config-delta"
 fi
+if ((gpio)); then cmp "$prior/config-phase8" "$obj/.config"; fi
 SECONDS=0
 make -C "$src" O="$obj" ARCH=arm64 LLVM=1 -j"$(nproc)" Image >"$logs/build-Image" 2>&1 ||
 	{ tail -60 "$logs/build-Image"; die "Image build failed"; }
@@ -338,6 +361,11 @@ if ((thermal)); then
 	grep -qaF "$adcmsg" "$obj/arch/arm64/boot/Image" || die "the ADC7 timeout patch is not in the Image"
 else
 	grep -qaF "$adcmsg" "$obj/arch/arm64/boot/Image" && die "the ADC7 timeout patch reached the P8-1 Image"
+fi
+if grep -qaF "BERLNA-ADC gpio2 verified" "$obj/arch/arm64/boot/Image"; then
+	((gpio)) || die "GPIO correction leaked into another variant"
+else
+	((!gpio)) || die "GPIO verification missing"
 fi
 for msg in "BERLNA-ADC gpio2 type=" "BERLNA-ADC channel=" "BERLNA-ADC %s sid="; do
 	if grep -qaF "$msg" "$obj/arch/arm64/boot/Image"; then
