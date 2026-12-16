@@ -1,0 +1,177 @@
+berlna P8-T1: KUnit cases for the NT36675 download diagnostics (test only)
+
+Applies on 0003 (6E.1 KUnit lifecycle tests) with 0006. The emulator gains
+a "corrupting link": SRAM writes whose payload is longer than a threshold,
+or sent faster than a rate, get their last byte flipped, and boot-ready then
+fails as the hardware CRC check would. A second suite, nt36675_touchdiag,
+checks that a clean link takes one attempt at the DT rate with every
+partition read back; long writes boot on the 256 B attempt; a fast clock
+boots on the 4.8 MHz attempt; a link that always corrupts makes four
+attempts, leaves the IRQ off, and the next prepare starts at the DT rate.
+Run by tests/check-phase6e1.sh with PHASE6E1_TOUCHDIAG=1.
+
+--- a/drivers/input/touchscreen/nt36536/nt36xxx_kunit.c
++++ b/drivers/input/touchscreen/nt36536/nt36xxx_kunit.c
+@@ -68,8 +68,17 @@
+ 	bool cancelled;
+ 	bool init_only;
+ 	bool no_boot;			/* boot ready never completes */
++	/* P8-T1: SRAM writes the "link" corrupts, and what they looked like. */
++	u32 corrupt_over;		/* payloads longer than this, 0: none */
++	u32 corrupt_above_hz;		/* transfers faster than this, 0: none */
++	u32 dirty;			/* corrupted bytes since the last reset */
++	u32 max_write;			/* longest SRAM payload since the reset */
++	u32 last_hz;			/* rate of the last SRAM write */
++	u32 sram_read_bytes;
+ };
+ 
++#define EMU_SRAM_END	0x20000		/* firmware SRAM: below the registers */
++
+ struct nvt_kctx {
+ 	struct kunit *test;
+ 	struct device *parent;
+@@ -123,11 +132,14 @@
+ 	e->mem[addr] = v;
+ 	if (addr == EMU_SWRST && v == 0x69) {
+ 		e->bld_resets++;
++		e->dirty = 0;
++		e->max_write = 0;
+ 		memset(&e->mem[EMU_RESET_DONE], 0, 6);
+ 	}
+ 	if (addr == EMU_BOOT_RDY && v == 1) {
+ 		e->boot_readys++;
+-		if (!e->no_boot)
++		/* As the hardware CRC check: a corrupted image never boots. */
++		if (!e->no_boot && !e->dirty)
+ 			e->mem[EMU_RESET_DONE] = e->init_only ? 0xA0 : 0xA3;	/* normal run */
+ 	}
+ }
+@@ -161,6 +173,17 @@
+ 		base = e->page + (tx[0] & 0x7F);
+ 		for (i = 1; i < t->len; i++)
+ 			emu_write(e, base + i - 1, tx[i]);
++		if (base < EMU_SRAM_END && t->len > 1) {
++			u32 payload = t->len - 1;
++
++			e->max_write = max(e->max_write, payload);
++			e->last_hz = t->speed_hz;
++			if ((e->corrupt_over && payload > e->corrupt_over) ||
++			    (e->corrupt_above_hz && t->speed_hz > e->corrupt_above_hz)) {
++				e->mem[base + payload - 1] ^= 0x5A;
++				e->dirty++;
++			}
++		}
+ #ifdef NVT_LIFECYCLE_6E1
+ 		if (e->stall_payload && t->len > 128) {
+ 			e->stall_payload = false;
+@@ -183,6 +206,8 @@
+ 	}
+ #endif
+ 	e->evt0_reads += base == EMU_EVT;
++	if (base < EMU_SRAM_END && t->len > 2)
++		e->sram_read_bytes += t->len - 2;
+ 	if (!rx)
+ 		return;
+ 	for (i = 0; i < t->len; i++)
+@@ -1290,5 +1315,101 @@
+ };
+ kunit_test_suite(nvt_suite);
+ 
++#ifdef NVT_LIFECYCLE_6E1
++/*
++ * P8-T1 (kernel/phase8/0006): download attempts and SRAM readback. The
++ * synthetic image's largest partition is 0xF00 bytes, so the emulated
++ * "corrupting link" uses thresholds scaled to it; the attempt order is
++ * 63 KiB, 4 KiB, 63 KiB at 4.8 MHz, 256 B at 4.8 MHz.
++ */
++#define NVT_SYNTH_SRAM	(0x100 + 0x100 + 0xF00 + 0x50)	/* size + 1 each */
++#define NVT_DT_HZ	9600000
++#define NVT_SLOW_HZ	4800000
++
++/* A clean link: one attempt, every partition read back, DT rate. */
++static void nvt_test_diag_clean(struct kunit *test)
++{
++	struct nvt_kctx *c = nvt_fixture(test);
++	struct nvt_ts_data *d = nvt_up(c, "/nvt-kunit-spi-a", nvt_digest_a);
++
++	KUNIT_EXPECT_TRUE(test, d->awake && nvt_irq_on(d));
++	KUNIT_EXPECT_EQ(test, c->emu->boot_readys, 1);
++	KUNIT_EXPECT_EQ(test, c->emu->max_write, 0xF00);
++	KUNIT_EXPECT_EQ(test, c->emu->last_hz, NVT_DT_HZ);
++	KUNIT_EXPECT_GE(test, c->emu->sram_read_bytes, NVT_SYNTH_SRAM);
++	KUNIT_EXPECT_EQ(test, c->emu->oob, 0);
++}
++
++/* Long writes corrupt: only the 256-byte attempt boots. */
++static void nvt_test_diag_long_writes(struct kunit *test)
++{
++	struct nvt_kctx *c = nvt_fixture(test);
++	struct nvt_ts_data *d;
++
++	c->emu->corrupt_over = 0x200;
++	d = nvt_up(c, "/nvt-kunit-spi-a", nvt_digest_a);
++	KUNIT_EXPECT_TRUE(test, d->awake && nvt_irq_on(d));
++	KUNIT_EXPECT_EQ(test, c->emu->boot_readys, 4);
++	KUNIT_EXPECT_EQ(test, c->emu->max_write, 256);
++	KUNIT_EXPECT_EQ(test, c->emu->last_hz, NVT_SLOW_HZ);
++	KUNIT_EXPECT_EQ(test, c->emu->dirty, 0);
++}
++
++/* A fast clock corrupts: the third attempt (63 KiB, 4.8 MHz) boots. */
++static void nvt_test_diag_slow_clock(struct kunit *test)
++{
++	struct nvt_kctx *c = nvt_fixture(test);
++	struct nvt_ts_data *d;
++
++	c->emu->corrupt_above_hz = 5000000;
++	d = nvt_up(c, "/nvt-kunit-spi-a", nvt_digest_a);
++	KUNIT_EXPECT_TRUE(test, d->awake && nvt_irq_on(d));
++	KUNIT_EXPECT_EQ(test, c->emu->boot_readys, 3);
++	KUNIT_EXPECT_EQ(test, c->emu->max_write, 0xF00);
++	KUNIT_EXPECT_EQ(test, c->emu->last_hz, NVT_SLOW_HZ);
++}
++
++/*
++ * Every attempt corrupts: four attempts, then the IRQ stays off as before.
++ * The next prepare on a clean link starts again at the DT rate.
++ */
++static void nvt_test_diag_never_clean(struct kunit *test)
++{
++	struct nvt_kctx *c = nvt_fixture(test);
++	struct nvt_ts_data *d;
++
++	c->emu->corrupt_over = 1;
++	d = nvt_up(c, "/nvt-kunit-spi-a", nvt_digest_a);
++	KUNIT_EXPECT_FALSE(test, d->awake || nvt_irq_on(d));
++	KUNIT_EXPECT_EQ(test, c->emu->boot_readys, 4);
++	KUNIT_EXPECT_EQ(test, c->emu->last_hz, NVT_SLOW_HZ);
++	KUNIT_EXPECT_EQ(test, c->emu->oob, 0);
++
++	c->emu->corrupt_over = 0;
++	drm_panel_unprepare(c->panel);
++	nvt_prepare(c);
++	KUNIT_EXPECT_TRUE(test, d->awake && nvt_irq_on(d));
++	KUNIT_EXPECT_EQ(test, c->emu->boot_readys, 5);
++	KUNIT_EXPECT_EQ(test, c->emu->last_hz, NVT_DT_HZ);
++	KUNIT_EXPECT_EQ(test, c->emu->max_write, 0xF00);
++}
++
++static struct kunit_case nvt_diag_cases[] = {
++	KUNIT_CASE(nvt_test_diag_clean),
++	KUNIT_CASE(nvt_test_diag_long_writes),
++	KUNIT_CASE(nvt_test_diag_slow_clock),
++	KUNIT_CASE(nvt_test_diag_never_clean),
++	{ }
++};
++
++static struct kunit_suite nvt_diag_suite = {
++	.name = "nt36675_touchdiag",
++	.suite_init = nvt_suite_init,
++	.suite_exit = nvt_suite_exit,
++	.test_cases = nvt_diag_cases,
++};
++kunit_test_suite(nvt_diag_suite);
++#endif /* NVT_LIFECYCLE_6E1 */
++
+ MODULE_DESCRIPTION("KUnit lifecycle tests for the NT36675 touchscreen driver");
+ MODULE_LICENSE("GPL");

@@ -14,6 +14,12 @@
 #
 # Set PHASE6E1_SKIP_KUNIT=1 to skip the QEMU runs (they take minutes).
 #
+# PHASE6E1_TOUCHDIAG=1 (P8-T1): the FIXED driver also carries
+# kernel/phase8/0006 (download diagnostics) and the tests 0008. The FIXED
+# kernel then runs the lifecycle suite unchanged (0006 must not regress it)
+# and, in a second QEMU boot, the nt36675_touchdiag suite. The LEGACY
+# negative control is skipped: it carries neither patch.
+#
 # EVIDENCE (review R1): whatever the outcome, the transcripts, build logs,
 # inputs' SHA-256 and tool versions are kept in a private, timestamped
 # directory, $OUT_DIR/phase6e1-runs/, outside the repository. Its RESULT
@@ -69,6 +75,10 @@ binding=Documentation/devicetree/bindings/input/touchscreen/novatek,nvt-ts-spi.y
 p1="$d6e/0001-input-nt36536-add-berlna-nt36675-variant.patch"
 p2="$d/0002-input-nt36536-lifecycle-hardening.patch"
 p3="$d/0003-input-nt36536-kunit-lifecycle-tests.patch"
+touchdiag=${PHASE6E1_TOUCHDIAG:-0}
+[[ $touchdiag == 0 || $touchdiag == 1 ]] || die "PHASE6E1_TOUCHDIAG must be 0 or 1"
+p6=kernel/phase8/0006-berlna-nt36675-touch-diag.patch
+p8=kernel/phase8/0008-nt36536-kunit-touchdiag-tests.patch
 production=d7ff2fcb35eda51ea82f1757046593455bc38fd733a33acc6a2f98752239c538
 
 baseline() {
@@ -86,7 +96,8 @@ baseline() {
 	echo "perpetua_pinned=$pinned"
 	echo "perpetua_head=$(git -C "$KERNEL_SRC" rev-parse HEAD)"
 	echo "phase6e1_skip_kunit=${PHASE6E1_SKIP_KUNIT:-0}"
-	for x in "$p1" "$p2" "$p3" "$d/kunit.config" "$d/touch-builtin.config" \
+	echo "phase6e1_touchdiag=$touchdiag"
+	for x in "$p1" "$p2" "$p3" "$p6" "$p8" "$d/kunit.config" "$d/touch-builtin.config" \
 		kernel/phase6d/display.config scripts/host/phase6e1.py \
 		scripts/host/touch-firmware-pack.py tests/phase6e1.c tests/test-phase6e1.py "$0"; do
 		echo "sha256 $(sha256sum "$x" | cut -d' ' -f1) $x"
@@ -118,8 +129,15 @@ tree() { # name patches...
 	git -C "$KERNEL_SRC" archive "$pinned" "$drv" "$binding" | tar -x -C "$t"
 	for p; do patch -s --batch --fuzz=0 -d "$t" -p1 <"$p" || die "$p does not apply"; done
 }
-tree fixed "$p1" "$p2"
-tree tested "$p1" "$p2" "$p3"
+if ((touchdiag)); then
+	tree fixed "$p1" "$p2" "$p6"
+	tree tested "$p1" "$p2" "$p6" "$p3" "$p8"
+	grep -E '^\+\+\+ ' "$p8" | grep -vE '/nt36xxx_kunit\.c$' && die "0008 touches more than the tests"
+	grep -E '^\+\+\+ ' "$p6" | grep -vE '/nt36xxx_fw_update\.c$' && die "0006 touches more than the download path"
+else
+	tree fixed "$p1" "$p2"
+	tree tested "$p1" "$p2" "$p3"
+fi
 tree legacy "$p1" "$p3"
 tree e6 "$p1"
 f="$work/fixed/$drv"
@@ -128,7 +146,13 @@ for x in nt36xxx.c nt36xxx.h nt36xxx_fw_update.c nt36xxx_report.h nt36xxx_mem_ma
 	cmp -s "$work/tested/$drv/$x" "$f/$x" || die "0003 changed $x"
 	cmp -s "$work/legacy/$drv/$x" "$work/e6/$drv/$x" || die "0003 changed 6E $x"
 done
-cmp -s "$work/tested/$drv/nt36xxx_kunit.c" "$work/legacy/$drv/nt36xxx_kunit.c"
+if ((touchdiag)); then
+	cp "$work/legacy/$drv/nt36xxx_kunit.c" "$work/kunit-0008.c"
+	patch -s --batch --fuzz=0 "$work/kunit-0008.c" <"$p8" || die "0008 does not apply"
+	cmp -s "$work/tested/$drv/nt36xxx_kunit.c" "$work/kunit-0008.c" || die "test file differs"
+else
+	cmp -s "$work/tested/$drv/nt36xxx_kunit.c" "$work/legacy/$drv/nt36xxx_kunit.c"
+fi
 # R3: the test option is never on by default (not even KUNIT_ALL_TESTS),
 # and only the KUnit fragment may enable it or KUnit itself.
 python3 -I - "$work/tested/$drv/Kconfig" <<'PYKCONFIG' || die "R3: KUnit option has a default"
@@ -369,7 +393,9 @@ python3 -I -B scripts/host/phase6e1.py rails "$work/candidate.dtb"
 if [[ ${PHASE6E1_SKIP_KUNIT:-0} == 1 ]]; then
 	echo "SKIP KUnit runtime (PHASE6E1_SKIP_KUNIT=1)"
 else
-	for run in tested:FIXED legacy:LEGACY; do
+	runs="tested:FIXED legacy:LEGACY"
+	((touchdiag)) && runs=tested:FIXED
+	for run in $runs; do
 		mode=${run#*:}
 		kb="$work/kunit-$mode"
 		tree="$work/${run%%:*}"
@@ -393,8 +419,17 @@ kunit.filter_glob=nt36675_lifecycle kunit_shutdown=poweroff panic=-1 kasan_multi
 			>"$logs/kunit-$mode.log" 2>&1 || { tail -40 "$logs/kunit-$mode.log"; die "QEMU failed ($mode)"; }
 		python3 -I -B tests/test-phase6e1.py "$logs/kunit-$mode.log" "$mode" ||
 			{ grep -E 'FAILED|not ok|BUG:|WARNING:|Expected |actual |allocation faults|panic' "$logs/kunit-$mode.log"; die "KTAP failure"; }
+		if ((touchdiag)) && [[ $mode == FIXED ]]; then
+			timeout 2400 qemu-system-aarch64 -M virt -cpu max -smp 2 -m 2048 -nographic -no-reboot \
+				-nic none -kernel "$kb/arch/arm64/boot/Image" -append "console=ttyAMA0 \
+kunit.filter_glob=nt36675_touchdiag kunit_shutdown=poweroff panic=-1 kasan_multi_shot" \
+				>"$logs/kunit-TOUCHDIAG.log" 2>&1 || { tail -40 "$logs/kunit-TOUCHDIAG.log"; die "QEMU failed (TOUCHDIAG)"; }
+			python3 -I -B tests/test-phase6e1.py "$logs/kunit-TOUCHDIAG.log" TOUCHDIAG ||
+				{ grep -E 'FAILED|not ok|BUG:|WARNING:|Expected |actual |BERLNA-TOUCH|panic' "$logs/kunit-TOUCHDIAG.log"; die "KTAP failure (TOUCHDIAG)"; }
+			grep -c 'BERLNA-TOUCH verify part=' "$logs/kunit-TOUCHDIAG.log" | sed 's/^/readback lines: /'
+		fi
 	done
-	echo "PASS production-config guard refused both KUnit configurations"
+	echo "PASS production-config guard refused every KUnit configuration ($runs)"
 fi
 
 baseline

@@ -14,8 +14,11 @@ def check(path, mode):
     gate.ktap(path, mode)
     original = path.read_text(errors="replace")
     legacy = mode == "LEGACY"
-    first = ("not ok" if legacy else "ok") + " 1 nvt_test_defer_without_panel"
-    last = ("not ok" if legacy else "ok") + " 1 nt36675_lifecycle"
+    diag = mode == "TOUCHDIAG"
+    first = ("not ok" if legacy else "ok") + (
+        " 1 nvt_test_diag_clean" if diag else " 1 nvt_test_defer_without_panel")
+    last = ("not ok" if legacy else "ok") + (
+        " 1 nt36675_touchdiag" if diag else " 1 nt36675_lifecycle")
     mutations = {
         "missing": original.replace(first, "", 1),
         "duplicate": original.replace(first, first + "\n" + first, 1),

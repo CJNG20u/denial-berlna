@@ -71,6 +71,11 @@ CASES = LEGACY_FAILURES + (
     "nvt_test_cancel_identification", "nvt_test_panel_callbacks", "nvt_test_shutdown",
     "nvt_test_identify_retry",
 )
+# P8-T1 (kernel/phase8/0008): the download-diagnostics suite, FIXED tree only.
+DIAG_CASES = (
+    "nvt_test_diag_clean", "nvt_test_diag_long_writes",
+    "nvt_test_diag_slow_clock", "nvt_test_diag_never_clean",
+)
 # Deterministic synthetic images: a generator change must be deliberate.
 FIXTURE_SHA256 = {
     "nvt-kunit-a.bin": "5bf636a7a615ac08a0bda6b3eb1859fd765767d8f81efee768924232d0235b35",
@@ -84,28 +89,30 @@ SPLAT = re.compile(
 )
 # Compare the complete protocol, including points outside the expected suite.
 # Never collapse duplicate results into a name-keyed dictionary.
-RECORD = re.compile(r"(?:KTAP version|\d+\.\.|# (?:Subtest:|nt36675_lifecycle:|Totals:)|"
+RECORD = re.compile(r"(?:KTAP version|\d+\.\.|# (?:Subtest:|nt36675_lifecycle:|nt36675_touchdiag:|Totals:)|"
                     r"(?:not )?ok\b|reboot: Power down)")
 UAF = re.compile(r"BUG: KASAN: (?:slab-)?use-after-free in "
                  r"(drm_panel_remove_follower|panel_unpreparing)\+0x[\da-f]+/0x[\da-f]+")
 
 
 def ktap(log, mode):
-    if mode not in ("FIXED", "LEGACY"):
+    if mode not in ("FIXED", "LEGACY", "TOUCHDIAG"):
         sys.exit("unknown KTAP mode")
     legacy = mode == "LEGACY"
-    count = len(CASES)
+    suite = "nt36675_touchdiag" if mode == "TOUCHDIAG" else "nt36675_lifecycle"
+    cases = DIAG_CASES if mode == "TOUCHDIAG" else CASES
+    count = len(cases)
     failures = len(LEGACY_FAILURES) if legacy else 0
     passes = 0 if legacy else count
     stats = f"pass:{passes} fail:{failures} skip:{count-passes-failures} total:{count}"
     expected = ["KTAP version 1", "1..1", "KTAP version 1",
-                "# Subtest: nt36675_lifecycle", f"1..{count}"]
-    for i, name in enumerate(CASES, 1):
+                f"# Subtest: {suite}", f"1..{count}"]
+    for i, name in enumerate(cases, 1):
         status = "not ok" if i <= failures else "ok"
         skip = " # SKIP needs the 6E.1 lifecycle" if legacy and i > failures else ""
         expected.append(f"{status} {i} {name}{skip}")
-    expected += [f"# nt36675_lifecycle: {stats}", f"# Totals: {stats}",
-                 ("not ok" if legacy else "ok") + " 1 nt36675_lifecycle", "reboot: Power down"]
+    expected += [f"# {suite}: {stats}", f"# Totals: {stats}",
+                 ("not ok" if legacy else "ok") + f" 1 {suite}", "reboot: Power down"]
 
     sites = set()
     pos = 0
