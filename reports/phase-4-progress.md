@@ -385,3 +385,15 @@ pins are in `kernel/phase8/p8-1.inputs`; the DTBs are unchanged. See
 [packet §7](phase-8-review-packet.md). Recovery readiness stays NO-GO. No
 approval record, package or device operation. Host only. CI skip requested,
 no CI result claimed.
+
+## P8-1 targeted independent re-review · NO-GO
+
+**Verified locally** at `834f9a2a95c18b3fe522c8824f50392898cce13f`.
+[Review and rebuild](phase-8-p8-1-independent-rereview.md) confirm H1,
+P8-1 H2, M2, L1 and L2 closed. Clean rebuild matches both DTBs, masked
+Image and initramfs. Validation enforces derived pins. M1 still accepts a
+late final flip. Signature verification can read different bytes from
+the parser and conflicting decisions pass. KMS runner exited 1 during
+cleanup despite passing assertions. Recovery and thermal gates remain
+open. No approval record, packaging or device operation. CI skip requested,
+no CI result claimed.
