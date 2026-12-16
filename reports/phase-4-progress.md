@@ -639,3 +639,20 @@ Android discovery ends. Kernel at `9242142`, guest launcher checks and
 two FIT validations passed. The original r2 archive verified. No CI or
 device access. Independent review pending. Recovery, thermal clearance
 and separate owner approvals remain open. Physical NO-GO.
+
+## Ninth boot · GPIO2 bias evidence
+
+**Verified** [capture and stock decode](phase-8-ninth-boot.md) for the
+8d48b35 candidate. Enabled MV digital input with nominal 10 µA pull-down,
+34b code 3349 twice. Loading is the leading hypothesis. All 72 thermal
+samples fail KMS admission. Native display retained. Proposed bias-only
+correction awaits review. No kernel edits, rebuild, CI or device access.
+
+## P8-1T-GPIO r1 · host candidate
+
+**Verified** [review packet](phase-8-p8-1t-gpio-candidate.md). Kernel
+`f9bda21` built once against the preserved display DTB. All 36 probe
+and 9 log cases passed, as did ARM64 guest admission and FIT validation.
+Physical bias change and sensor response remain untested. No CI or
+device operations. Independent review, recovery and separate owner
+decisions remain outstanding. Physical and graphical NO-GO.

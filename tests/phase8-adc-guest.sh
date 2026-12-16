@@ -11,10 +11,15 @@ if /usr/bin/berlna-kms-test; then exit 1; fi
 . /usr/lib/berlna/boot-watch
 {
 	echo 'BERLNA-ADC inherited sid=00 dig=00 avg=00 mux=00 settle=00'
-	echo 'BERLNA-ADC gpio2 type=10 subtype=10 mode=00 pull=05 enable=80'
+	if [ -f /fixture/gpio ]; then
+		echo 'BERLNA-ADC gpio2 type=10 subtype=11 mode=00 pull=04 enable=80'
+		echo 'BERLNA-ADC gpio2 verified sid=03 mode=00 pull=05 enable=80'
+	else
+		echo 'BERLNA-ADC gpio2 type=10 subtype=10 mode=00 pull=05 enable=80'
+	fi
 	for i in 1 2; do
 		for ch in 044 144 146 34b; do
-			echo "BERLNA-ADC channel=$ch attempt=$i status=01 raw=1234"
+			echo "BERLNA-ADC channel=$ch attempt=$i status=01 raw=7200"
 		done
 		echo 'BERLNA-ADC post-charge sid=03 dig=18 avg=00 mux=4b settle=02'
 	done
@@ -47,6 +52,22 @@ reject() {
 	rmdir /run/kms-attempt
 }
 reject 'no confirmation' cancel
+if [ -f gpio ]; then
+	cp /run/kwatch baseline
+	for mutation in '/gpio2 verified/d' '/gpio2 verified/p' '/gpio2 verified/s/pull=05/pull=04/' \
+		'/gpio2 type/s/subtype=11/subtype=10/' '/gpio2 type/s/pull=04/pull=05/' \
+		'/channel=34b attempt=1/s/7200/3349/' '/channel=34b attempt=2/s/7200/5510/' \
+		'/channel=34b/s/7200/11089/' '/channel=34b/s/status=01/status=00/'; do
+		sed "$mutation" baseline >/run/kwatch
+		reject evidence
+	done
+	cp baseline /run/kwatch
+	echo 'BERLNA-ADC gpio2 unavailable rc=-5' >>/run/kwatch
+	reject evidence
+	sed '/channel=34b attempt=1/s/7200/5511/; /channel=34b attempt=2/s/7200/11088/' baseline >/run/kwatch
+	reject 'no confirmation' cancel
+	mv baseline /run/kwatch
+fi
 cp /run/markers /run/good
 sed -i "s/up=[0-9.]* /up=999999.00 /" /run/markers
 reject evidence

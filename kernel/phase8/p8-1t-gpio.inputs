@@ -1,0 +1,19 @@
+# P8-1T-GPIO r1 candidate, pending independent review.
+# PHASE8_THERMAL=1 PHASE8_ADC_DIAG=1 PHASE8_GPIO2=1 tests/check-phase8.sh at f9bda21
+# 20261216T045835Z-f9bda214cd79-thermal-gpio
+# masked digest b8516aeb3301ba4fbc6816f577b60a222bebdc88ef89eccdd0daa500f4dad84e
+# scripts/host/phase8-adc-initramfs.sh OUT --gpio2, display only.
+image   phase8-runs/RUN/UNREVIEWED-Image              9c2063dbb23dd6452fa671810e76ad4fb8d34c4b2d2f17832a64cec017b5fd34
+dtb     phase8-runs/RUN/UNREVIEWED-display-thermal.dtb daf2c522500bdf55ca864ba936b8ac84147dafca975e7df074a862b917a144ab
+initrd  phase8-initramfs/display-gpio-r1/initramfs-berlna-phase8.cpio.gz  900aa7fabbcf80ca6d99c16d7a45470bd2102e1011f7900d6d3ddb37a4309d4e
+# Unchanged from the fifth (5H) boot: diagnostic U-Boot, its config and control DTB.
+uboot   preserved-phase5h/artifacts/u-boot-berlna-diag.bin       0f403ed2de8b83d6adf1be7326aaf87013fa856df230abe8feba242ff9ae2620
+ubootcf preserved-phase5h/artifacts/config-u-boot-berlna-diag   cd47e17189a4f63961bf268543a3090346f9a6ed5ab5b4501460f7bb467e41fc
+control preserved-phase5h/artifacts/sm7325-motorola-berlna.dtb  7e63884287bac7f844252ec694c16ee94f22e2b4fc2160ef681ee6b30d615ac8
+# Private live ABL FDT (Phase 3.6 capture), for the placement contract only.
+ablfdt  device-backup/images/live-abl-fdt.dtb                  e7a1b57422e68b2cea6ee42980e2f565ed7ac8e52b85d4168c44e0a912db9f18
+# Derived outputs of `phase8-package.sh validate RUN`, enforced there and by the
+# signed review record in `package` (P8-1 review: derived digests were not enforced).
+derived payload.dtb  f2e26acee3f6beb49e32963ffec46a61c17bb873bc5cceb67772be13f732a048
+derived kernel.gz b178d1427bec21de63b1f6e5ff0b79ef6a7f4cdf1a1fcef45dfad48f39bccaf2
+derived payload.itb 7cca362790fb7c012df86ec541d1ef7d5282d1545425ba7cf2dd9a31d9e0e3cf

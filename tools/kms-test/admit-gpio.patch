@@ -1,0 +1,24 @@
+--- admit-adc
++++ admit-gpio
+@@ -2 +2 @@
+-# P8-1T-ADC only, never started by init. Procedural owner interlock on
++# P8-1T-GPIO only, never started by init. Procedural owner interlock on
+@@ -61 +61,14 @@
+-	/BERLNA-ADC gpio2 type=10 subtype=.* mode=.* pull=.* enable=/ {gpio=1}
++	/BERLNA-ADC gpio2 / {
++		if (/gpio2 type=10 subtype=11 mode=00 pull=04 enable=80$/ && !gpio && !samples)
++			gpio=1
++		else if (/gpio2 verified sid=03 mode=00 pull=05 enable=80$/ && gpio==1 && !samples)
++			gpio=2
++		else
++			bad=1
++	}
++	/BERLNA-ADC channel=34b / {
++		# Conservative integral code interval for 10–40 C, using the
++		# stock NTC endpoints and the unchanged 100 kOhm ADC pull-up.
++		raw=substr($NF,5)+0
++		if (gpio!=2 || $(NF-1)!="status=01" || raw<5511 || raw>11088) bad=1
++	}
+@@ -68 +81 @@
+-	END {exit (bad || !initial || !gpio || config!=2 || samples!=8)}' /run/kwatch
++	END {exit (bad || !initial || gpio!=2 || config!=2 || samples!=8)}' /run/kwatch
