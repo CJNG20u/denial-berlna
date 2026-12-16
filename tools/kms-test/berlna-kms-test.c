@@ -9,8 +9,11 @@
  *   berlna-kms-test [--card PATH] [--any] [--seconds N] [--frames N]
  *                   [--touch EVDEV] [--selftest]
  *
- * 1. Opens the card whose kernel driver is "msm" (--any: any KMS driver, for
- *    emulation) and finds the connected DSI connector (--any: any connector).
+ * 1. Opens the card whose kernel driver is "msm-kms" (--any: any KMS driver,
+ *    for emulation) and finds the connected DSI connector (--any: any
+ *    connector). P8-1 boots with msm.separate_gpu_kms=1, so MDSS registers
+ *    msm_kms_driver, named "msm-kms" (Perpetua msm_drv.c); "msm" would be the
+ *    combined KMS+GPU driver, which P8-1 must not get (P8-1 review H1).
  * 2. Keeps the CRTC and mode that are already running (ABL's or the takeover
  *    mode). It never picks a different timing: a connector without an active
  *    CRTC is a failure, not a modeset. Only the scanout buffer changes.
@@ -19,15 +22,22 @@
  *    bottom-left/bottom-right (orientation), and eight vertical bars. A band
  *    moves down the screen while page flips succeed.
  * 4. Page-flips for --frames frames and reports the measured refresh rate.
+ *    Success needs every one of them completed within --seconds: an
+ *    incomplete run is failure 7, never KMS-FLIP-OK (P8-1 review M1).
  * 5. With --touch, draws a cross where the digitizer reports contacts and
  *    prints each contact; the edge cases print min/max seen per axis.
  *
  * Every step prints one "KMS-..." marker to stdout and /dev/kmsg. Failures
  * print "KMS-FAIL <code> <reason>" and exit with that code:
  *   2 no card  3 no connector  4 no active CRTC/mode  5 buffers  6 scanout
- *   7 page flip timeout  8 touch device  9 internal
+ *   7 page flip timeout or incomplete run  8 touch device  9 internal
  * On exit the kernel's fbdev client restores the console (drm lastclose).
- * A watchdog alarm ends the program after --seconds + 15 s regardless.
+ * Markers go to /dev/kmsg before stdout, so a stalled ACM reader cannot hide
+ * them from the kernel log.
+ * A watchdog alarm ends the program after --seconds + 15 s. Its handler
+ * writes only to /dev/kmsg, never to stdout (a full ACM pipe would block it),
+ * then _exit(9). No signal can end an uninterruptible ioctl or kernel
+ * cleanup: the operator's own elapsed-time abort covers those.
  */
 #define _GNU_SOURCE
 #include <errno.h>
@@ -48,6 +58,8 @@
 #include <drm/drm_mode.h>
 
 #define MAXN 32
+/* The KMS-only msm driver selected by msm.separate_gpu_kms=1. */
+#define STRICT_DRIVER "msm-kms"
 
 static int kmsg = -1;
 
@@ -65,8 +77,9 @@ static void marker(const char *fmt, ...)
 	if (n > (int)sizeof(line) - 2)
 		n = sizeof(line) - 2;
 	line[n++] = '\n';
-	if (write(1, line, n) < 0) { /* the console may be gone; keep going */ }
+	/* kmsg first: stdout (the ACM shell) may block if nobody reads it. */
 	if (kmsg >= 0 && write(kmsg, line, n) < 0) { /* best effort */ }
+	if (write(1, line, n) < 0) { /* the console may be gone; keep going */ }
 }
 
 static void fail(int code, const char *fmt, ...)
@@ -85,7 +98,7 @@ static void on_alarm(int sig)
 {
 	(void)sig;
 	static const char m[] = "KMS-FAIL 9 watchdog: the test exceeded its time limit\n";
-	if (write(1, m, sizeof(m) - 1) < 0) { }
+	/* Never stdout here: a blocked ACM write would keep us alive. */
 	if (kmsg >= 0 && write(kmsg, m, sizeof(m) - 1) < 0) { }
 	_exit(9);
 }
@@ -280,7 +293,8 @@ static int is_card(const char *path, int any, char *driver, size_t dlen)
 	v.name_len = dlen - 1;
 	memset(driver, 0, dlen);
 	if (xioctl(fd, DRM_IOCTL_VERSION, &v) || xioctl(fd, DRM_IOCTL_MODE_GETRESOURCES, &r) ||
-	    !r.count_crtcs || (!any && strcmp(driver, "msm"))) {
+	    !r.count_crtcs || (!any && strcmp(driver, STRICT_DRIVER))) {
+		marker("KMS-SKIP %s driver=%s crtcs=%u", path, driver, r.count_crtcs);
 		close(fd);
 		return -1;
 	}
@@ -374,7 +388,7 @@ int main(int argc, char **argv)
 		}
 	}
 	if (fd < 0)
-		fail(2, "no %s KMS card%s%s", any ? "" : "msm", card ? " at " : "", card ? card : "");
+		fail(2, "no %s KMS card%s%s", any ? "" : STRICT_DRIVER, card ? " at " : "", card ? card : "");
 	marker("KMS-OPEN %s driver=%s", path, driver);
 	if (xioctl(fd, DRM_IOCTL_SET_MASTER, NULL))
 		marker("KMS-NOTE not DRM master (%s); continuing", strerror(errno));
@@ -492,6 +506,8 @@ int main(int argc, char **argv)
 		done++;
 		cur ^= 1;
 	}
+	if (done < frames)
+		fail(7, "incomplete: %d of %d flips within %d s", done, frames, seconds);
 	if (done > 1 && last > first)
 		marker("KMS-FLIP-OK frames=%d measured=%.1fHz expected=%u", done, (done - 1) / (last - first),
 		       mode.vrefresh);

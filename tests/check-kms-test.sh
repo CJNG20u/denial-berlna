@@ -3,9 +3,15 @@
 #
 #   BUILD     host and static aarch64, -Werror, against the pinned UAPI
 #   SELFTEST  pattern bounds and evdev parsing, natively and under qemu-user
+#   STRICT    the host binary against tests/kms-stub.c, an LD_PRELOAD model of
+#             the KMS ioctls (P8-1 review H1, M1): strict mode accepts exactly
+#             "msm-kms" (msm.separate_gpu_kms=1) with a DSI connector and the
+#             kept 1080x2460 mode through 300 flips; it refuses msm, other
+#             names, other connectors and modes; an incomplete run is code 7;
+#             the watchdog exits 9 with stdout blocked on a full pipe
 #   EMULATED  one short QEMU virt boot (emulation kernel, copy of the 5H
 #             initramfs, bochs-display sized 1080x2460):
-#               - without --any it must refuse: no msm card (code 2)
+#               - without --any it must refuse: no msm-kms card (code 2)
 #               - with --any it keeps the running mode, flips 120 frames and
 #                 a screendump shows the border and the four corner colours
 #               - a synthetic evdev file reaches the touch summary
@@ -35,6 +41,11 @@ qemu-aarch64-static "$work/berlna-kms-test" --selftest | grep -qx 'KMS-SELFTEST 
 rc=0; "$work/kms-host" --seconds 0 >/dev/null 2>&1 || rc=$?
 ((rc == 9)) || die "argument bounds not enforced (rc=$rc)"
 echo "PASS selftest native and aarch64; argument bounds enforced"
+# The stub cannot share a process with ASan: a plain host build for it.
+cc "${flags[@]}" "$src" -o "$work/kms-plain"
+cc "${flags[@]}" -shared -fPIC tests/kms-stub.c -o "$work/kstub.so" -ldl
+python3 -I tests/test-kms-strict.py "$work/kms-plain" "$work/kstub.so" "$work"
+echo "PASS strict host regressions: msm-kms accepted, 300 flips required, watchdog independent of stdout"
 
 [[ -f $kernel ]] || { echo "SKIP emulated run: no emulation kernel at \$OUT_DIR/phase7-emu-kernel"; exit 0; }
 mkdir "$work/ird"
@@ -79,7 +90,7 @@ echo "screendump $work/shot.ppm" | socat - "UNIX-CONNECT:$mon" >/dev/null
 wait "$vm" || true
 vm=
 grep -E 'KMS-|TEST' "$work/console.log" | tr -d '\r'
-grep -q 'TEST strict rc=2' "$work/console.log" || die "strict mode did not refuse a non-msm card"
+grep -q 'TEST strict rc=2' "$work/console.log" || die "strict mode did not refuse a non-msm-kms card"
 grep -q 'TEST any rc=0' "$work/console.log" || die "emulated KMS run failed"
 grep -q 'KMS-MODE .*1080x2460.*(kept, not changed)' "$work/console.log" || die "mode not kept"
 grep -q 'KMS-FLIP-OK frames=120' "$work/console.log" || die "flips"

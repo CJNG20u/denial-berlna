@@ -102,6 +102,21 @@ compiler=(cc -std=c11 -Wall -Wextra -Werror -O1 -g -fsanitize=address,undefined
 "$work/phy"
 "${compiler[@]}" "$d/kms-sim.c" tests/phase6d.c -o "$work/sim"
 "$work/sim"
+# P8-1 review H2: the real panel driver source against a minimal API shim.
+# Fault and reprobe paths must neither drop VDDI under inherited bias nor add
+# a vote per attempt. The shim's empty headers and zero commands.h are scratch.
+kinc="$work/panel-shim"
+for h in linux/delay.h linux/gpio/consumer.h linux/mod_devicetable.h linux/module.h linux/mutex.h \
+	linux/regulator/consumer.h drm/display/drm_dsc.h drm/display/drm_dsc_helper.h drm/drm_mipi_dsi.h \
+	drm/drm_modes.h drm/drm_panel.h drm/drm_probe_helper.h; do
+	mkdir -p "$kinc/$(dirname "$h")"
+	: >"$kinc/$h"
+done
+printf '%s\n' 'static const struct packet on_table[TM_ON_COUNT] = { { .type = 0x29, .length = 2 } };' \
+	'static const struct packet off_table[TM_OFF_COUNT] = { { .type = 0x05, .length = 1 } };' >"$kinc/commands.h"
+cc -std=gnu11 -Wall -Wextra -Werror -Wno-unused-function -Wno-unused-parameter -O1 -g \
+	-fsanitize=address,undefined -fno-sanitize-recover=all -I"$kinc" -I"$d" tests/phase6d-panel.c -o "$work/panel"
+"$work/panel"
 
 # 3. ARM64: upstream MSM with the config delta, in the separate tree only.
 if [[ ! -f $ko/.config ]]; then
@@ -137,7 +152,7 @@ obj="$work/module/panel-motorola-berlna-tianma.o"
 readelf -h "$obj" | grep -q 'Machine:.*AArch64'
 nm -u "$obj" | awk '{print $2}' >"$work/symbols"
 for api in mipi_dsi_attach mipi_dsi_picture_parameter_set_multi drm_dsc_pps_payload_pack \
-	devm_regulator_get_optional gpiod_get_direction __devm_drm_panel_alloc drm_panel_add; do
+	regulator_get regulator_get_optional regulator_put gpiod_get_direction __devm_drm_panel_alloc drm_panel_add; do
 	grep -qx "$api" "$work/symbols" || die "missing panel API $api"
 done
 if grep -E 'regulator_(set_voltage|set_load|force_disable|bulk)|regmap|spmi|ioremap|backlight|mipi_dsi_compression_mode' \

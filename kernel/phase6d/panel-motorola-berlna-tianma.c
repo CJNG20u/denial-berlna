@@ -17,11 +17,17 @@
  *    disable matches an enable of ours.
  *  - Without avdd/avee supplies the driver never owns bias: it holds VDDI on
  *    for its whole life, never drops it and refuses a cold start.
+ *  - Rails still held when the driver lets go of the device (a failed probe,
+ *    including -EPROBE_DEFER, or remove) are parked: they stay enabled with
+ *    their handles, and the next probe of the same device adopts them. A
+ *    probe failure never drops VDDI under live bias, and repeated probes hold
+ *    one enable, never one more per attempt (P8-1 review H2).
  */
 #include <linux/delay.h>
 #include <linux/gpio/consumer.h>
 #include <linux/mod_devicetable.h>
 #include <linux/module.h>
+#include <linux/mutex.h>
 #include <linux/regulator/consumer.h>
 
 #include <drm/display/drm_dsc.h>
@@ -46,6 +52,91 @@ struct tianma {
 	bool lit;	/* running as ABL left it, until the first prepare */
 	bool powered;	/* our enables of vddi (and avdd/avee if owned) held */
 };
+
+/*
+ * Rails parked by an earlier binding of @dev, still enabled when @powered.
+ * berlna has one panel; a different device never adopts them.
+ */
+static DEFINE_MUTEX(tianma_park_lock);
+static struct {
+	struct device *dev;
+	struct regulator *vddi, *avdd, *avee;
+	bool powered;
+} tianma_parked;
+
+/* Adopt what an earlier binding of @dev left: returns true if it did. */
+static bool tianma_adopt(struct tianma *t, struct device *dev)
+{
+	bool found;
+
+	mutex_lock(&tianma_park_lock);
+	found = tianma_parked.dev == dev;
+	if (found) {
+		t->vddi = tianma_parked.vddi;
+		t->avdd = tianma_parked.avdd;
+		t->avee = tianma_parked.avee;
+		t->powered = tianma_parked.powered;
+		tianma_parked.dev = NULL;
+	}
+	mutex_unlock(&tianma_park_lock);
+	return found;
+}
+
+/*
+ * Let go of the rails. Enabled ones are parked untouched for the next probe;
+ * handles without an enable of ours are simply put.
+ */
+static void tianma_release(struct tianma *t, struct device *dev)
+{
+	if (t->powered) {
+		mutex_lock(&tianma_park_lock);
+		WARN_ON(tianma_parked.dev);
+		tianma_parked.dev = dev;
+		tianma_parked.vddi = t->vddi;
+		tianma_parked.avdd = t->avdd;
+		tianma_parked.avee = t->avee;
+		tianma_parked.powered = true;
+		mutex_unlock(&tianma_park_lock);
+		dev_warn(dev, "rails stay enabled and parked for the next probe\n");
+	} else {
+		regulator_put(t->avee);
+		regulator_put(t->avdd);
+		regulator_put(t->vddi);
+	}
+	t->vddi = t->avdd = t->avee = NULL;
+	t->powered = false;
+}
+
+/* Fresh handles; on error nothing is held. avdd/avee NULL: inherited bias. */
+static int tianma_get_rails(struct tianma *t, struct device *dev)
+{
+	int ret;
+
+	t->vddi = regulator_get(dev, "vddi");
+	if (IS_ERR(t->vddi)) {
+		ret = PTR_ERR(t->vddi);
+		t->vddi = NULL;
+		return dev_err_probe(dev, ret, "no vddi supply\n");
+	}
+	t->avdd = regulator_get_optional(dev, "avdd");
+	t->avee = regulator_get_optional(dev, "avee");
+	if (PTR_ERR(t->avdd) == -ENODEV && PTR_ERR(t->avee) == -ENODEV) {
+		t->avdd = t->avee = NULL;
+		return 0;
+	}
+	if (!IS_ERR(t->avdd) && !IS_ERR(t->avee))
+		return 0;
+	ret = IS_ERR(t->avdd) ? PTR_ERR(t->avdd) : PTR_ERR(t->avee);
+	if (!IS_ERR(t->avdd))
+		regulator_put(t->avdd);
+	if (!IS_ERR(t->avee))
+		regulator_put(t->avee);
+	regulator_put(t->vddi);
+	t->vddi = t->avdd = t->avee = NULL;
+	/* One of a pair is never driven alone. */
+	return dev_err_probe(dev, ret == -ENODEV ? -EINVAL : ret,
+			     "avdd and avee must come together\n");
+}
 
 static struct tianma *to_tianma(struct drm_panel *panel)
 {
@@ -231,41 +322,39 @@ static int tianma_probe(struct mipi_dsi_device *dsi)
 	t->dsi = dsi;
 	mipi_dsi_set_drvdata(dsi, t);
 
-	t->vddi = devm_regulator_get(dev, "vddi");
-	if (IS_ERR(t->vddi))
-		return dev_err_probe(dev, PTR_ERR(t->vddi), "no vddi supply\n");
-	t->avdd = devm_regulator_get_optional(dev, "avdd");
-	t->avee = devm_regulator_get_optional(dev, "avee");
-	if (PTR_ERR(t->avdd) == -ENODEV && PTR_ERR(t->avee) == -ENODEV) {
-		t->avdd = t->avee = NULL;
-	} else if (IS_ERR(t->avdd) || IS_ERR(t->avee)) {
-		ret = IS_ERR(t->avdd) ? PTR_ERR(t->avdd) : PTR_ERR(t->avee);
-		/* One of a pair is never driven alone. */
-		return dev_err_probe(dev, ret == -ENODEV ? -EINVAL : ret,
-				     "avdd and avee must come together\n");
+	if (!tianma_adopt(t, dev)) {
+		ret = tianma_get_rails(t, dev);
+		if (ret)
+			return ret;
 	}
 
 	/* Leave the line as ABL left it until we know the panel's state. */
 	t->reset = devm_gpiod_get(dev, "reset", GPIOD_ASIS);
-	if (IS_ERR(t->reset))
-		return dev_err_probe(dev, PTR_ERR(t->reset), "no reset gpio\n");
+	if (IS_ERR(t->reset)) {
+		ret = dev_err_probe(dev, PTR_ERR(t->reset), "no reset gpio\n");
+		goto err_release;
+	}
 	t->lit = gpiod_get_direction(t->reset) == GPIO_LINE_DIRECTION_OUT &&
 		 !gpiod_get_value_cansleep(t->reset);
 
-	if (!t->avdd && !t->lit)
-		return dev_err_probe(dev, -ENODEV, "cold start needs the bias supplies\n");
-	if (t->lit) {
+	if (!t->avdd && !t->lit && !t->powered) {
+		ret = dev_err_probe(dev, -ENODEV, "cold start needs the bias supplies\n");
+		goto err_release;
+	}
+	if (t->lit && !t->powered) {
 		/*
 		 * Already on: count them without delays. Without bias supplies
 		 * this VDDI enable is never dropped.
 		 */
 		ret = tianma_power_on(t, false);
-		if (ret)
-			return dev_err_probe(dev, ret, "cannot hold the lit panel's rails\n");
+		if (ret) {
+			dev_err_probe(dev, ret, "cannot hold the lit panel's rails\n");
+			goto err_release;
+		}
 	}
 	ret = gpiod_direction_output(t->reset, !t->lit);
 	if (ret)
-		goto err_hold;
+		goto err_release;
 
 	dsi->lanes = TM_LANES;
 	dsi->format = MIPI_DSI_FMT_RGB888;
@@ -292,17 +381,17 @@ static int tianma_probe(struct mipi_dsi_device *dsi)
 	if (ret) {
 		drm_panel_remove(&t->panel);
 		dev_err_probe(dev, ret, "cannot attach to DSI host\n");
-		goto err_hold;
+		goto err_release;
 	}
 	return 0;
 
-err_hold:
-	if (t->powered) {
-		if (t->avdd)
-			tianma_power_off(t);
-		else
-			regulator_disable(t->vddi);	/* not yet shown by us */
-	}
+err_release:
+	/*
+	 * Nothing is dropped here: a lit panel's rails (VDDI, and bias if
+	 * owned) stay enabled, parked for the next probe. Dropping VDDI could
+	 * leave a biased panel without I/O supply (P8-1 review H2).
+	 */
+	tianma_release(t, dev);
 	return ret;
 }
 
@@ -313,13 +402,10 @@ static void tianma_remove(struct mipi_dsi_device *dsi)
 	mipi_dsi_detach(dsi);
 	drm_panel_remove(&t->panel);
 	/*
-	 * With inherited bias the VDDI enable is never dropped: devres puts
-	 * the regulator with it still counted, the core warns and the rail's
-	 * use count stays. Deliberate, as dropping it could leave a biased
-	 * panel without I/O supply.
+	 * Rails still enabled (always VDDI with inherited bias; owned ones if
+	 * never unprepared) are parked, not dropped and not put while enabled.
 	 */
-	if (!t->avdd)
-		dev_warn(&dsi->dev, "vddi stays enabled: bias is not owned\n");
+	tianma_release(t, &dsi->dev);
 }
 
 static const struct of_device_id tianma_of_match[] = {

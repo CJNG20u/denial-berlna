@@ -66,6 +66,14 @@ lock_get() {
 		END { if (!found) exit 1 }' "$LOCK_FILE" || die "no '$1' in sources.lock"
 }
 
+# Evidence-directory suffix: "-dirty" for a non-zero change count, else empty.
+# Always succeeds, so `x=$(dirty_suffix N)` is safe under `set -e` on a clean
+# checkout (P8-1 review L1: `$( ((n)) && echo -dirty)` failed there).
+dirty_suffix() {
+	if (($1)); then echo -dirty; fi
+	return 0
+}
+
 # Refuse to run anything that could talk to a phone.
 assert_no_device_ops() {
 	if [[ "${DENIAL_BERLNA_ALLOW_DEVICE:-}" != "" ]]; then

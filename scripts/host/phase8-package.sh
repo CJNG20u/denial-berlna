@@ -11,16 +11,24 @@
 #         - U-Boot's extraction limits;
 #         - the FIT hashes;
 #         - the ABL memory placement contract against the live ABL FDT;
-#         - the payload DTB's storage, GPU and eFuse nodes.
+#         - the payload DTB's storage, GPU and eFuse nodes;
+#         - the derived payload.dtb, kernel.gz and payload.itb SHA-256 equal
+#           the "derived" pins in p8-1.inputs (P8-1 review: derived digests
+#           were printed but never enforced).
 #       It writes NO boot image and keeps nothing: it prints the digests a
-#       reviewer should expect and deletes the directory.
+#       reviewer should expect and deletes the directory. P8_INPUTS may name
+#       another pin file, in validate mode only (for the gate's own tests).
 #
 #   phase8-package.sh package RUN REVIEW_RECORD
 #       The same, then the v3 boot image in $OUT_DIR/UNSAFE-chainload-phase8-p8-1.
-#       Refused unless REVIEW_RECORD (outside the repository) names every
-#       input SHA-256 of p8-1.inputs, the cmdline SHA-256, a reviewer and
-#       "independent-review: approved". Packaging is not approval to boot:
-#       `fastboot boot` still needs the owner's written approval (AGENTS.md §1).
+#       Refused unless scripts/host/review-record.py accepts REVIEW_RECORD
+#       (outside the repository): exactly one "sha256 KEY HEX" line per input,
+#       the cmdline and the three derived outputs, each equal to what was just
+#       computed; "independent-review: approved"; reviewer and signer lines;
+#       and REVIEW_RECORD.sig, an OpenSSH signature by that signer listed in
+#       $P8_ALLOWED_SIGNERS (owner-held, outside the repository). Packaging is
+#       not approval to boot: `fastboot boot` still needs the owner's written
+#       approval (AGENTS.md §1).
 source "$(dirname "$0")/../lib.sh"
 assert_no_device_ops
 export PATH="$TOOLS_PREFIX/usr/bin:$PATH"
@@ -29,17 +37,26 @@ mode=${1:-} run=${2:-}
 [[ $mode == validate || $mode == package ]] && [[ -n $run && $run != */* ]] ||
 	die "usage: $0 validate RUN | package RUN REVIEW_RECORD"
 d="$REPO_ROOT/kernel/phase8"
+inputs="$d/p8-1.inputs"
+if [[ -n ${P8_INPUTS:-} ]]; then
+	[[ $mode == validate ]] || die "P8_INPUTS is for validate only; package uses kernel/phase8/p8-1.inputs"
+	inputs=$P8_INPUTS
+fi
 cmdline=$(cat "$d/p8-1.cmdline")
 [[ $cmdline == *msm.separate_gpu_kms=1* && $cmdline == *panic_on_oops=1* && $cmdline == *panic=45* ]] ||
 	die "the P8-1 command line lost a required token"
 [[ $cmdline != *berlna.usbnet* && $cmdline != *berlna.rootfs* ]] || die "P8-1 carries no USB network and no RAM root"
 cmd_sha=$(printf '%s' "$cmdline" | sha256sum | cut -d' ' -f1)
-declare -A path want
+declare -A path want derived
 while read -r key rel sha; do
 	[[ -z $key || $key == \#* ]] && continue
+	if [[ $key == derived ]]; then
+		derived[$rel]=$sha
+		continue
+	fi
 	path[$key]="$OUT_DIR/${rel/RUN/$run}"
 	want[$key]=$sha
-done <"$d/p8-1.inputs"
+done <"$inputs"
 for key in image dtb initrd uboot ubootcf control ablfdt; do
 	[[ -f ${path[$key]} && ! -L ${path[$key]} ]] || die "missing input $key: ${path[$key]}"
 	[[ $(sha256sum "${path[$key]}" | cut -d' ' -f1) == "${want[$key]}" ]] || die "input $key differs from p8-1.inputs"
@@ -49,10 +66,9 @@ if [[ $mode == package ]]; then
 	rec=${3:?REVIEW_RECORD}
 	rec=$(realpath -e "$rec")
 	[[ $rec != "$(realpath "$REPO_ROOT")"/* ]] || die "the review record must live outside the repository"
-	grep -qx 'independent-review: approved' "$rec" || die "the review record does not approve packaging"
-	grep -qE '^reviewer: .{3,}' "$rec" || die "the review record names no reviewer"
-	for key in "${!want[@]}"; do grep -q "${want[$key]}" "$rec" || die "the review record does not name $key"; done
-	grep -q "$cmd_sha" "$rec" || die "the review record does not name the command line"
+	[[ -n ${P8_ALLOWED_SIGNERS:-} ]] || die "set P8_ALLOWED_SIGNERS to the owner's allowed-signers file"
+	need ssh-keygen
+	# Checked in full below, once the derived digests are known.
 fi
 
 mkimage="$OUT_DIR/uboot-berlna-diag/tools/mkimage"
@@ -158,11 +174,26 @@ rc=$?
 grep -E '^(PASS|GUARDED|FAIL|RESULT|VERDICT)' "$w/contract.txt" | tail -8
 ((rc == 0)) || { cat "$w/contract.txt"; die "memory placement contract (rc=$rc)"; }
 echo "PASS placement contract (as for 5H: ABL's own load address stays runtime-guarded)"
-echo "EXPECT payload.dtb $(sha256sum "$w/payload.dtb" | cut -d' ' -f1)"
-echo "EXPECT kernel.gz   $(sha256sum "$w/kernel.gz" | cut -d' ' -f1)"
-echo "EXPECT payload.itb $(sha256sum "$w/payload.itb" | cut -d' ' -f1)"
+declare -A got
+for f in payload.dtb kernel.gz payload.itb; do
+	got[$f]=$(sha256sum "$w/$f" | cut -d' ' -f1)
+	echo "EXPECT $f ${got[$f]}"
+done
+for f in payload.dtb kernel.gz payload.itb; do
+	[[ -n ${derived[$f]:-} ]] || die "no derived pin for $f in $(basename "$inputs")"
+	[[ ${got[$f]} == "${derived[$f]}" ]] || die "derived $f differs from its pin ${derived[$f]}"
+done
+((${#derived[@]} == 3)) || die "unexpected derived pins: ${!derived[*]}"
+echo "PASS derived digests: payload.dtb, kernel.gz and payload.itb equal their pins"
 
 [[ $mode == package ]] || { echo "PASS validate: nothing written; no boot image exists"; exit 0; }
+
+# ---- review record: exact digests and the owner's signature ---------------
+expect=("cmdline=$cmd_sha")
+for key in image dtb initrd uboot ubootcf control ablfdt; do expect+=("$key=${want[$key]}"); done
+for f in payload.dtb kernel.gz payload.itb; do expect+=("$f=${got[$f]}"); done
+python3 -I -B "$REPO_ROOT/scripts/host/review-record.py" "$rec" --allowed-signers "$P8_ALLOWED_SIGNERS" \
+	--repo "$REPO_ROOT" "${expect[@]}" || die "the review record does not authorize these exact outputs"
 
 # ---- package (only after the review record above) -----------------------
 source "$REPO_ROOT/scripts/mkbootimg-toolchain.sh"

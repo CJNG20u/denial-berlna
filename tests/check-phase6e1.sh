@@ -30,7 +30,7 @@ head=$(git rev-parse HEAD)
 dirty=$(git status --porcelain --untracked-files=no | wc -l)
 runs=$(realpath -m "$OUT_DIR/phase6e1-runs")
 [[ $runs != "$(realpath "$REPO_ROOT")"/* ]] || die "evidence directory inside the repository"
-evidence="$runs/$(date -u +%Y%m%dT%H%M%SZ)-${head:0:12}$( ((dirty)) && echo -dirty)"
+evidence="$runs/$(date -u +%Y%m%dT%H%M%SZ)-${head:0:12}$(dirty_suffix $((dirty)))"
 mkdir -p -m 700 "$runs"
 mkdir -m 700 "$evidence"
 # Keep the evidence, then remove the scratch tree, on every exit path.

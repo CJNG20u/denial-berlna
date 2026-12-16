@@ -30,7 +30,7 @@ untracked=$(git status --porcelain -- kernel/phase6f scripts/host/phase6f.py tes
 	grep -c '^??' || true)
 runs=$(realpath -m "$OUT_DIR/phase6f-runs")
 [[ $runs != "$(realpath "$REPO_ROOT")"/* ]] || die "evidence directory inside the repository"
-evidence="$runs/$(date -u +%Y%m%dT%H%M%SZ)-${head:0:12}$( ((dirty + untracked)) && echo -dirty)"
+evidence="$runs/$(date -u +%Y%m%dT%H%M%SZ)-${head:0:12}$(dirty_suffix $((dirty + untracked)))"
 mkdir -p -m 700 "$runs"
 mkdir -m 700 "$evidence"
 keep_evidence() {
