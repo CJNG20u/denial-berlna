@@ -1,0 +1,110 @@
+# P8-G1 thermal admission. SOURCED (BusyBox sh) by berlna-kms-test and the
+# rootfs step of the G1 initramfs. Read-only: it reads /run/markers,
+# /run/kwatch, /proc/uptime and the thermal sysfs, and writes nothing.
+#
+# chg-skin (PM7325B GPIO2, ADC 0x34b) reads about 59000 while GPIO2 keeps the
+# post-ABL 10 uA pull-down (ninth and tenth boots). It counts only once the
+# read-only 0004 watch has seen GPIO2 change, after the single ADSP start, to
+# the stock static configuration, with both following raw codes plausible.
+# THERM rows from up to 3 s after that change are exempt for chg-skin only;
+# the kernel's 60000 critical trip and every other zone are never exempt.
+# Without that evidence, chg-skin never counts and admission is refused.
+#
+# qcom-battmgr-bat is the ADSP fuel gauge's battery temperature (m degC,
+# power_supply thermal zone). It reads ERR until the charger service answers;
+# after its first valid reading it must stay valid.
+
+g1_valid_gpio2='type=10 subtype=11 mode=00 pull=05 enable=80'
+
+# Prints the uptime from which chg-skin rows count; fails without evidence.
+g1_chgskin_since() {
+	awk -v want=" $g1_valid_gpio2 raw=" '
+	function ts(s) { sub(/^K\[ */, "", s); return s + 0 }
+	/BERLNA-ADC gpio2 watch stopped/ {bad = 1}
+	/remoteproc|q6v5|3700000|adsp/ && /[Cc]rash|[Ff]atal|[Ww]atchdog|failed|recover/ {bad = 1}
+	/remoteproc remoteproc[0-9]+: remote processor adsp is now up$/ {up++; upt = ts($0)}
+	/BERLNA-ADC gpio2 changed / {
+		changes++; at = ts($0); after = 0; afterbad = 0
+		ok = (index($0, want) > 0 && $NF ~ /^raw=[0-9]+$/ && up == 1)
+	}
+	/BERLNA-ADC gpio2 after-change raw=/ {
+		r = $NF; sub(/^raw=/, "", r)
+		if (!changes || r !~ /^[0-9]+$/) bad = 1
+		after++
+		if (r + 0 < 5511 || r + 0 > 11088) afterbad = 1
+	}
+	END {
+		if (bad || up != 1 || !changes || !ok || at < upt || after != 2 || afterbad) exit 1
+		printf "%.6f\n", at + 3
+	}' /run/kwatch
+}
+
+# g1_history LIMIT BATTERY_LIMIT
+g1_history() {
+	since=$(g1_chgskin_since) || return 1
+	read -r now rest </proc/uptime || return 1
+	awk -v now="$now" -v limit="${1:-40960}" -v blimit="${2:-40000}" -v since="$since" '
+	function board(v) { return v ~ /^[1-9][0-9][0-9][0-9][0-9]$/ && v + 0 >= 10240 && v + 0 <= limit }
+	/^BERLNA-DIAG: THERM up=/ {
+		rows++
+		if ($3 !~ /^up=[0-9]+[.][0-9]+$/) bad = 1
+		last = substr($3, 4) + 0
+		if (NF != 10 || $10 !~ /^cdev=/) bad = 1
+		for (i = 4; i <= 9; i++) {
+			if (split($i, a, "=") != 2 || seen[a[1]] == rows) bad = 1
+			seen[a[1]] = rows
+			n = a[1]; v = a[2]
+			if (n == "pm7325-thermal") {
+				if (v != "37000") bad = 1
+			} else if (n == "qcom-battmgr-bat") {
+				if (v ~ /^[1-9][0-9][0-9][0-9][0-9]$/ && v + 0 >= 10000 && v + 0 <= blimit) bat++
+				else if (bat || v !~ /^(ERR|-?[0-9]+)$/ || v + 0 > blimit) bad = 1
+			} else if (n == "chg-skin-thermal") {
+				if (last >= since + 0) { chg++; if (!board(v)) bad = 1 }
+				else if (v !~ /^[0-9]+$/) bad = 1
+			} else if (n !~ /^(xo|quiet|sdm-skin)-thermal$/ || !board(v)) bad = 1
+		}
+	}
+	/POWEROFF-REQUEST/ {bad = 1}
+	END {exit (rows < 2 || chg < 2 || bat < 2 || now - last > 15 || now - last < 0 || bad)}' /run/markers || return 1
+	# The ADC7 diagnostics of the P8-1T-ADC admission, unchanged.
+	awk '
+	/BERLNA-ADC .*unavailable|BERLNA-ADC .*unknown|BERLNA-ADC .* rc=|Temperature check failed|Unable to get temperature|Disabled thermal zone|conversion timed out|EOC not set|Unexpected conversion fault/ {bad=1}
+	/BERLNA-ADC gpio2 type=10 subtype=.* mode=.* pull=.* enable=/ {gpio=1}
+	/BERLNA-ADC inherited sid=/ {initial=1}
+	/BERLNA-ADC post-charge sid=.3 dig=[19][89ab] avg=.[08] mux=4b settle=.2/ {config++}
+	/BERLNA-ADC channel=(044|144|146|34b) attempt=[12] status=.. raw=[1-9][0-9]*$/ {
+		if (seen[$(NF-3),$(NF-2)]++) bad=1
+		samples++
+	}
+	END {exit (bad || !initial || !gpio || config!=2 || samples!=8)}' /run/kwatch
+}
+
+# g1_thermal LIMIT BATTERY_LIMIT: the live zones, after g1_history.
+g1_thermal() {
+	seen=" "
+	count=0
+	for z in /sys/class/thermal/thermal_zone*; do
+		name=$(cat "$z/type") || return 1
+		[ "$(cat "$z/mode")" = enabled ] || return 1
+		value=$(cat "$z/temp") || return 1
+		case "$seen" in *" $name "*) return 1 ;; esac
+		case "$value" in [1-9][0-9][0-9][0-9][0-9]) ;; *) return 1 ;; esac
+		case "$name" in
+			pm7325-thermal) [ "$value" = 37000 ] || return 1 ;;
+			xo-thermal|quiet-thermal|sdm-skin-thermal|chg-skin-thermal)
+				[ "$value" -ge 10240 ] && [ "$value" -le "$1" ] || return 1 ;;
+			qcom-battmgr-bat)
+				[ "$value" -ge 10000 ] && [ "$value" -le "$2" ] || return 1 ;;
+			*) return 1 ;;
+		esac
+		seen="$seen$name "
+		count=$((count+1))
+	done
+	[ "$count" -eq 6 ]
+}
+
+# Entry admission: board zones at most 40960 (40 degC), battery at most 40 degC.
+g1_admit() {
+	g1_history 40960 40000 && g1_thermal 40960 40000
+}

@@ -26,7 +26,9 @@
 #       "cmdline" key). P8-1T-ADSP must name p8-1t-adsp.cmdline, which may
 #       only append its two read-only diagnostic tokens to p8-1.cmdline.
 #
-#   P8_VARIANT=p8-1 (default), p8-1t, p8-1t-adc, p8-1t-gpio or p8-1t-adsp selects the pin file for both modes:
+#   P8-G1 must name p8-g1.cmdline: p8-1t-adsp.cmdline plus exactly the USB
+#       network, RAM root and a 1800 s root wait (the only variant with them).
+#   P8_VARIANT=p8-1 (default), p8-1t, p8-1t-adc, p8-1t-gpio, p8-1t-adsp or p8-g1 selects the pin file for both modes:
 #       kernel/phase8/p8-1.inputs or kernel/phase8/p8-1t.inputs (thermal layer
 #       and DSI refgen; packet sections 9 and 10). The package directory and image
 #       name carry the variant, so packaging P8-1T never touches the P8-1
@@ -51,8 +53,8 @@ mode=${1:-} run=${2:-}
 	die "usage: $0 validate RUN | package RUN REVIEW_RECORD"
 d="$REPO_ROOT/kernel/phase8"
 variant=${P8_VARIANT:-p8-1}
-[[ $variant == p8-1 || $variant == p8-1t || $variant == p8-1t-adc || $variant == p8-1t-gpio || $variant == p8-1t-adsp ]] ||
-	die "P8_VARIANT must be p8-1 or p8-1t or p8-1t-adc or p8-1t-gpio or p8-1t-adsp"
+[[ $variant == p8-1 || $variant == p8-1t || $variant == p8-1t-adc || $variant == p8-1t-gpio || $variant == p8-1t-adsp || $variant == p8-g1 ]] ||
+	die "P8_VARIANT must be p8-1 or p8-1t or p8-1t-adc or p8-1t-gpio or p8-1t-adsp or p8-g1"
 inputs="$d/$variant.inputs"
 if [[ -n ${P8_INPUTS:-} ]]; then
 	[[ $mode == validate ]] || die "P8_INPUTS is for validate only; package uses P8_VARIANT (p8-1 or p8-1t or p8-1t-adc or p8-1t-gpio or p8-1t-adsp)"
@@ -66,27 +68,37 @@ cmdfile=p8-1.cmdline cmdpin=
 while read -r key rel sha; do
 	[[ $key == cmdline ]] || continue
 	[[ -z $cmdpin ]] || die "more than one cmdline line in $(basename "$inputs")"
-	[[ $rel =~ ^p8-1[a-z0-9-]*\.cmdline$ && $sha =~ ^[0-9a-f]{64}$ ]] || die "malformed cmdline pin"
+	[[ $rel =~ ^p8-(1[a-z0-9-]*|g1)\.cmdline$ && $sha =~ ^[0-9a-f]{64}$ ]] || die "malformed cmdline pin"
 	cmdfile=$rel cmdpin=$sha
 done <"$inputs"
 cmdline=$(cat "$d/$cmdfile") || die "missing $cmdfile"
 cmd_sha=$(printf '%s' "$cmdline" | sha256sum | cut -d' ' -f1)
 [[ -z $cmdpin || $cmd_sha == "$cmdpin" ]] || die "$cmdfile differs from its pin"
 adsp_extra='dyndbg="func _pmic_arb_read_apid_map +p" log_buf_len=1M'
+g1_extra='berlna.usbnet=1 berlna.rootfs=1 berlna.rootfs_wait=1800'
 if [[ $variant == p8-1t-adsp ]]; then
 	[[ $cmdfile == p8-1t-adsp.cmdline ]] || die "P8-1T-ADSP pins must name p8-1t-adsp.cmdline"
+fi
+if [[ $variant == p8-g1 ]]; then
+	[[ $cmdfile == p8-g1.cmdline ]] || die "P8-G1 pins must name p8-g1.cmdline"
 fi
 if [[ $cmdfile == p8-1t-adsp.cmdline ]]; then
 	# Named by the P8-1T-ADSP pins, or by a validate-only P8_INPUTS dry run.
 	[[ $variant == p8-1t-adsp || ( -n ${P8_INPUTS:-} && $mode == validate ) ]] ||
 		die "only P8-1T-ADSP may name another command line"
 	[[ $cmdline == "$base $adsp_extra" ]] || die "p8-1t-adsp.cmdline must be p8-1.cmdline plus exactly: $adsp_extra"
+elif [[ $cmdfile == p8-g1.cmdline ]]; then
+	[[ $variant == p8-g1 || ( -n ${P8_INPUTS:-} && $mode == validate ) ]] ||
+		die "only P8-G1 may name p8-g1.cmdline"
+	[[ $cmdline == "$base $adsp_extra $g1_extra" ]] ||
+		die "p8-g1.cmdline must be p8-1t-adsp.cmdline plus exactly: $g1_extra"
 elif [[ $cmdfile != p8-1.cmdline ]]; then
 	die "only P8-1T-ADSP may name another command line"
 fi
 [[ $cmdline == *msm.separate_gpu_kms=1* && $cmdline == *panic_on_oops=1* && $cmdline == *panic=45* ]] ||
 	die "the P8-1 command line lost a required token"
-[[ $cmdline != *berlna.usbnet* && $cmdline != *berlna.rootfs* ]] || die "P8-1 carries no USB network and no RAM root"
+[[ $cmdfile == p8-g1.cmdline || ( $cmdline != *berlna.usbnet* && $cmdline != *berlna.rootfs* ) ]] ||
+	die "P8-1 carries no USB network and no RAM root"
 echo "cmdline $cmdfile sha256 $cmd_sha"
 declare -A path want derived
 while read -r key rel sha; do
@@ -255,7 +267,8 @@ grep -q 'boot image header version: 3' "$w/unpack.txt" || die "not a v3 header"
 cmp -s "$w/unpack/kernel" "${path[uboot]}" && cmp -s "$w/unpack/ramdisk" "$w/payload.itb" || die "round trip"
 cp "$rec" "$pkg.partial/REVIEW-RECORD"
 cat >"$pkg.partial/DO-NOT-FLASH.txt" <<EOF
-Phase 8 $variant RAM-only diagnostic image (native display, no touch, no RAM root;
+Phase 8 $variant RAM-only image ($([[ $variant == p8-g1 ]] && echo "native display, touch, stock ADSP and
+PMIC GLINK, RAM root over USB only after the G1 thermal admission" || echo "native display, no touch, no RAM root");
 pins kernel/phase8/$variant.inputs).
 Never flash it. fastboot boot needs the owner's written approval of that one
 operation, after the review recorded in REVIEW-RECORD. See

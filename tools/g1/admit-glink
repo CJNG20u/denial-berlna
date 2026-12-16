@@ -1,0 +1,52 @@
+#!/bin/sh
+# P8-G1 only, never started by init. Procedural owner interlock on the
+# trusted ACM root shell, as admit-adc, with the G1 thermal admission
+# (/usr/lib/berlna/g1-admission). A prompt cannot grant or authenticate approval.
+PATH=/bin:/sbin:/usr/bin:/usr/sbin
+export PATH
+child=
+stop() {
+	if [ -n "$child" ]; then
+		kill -TERM "$child" 2>/dev/null
+		wait "$child" 2>/dev/null
+	fi
+	echo "KMS-REFUSED $*" >&2
+	exit 1
+}
+trap 'stop interrupted' HUP INT TERM
+. /usr/lib/berlna/g1-admission || stop "admission library"
+
+display() {
+	[ -c /dev/dri/card1 ] && [ "$(cat /sys/class/drm/card1-DSI-1/status)" = connected ] &&
+		grep -qx '0 msm-kmsdrmfb' /proc/fb || return 1
+	[ -d /sys/bus/platform/drivers/msm_dsi/ae94000.dsi ] || return 1
+	[ -d /sys/bus/platform/drivers/qcom-refgen-regulator/88e7000.regulator ] || return 1
+	for r in /sys/class/regulator/regulator.*; do
+		[ "$(cat "$r/name")" = refgen ] || continue
+		[ "$(cat "$r/state")" = enabled ] && [ "$(cat "$r/num_users")" = 2 ]
+		return $?
+	done
+	return 1
+}
+
+[ "$#" -eq 0 ] && [ "$(tty)" = /dev/ttyGS0 ] && [ -e /run/usb-ready ] || stop "manual ACM only, no options"
+[ ! -e /run/rootfs-new ] || stop "the RAM root is being prepared"
+mkdir /run/kms-attempt || stop "one attempt per boot"
+g1_admit && display || stop "evidence, display or thermal admission"
+echo "chg-skin counts from up=$(g1_chgskin_since); battery and board zones within entry limits."
+echo "Separate written owner approval for this exact image and one KMS run required."
+echo "Owner only: confirm existing approval with KMS-ONCE or press Enter to cancel."
+IFS= read -r -t 30 answer && [ "$answer" = KMS-ONCE ] || stop "no confirmation"
+g1_admit && display || stop "admission expired"
+/usr/lib/berlna/kms-render --card /dev/dri/card1 --seconds 20 --frames 300 &
+child=$!
+while kill -0 "$child" 2>/dev/null; do
+	sleep 1 || stop "poll interrupted"
+	[ -e /run/usb-ready ] && g1_history 44999 44000 && g1_thermal 44999 44000 || stop "thermal fault during test"
+done
+wait "$child"
+rc=$?
+child=
+[ "$rc" = 0 ] || stop "renderer exit $rc"
+g1_history 44999 44000 && g1_thermal 40960 40000 && display || stop "post-check"
+echo "KMS-EXIT verify visible console return and ACM"

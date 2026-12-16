@@ -1,0 +1,9 @@
+// SPDX-License-Identifier: (GPL-2.0+ OR BSD-3-Clause)
+/*
+ * P8-G1 scratch-only composition: the P8-2/P8-3 display-touch-thermal DTB
+ * plus the stock ADSP with upstream auto-boot and PMIC GLINK. Compiled
+ * outside the repository by tests/check-phase8.sh (PHASE8_GLINK=1).
+ */
+#include "display-touch-thermal.dts"
+#include "berlna-adsp.dtsi"
+#include "berlna-glink.dtsi"

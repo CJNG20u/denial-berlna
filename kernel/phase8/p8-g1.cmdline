@@ -1,0 +1,1 @@
+rdinit=/init loglevel=8 printk.devkmsg=on clk_ignore_unused pd_ignore_unused panic=45 panic_on_oops=1 initcall_debug console=tty0 fbcon=font:TER16x32 berlna.breadcrumb=1 msm.separate_gpu_kms=1 dyndbg="func _pmic_arb_read_apid_map +p" log_buf_len=1M berlna.usbnet=1 berlna.rootfs=1 berlna.rootfs_wait=1800

@@ -1,0 +1,87 @@
+// SPDX-License-Identifier: (GPL-2.0+ OR BSD-3-Clause)
+/*
+ * P8-G1 (first graphical candidate): the stock ADSP and its PMIC GLINK
+ * clients, as every mainline SM7325/QCM6490 phone runs them
+ * (sm7325-nothing-spacewar.dts, sm7325-motorola-dubai-common.dtsi,
+ * qcm6490-fairphone-fp5.dts in pinned Perpetua 0c4e7e76):
+ *
+ * - remoteproc_adsp (berlna-adsp.dtsi) with the upstream PAS auto-boot and
+ *   recovery. Its charger_pd owns PM7325B (PM8350B-class) charging, Type-C
+ *   and the GPIO2 chg-skin input; Linux never writes those registers (the
+ *   SPMI ownership check stays). spacewar reads chg-skin on the same channel
+ *   (PM8350B_ADC7_GPIO2_100K_PU) with no Linux GPIO configuration.
+ * - pmic-glink: the compatible list of spacewar and dubai. qcom_battmgr
+ *   (built in, glink.config) reports the battery and accepts the stock
+ *   charge-current table as a cooling device (BATT_CHG_CTRL_LIM, the
+ *   property Android's qti_battery_charger uses for the same table).
+ *
+ * No connector node in G1: USB stays the reviewed peripheral-only DWC3 with
+ * the ACM console (berlna board DTS), so UCSI/altmode find no port to drive
+ * and no role switch exists. Type-C remains under the ADSP, as on Android.
+ */
+
+/ {
+	pmic_glink: pmic-glink {
+		compatible = "qcom,sm7325-pmic-glink",
+			     "qcom,qcm6490-pmic-glink",
+			     "qcom,pmic-glink";
+		#address-cells = <1>;
+		#size-cells = <0>;
+		#cooling-cells = <2>;
+
+		/*
+		 * Stock berlna qcom,battery-charger qcom,thermal-mitigation
+		 * (private effective DT), in uA: 6.0, 5.0, 4.0, 3.0, 1.5, 1.0, 0.5 A.
+		 * Cooling state n selects entry n (1-based); 0 is no limit.
+		 */
+		qcom,charge-current-limits-microamp = <6000000 5000000 4000000
+						       3000000 1500000 1000000
+						       500000>;
+	};
+};
+
+/*
+ * Charging follows the charger-area thermistor, below the CPU passive trip
+ * (45000) and the critical trip (60000), which stay unchanged. Units are the
+ * ADC7 table unit, degC x 1024: 37888 = 37, 39936 = 39, 41984 = 41 degC.
+ */
+&thermal_zones {
+	chg-skin-thermal {
+		trips {
+			chg_skin_charge_3a: trip-charge-3a {
+				temperature = <37888>;
+				hysteresis = <2048>;
+				type = "passive";
+			};
+
+			chg_skin_charge_1a5: trip-charge-1a5 {
+				temperature = <39936>;
+				hysteresis = <2048>;
+				type = "passive";
+			};
+
+			chg_skin_charge_0a5: trip-charge-0a5 {
+				temperature = <41984>;
+				hysteresis = <2048>;
+				type = "passive";
+			};
+		};
+
+		cooling-maps {
+			map-charge-3a {
+				trip = <&chg_skin_charge_3a>;
+				cooling-device = <&pmic_glink 4 4>;
+			};
+
+			map-charge-1a5 {
+				trip = <&chg_skin_charge_1a5>;
+				cooling-device = <&pmic_glink 5 5>;
+			};
+
+			map-charge-0a5 {
+				trip = <&chg_skin_charge_0a5>;
+				cooling-device = <&pmic_glink 7 7>;
+			};
+		};
+	};
+};

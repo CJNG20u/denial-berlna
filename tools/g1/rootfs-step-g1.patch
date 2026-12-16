@@ -1,0 +1,53 @@
+--- rootfs-step
++++ rootfs-step
+@@ -14,6 +14,10 @@
+ #      history into the new root
+ #   4. stops every other process (the ACM shell, httpd, udhcpd) and execs
+ #      switch_root into the new root's systemd
++# P8-G1 (tools/g1/rootfs-step-g1.patch): the download waits for the G1
++# thermal admission, which is checked again before the switch; the ADSP
++# firmware is copied for remoteproc recovery and the G1 session guard
++# replaces the root's guard.
+ # Every failure, timeout or cancellation returns to the init: the diagnostic
+ # shell stays on ttyGS0 and nothing has touched storage.
+ rootfs_step() {
+@@ -34,9 +38,15 @@
+ 	fi
+ 	marker "ROOTFS-WAIT up to ${wait}s for $url/rootfs.manifest (cancel: touch /run/rootfs-cancel)"
+ 	waited=0
+-	until wget -q -T 5 -O /dev/null "$url/rootfs.manifest" 2>/dev/null; do
++	. /usr/lib/berlna/g1-admission || { marker "ROOTFS-REFUSED no G1 admission library; shell stays"; return 0; }
++	held=
++	until wget -q -T 5 -O /dev/null "$url/rootfs.manifest" 2>/dev/null && g1_admit; do
+ 		[ -e /run/rootfs-cancel ] && { marker "ROOTFS-CANCELLED before download; shell stays"; return 0; }
+-		[ "$waited" -lt "$wait" ] || { marker "ROOTFS-TIMEOUT no manifest after ${wait}s; shell stays"; return 0; }
++		if [ -z "$held" ] && wget -q -T 5 -O /dev/null "$url/rootfs.manifest" 2>/dev/null; then
++			held=1
++			marker "ROOTFS-HOLD manifest served; waiting for the G1 thermal admission"
++		fi
++		[ "$waited" -lt "$wait" ] || { marker "ROOTFS-TIMEOUT no manifest or no G1 admission after ${wait}s; shell stays"; return 0; }
+ 		sleep 5
+ 		waited=$((waited + 5))
+ 	done
+@@ -53,6 +63,21 @@
+ 		marker "ROOTFS-CANCELLED after verification; root removed, shell stays"
+ 		return 0
+ 	fi
++	if ! g1_admit; then
++		umount "$new" 2>/dev/null; rmdir "$new" 2>/dev/null
++		marker "ROOTFS-REFUSED G1 thermal admission expired; root removed, shell stays"
++		return 0
++	fi
++	mkdir -p "$new/usr/lib/firmware/qcom/sm7325/motorola" &&
++		cp -a /lib/firmware/qcom/sm7325/motorola/berlna "$new/usr/lib/firmware/qcom/sm7325/motorola/" &&
++		marker "ROOTFS-FIRMWARE ADSP firmware copied for recovery" ||
++		fail "rootfs: ADSP firmware copy"
++	install -m 0755 /usr/lib/berlna/session-guard-g1 "$new/usr/lib/berlna/session-guard" &&
++		marker "ROOTFS-GUARD G1 session guard installed" || {
++		umount "$new" 2>/dev/null; rmdir "$new" 2>/dev/null
++		marker "ROOTFS-REFUSED G1 guard install failed; root removed, shell stays"
++		return 0
++	}
+ 	if [ -d /lib/firmware/novatek ]; then
+ 		mkdir -p "$new/usr/lib/firmware" && cp -a /lib/firmware/novatek "$new/usr/lib/firmware/" &&
+ 			marker "ROOTFS-FIRMWARE touch firmware copied for resume" ||

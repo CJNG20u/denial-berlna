@@ -52,6 +52,12 @@ adsp=${PHASE8_ADSP:-0}
 [[ $adsp == 0 || $adsp == 1 ]] || die "PHASE8_ADSP must be 0 or 1"
 (( !adsp || diag )) || die "ADSP requires ADC diagnostics"
 (( !adsp || !gpio )) || die "ADSP excludes the refused GPIO2 write"
+# PHASE8_GLINK=1: P8-G1, the first graphical candidate. The ADSP as mainline
+# SM7325 ports run it: upstream PAS auto-boot and recovery (no 0005), the
+# pmic-glink node and the built-in battery manager, on the display-touch DTB.
+glink=${PHASE8_GLINK:-0}
+[[ $glink == 0 || $glink == 1 ]] || die "PHASE8_GLINK must be 0 or 1"
+(( !glink || adsp )) || die "GLINK requires PHASE8_ADSP=1"
 variant= thermal_syms= thermal_note=
 if ((thermal)); then
 	variant=-thermal thermal_syms="adc5_driver adc_tm5_driver qcom_refgen_driver"
@@ -68,6 +74,10 @@ fi
 if ((adsp)); then
 	variant=-thermal-adsp
 	thermal_note+=", read-only GPIO2 watch, stock ADSP remoteproc (manual start)"
+fi
+if ((glink)); then
+	variant=-thermal-glink
+	thermal_note=", PMK8350 ADC7 and ADC-TM5, refgen regulator, early GPIO2 and ADC snapshots, read-only GPIO2 watch, stock ADSP (upstream auto-boot), PMIC GLINK battery manager and charge-current cooling"
 fi
 if [[ ${PHASE8_GATE_ONLY:-0} == 1 ]]; then
 	echo "variant=${variant:-display}"
@@ -180,7 +190,16 @@ if ((thermal)); then
 	python3 -I -B scripts/host/phase8-thermal.py "$work/display-touch.dtb" "$work/display-touch-thermal.dtb" "$stock"
 	dtbs="$dtbs display-thermal display-touch-thermal"
 fi
-if ((adsp)); then
+if ((glink)); then
+	# The P8-2/P8-3 display-touch-thermal DTB plus the ADSP and pmic-glink.
+	# dtc resolves every &label against one numbering; the layer must not
+	# carry a literal phandle (phase8-glink-dtb.py relies on this).
+	! grep -nE 'phandle|<0x' "$d/berlna-glink.dtsi" || die "literal phandle in berlna-glink.dtsi"
+	dts "$d/display-touch-thermal-glink.dts" display-touch-thermal-glink
+	python3 -I -B scripts/host/phase8-glink-dtb.py "$work/display-touch-thermal.dtb" \
+		"$work/display-touch-thermal-glink.dtb" | tee "$logs/dtb-glink.check" || die "the G1 DTB delta"
+	dtbs="$dtbs display-touch-thermal-glink"
+elif ((adsp)); then
 	# Same display-thermal DTB as the ninth and tenth boots, plus the ADSP.
 	echo "daf2c522500bdf55ca864ba936b8ac84147dafca975e7df074a862b917a144ab  $work/display-thermal.dtb" | sha256sum -c -
 	dts "$d/display-thermal-adsp.dts" display-thermal-adsp
@@ -292,12 +311,14 @@ if ((diag)); then
 	if ((adsp)); then
 		echo "286cf64c77792e31135073ef72bff8ded9fcabee348b682e59d427e7f5e646d5  $d/berlna-adc-diag.h" | sha256sum -c -
 		patch -s --batch --fuzz=0 -d "$src/drivers/iio/adc" -p1 <"$d/0004-berlna-gpio2-watch.patch"
-		# r2, after the r1 independent review: manual start only. The pinned PAS driver
+		# r2, after the r1 independent review: manual start only (not in G1). The pinned PAS driver
 		# auto-boots the ADSP and recovers crashes; this patch clears both for
 		# the berlna ADSP before rproc_add(), so nothing is queued at probe.
 		echo "69572506aacdd14372128184f06cdef5fa2a958c6c7f83e600ad650214d84295  $src/drivers/remoteproc/qcom_q6v5_pas.c" |
 			sha256sum --quiet -c - || die "PAS driver base differs from the pinned Perpetua"
-		patch -s --batch --fuzz=0 -d "$src" -p1 <"$d/0005-berlna-adsp-manual-start.patch" || die "ADSP manual-start patch"
+		if ((!glink)); then
+			patch -s --batch --fuzz=0 -d "$src" -p1 <"$d/0005-berlna-adsp-manual-start.patch" || die "ADSP manual-start patch"
+		fi
 	fi
 fi
 # The panel driver in tree, with its commands generated from the stock streams.
@@ -314,6 +335,7 @@ echo 'obj-$(CONFIG_DRM_PANEL_MOTOROLA_BERLNA_TIANMA) += panel-motorola-berlna-ti
 fragments=("$d6d/display.config" "$d6e1/touch-builtin.config" "$d/display.config")
 ((thermal)) && fragments+=("$d/thermal.config" "$d/refgen.config")
 ((adsp)) && fragments+=("$d/adsp.config")
+((glink)) && fragments+=("$d/glink.config")
 ARCH=arm64 "$src/scripts/kconfig/merge_config.sh" -m -O "$obj" "$art/config-berlna-stage1" \
 	"${fragments[@]}" >"$logs/merge" 2>&1 ||
 	{ cat "$logs/merge"; die "merge failed"; }
@@ -370,6 +392,7 @@ fi
 expected=$d/config-delta.expected
 ((thermal)) && expected=$d/config-delta-thermal.expected
 ((adsp)) && expected=$d/config-delta-thermal-adsp.expected
+((glink)) && expected=$d/config-delta-thermal-glink.expected
 if [[ -f $expected ]]; then
 	diff "$expected" "$logs/config-delta" || die "config delta differs from the recorded one"
 	echo "PASS config: $(wc -l <"$logs/config-delta") resolved changes over 5H, equal to the recorded delta"
@@ -433,9 +456,14 @@ if ((adsp)); then
 	grep -qaF "disallowed SPMI write" "$obj/arch/arm64/boot/Image" || die "SPMI ownership check missing"
 fi
 if grep -qaF "BERLNA-ADSP manual start only: auto_boot=0 recovery=disabled" "$obj/arch/arm64/boot/Image"; then
-	((adsp)) || die "ADSP manual-start patch leaked into another variant"
+	((adsp && !glink)) || die "ADSP manual-start patch leaked into another variant"
 else
-	((!adsp)) || die "ADSP manual-start patch missing"
+	((!adsp || glink)) || die "ADSP manual-start patch missing"
+fi
+if ((glink)); then
+	for sym in qcom_battmgr_driver pmic_glink_driver pmic_glink_ucsi_driver pmic_glink_altmode_driver; do
+		grep -qE " [tTdDbBrR] $sym$" "$map" || die "missing built-in $sym"
+	done
 fi
 if grep -qaF "BERLNA-ADC gpio2 verified" "$obj/arch/arm64/boot/Image"; then
 	((gpio)) || die "GPIO correction leaked into another variant"

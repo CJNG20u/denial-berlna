@@ -1,0 +1,42 @@
+--- session-guard
++++ session-guard
+@@ -10,6 +10,9 @@
+ 
+ # Fixed admission and running limits use ADC7 table units (1024 per °C).
+ # The fifth sensor is a stage alarm, not an ADC7 thermistor.
++# P8-G1 (tools/g1/session-guard-g1.patch): the sixth zone is the ADSP fuel
++# gauge's battery temperature in m°C; it reads ERR (a stop) whenever the
++# charger service is down.
+ sample() {
+ 	local phase=$1 z type mode t name
+ 	local -A seen=()
+@@ -25,13 +28,17 @@
+ 				[[ $phase != entry ]] || (( t <= 40960 )) || fail "$type entry $t"
+ 				;;
+ 			pm7325-thermal) [[ $t == 37000 ]] || fail "$type alarm $t" ;;
++			qcom-battmgr-bat)
++				(( t >= 10000 && t < 44000 )) || fail "$type unsafe $t"
++				[[ $phase != entry ]] || (( t <= 40000 )) || fail "$type entry $t"
++				;;
+ 			*) fail "unexpected zone $type" ;;
+ 		esac
+ 		[[ ! ${seen[$type]+yes} ]] || fail "duplicate $type"
+ 		seen[$type]=1
+ 		temps+=" $type=$t"
+ 	done
+-	for name in xo-thermal quiet-thermal sdm-skin-thermal chg-skin-thermal pm7325-thermal; do
++	for name in xo-thermal quiet-thermal sdm-skin-thermal chg-skin-thermal pm7325-thermal qcom-battmgr-bat; do
+ 		[[ ${seen[$name]+yes} ]] || fail "missing $name"
+ 	done
+ 	avail=$(awk '/^MemAvailable:/ {print $2}' /proc/meminfo)
+@@ -60,7 +67,9 @@
+ 	if (( elapsed % 10 == 0 )); then
+ 		pid=$(pidof deniald | cut -d' ' -f1)
+ 		rss=$([ -n "$pid" ] && awk '/^VmRSS:/ {print $2}' "/proc/$pid/status" 2>/dev/null)
+-		say "t=$elapsed avail=${avail}KiB deniald_rss=${rss:-none}KiB temps:$temps"
++		bat=/sys/class/power_supply/qcom-battmgr-bat
++		say "t=$elapsed avail=${avail}KiB deniald_rss=${rss:-none}KiB temps:$temps" \
++			"battery=$(cat "$bat/status" 2>/dev/null)/$(cat "$bat/capacity" 2>/dev/null)%/$(cat "$bat/current_now" 2>/dev/null)uA"
+ 	fi
+ done
+ fail "poll loop exited"
