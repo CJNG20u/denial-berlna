@@ -1,6 +1,8 @@
 # P8-1T-ADSP r1 · Independent review packet
 
-**Pending independent review. Physical boot, packaging and graphics NO-GO.**
+**Superseded by [r2](phase-8-p8-1t-adsp-r2-candidate.md) after the
+[independent review](phase-8-p8-1t-adsp-independent-review.md) (NO-GO).**
+Kept as the r1 record. Physical boot, packaging and graphics NO-GO.
 
 The candidate boots the existing P8-1T thermal display stack once more,
 adding two things:

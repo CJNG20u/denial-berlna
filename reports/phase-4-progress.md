@@ -757,3 +757,30 @@ Host hashes and selected regressions passed. Kernel-derived fixtures exposed
 the adsp name mismatch and false positive log cases. Startup ordering,
 variant test coverage and recovery remain open. Draft untouched. No CI,
 signing, packaging, boot or device access.
+
+## 2026-12-16 · P8-1T-ADSP r2 (host only)
+
+**Verified** at cd6fec2 and the r2 pins. The [r2 packet](phase-8-p8-1t-adsp-r2-candidate.md)
+addresses every r1 review finding:
+- the kernel-named `adsp` with a verified `3700000.remoteproc` parent;
+- 0005: auto-boot off and recovery disabled before `rproc_add`;
+- an atomic, single-attempt helper with recovery verified before firmware
+  exposure and an independent deadline;
+- a strict, time-ordered evidence parser with both false positives as
+  fixtures;
+- an isolated packaging-gate test.
+
+Clean run `20261216T161206Z-cd6fec2cbdf2-thermal-adsp`: Image `205f8c57`,
+DTB `66d6134d` unchanged, initramfs `display-adsp-r2` `2cc5df00`
+(reproduced), `payload.itb` `b096e813`. r1 artifacts and every package
+are preserved.
+
+The return and charging investigation downgrades safe return to
+**Assumption**. PMIC reset behaviour and charging without the AP client
+are **Inaccessible**. Also fixed: a SIGPIPE flake in
+`check-phase8-thermal.sh` (no thermal logic changed).
+
+Next: independent Codex review of r2. Recovery §7, owner signature,
+packaging, operation review and fresh approval are all still open.
+Physical, manual-start and graphical NO-GO. No CI, signing, packaging,
+boot or device access.

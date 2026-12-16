@@ -161,12 +161,14 @@ echo "PASS critical trip -> __hw_protection_trigger: forced kernel_power_off aft
 grep -qE '^\s*trap\b' initramfs/init && die "the stage-1 init now traps signals: re-check the power-off path"
 grep -q 'hw_protection' "$d/p8-1.cmdline" && die "the cmdline changes the hardware protection action"
 echo "PASS stage-1 init has no signal trap (BusyBox poweroff's SIGUSR2 to PID 1 is ignored), so the delay is required"
-src drivers/cpufreq/qcom-cpufreq-hw.c | grep -q 'CPUFREQ_IS_COOLING_DEV' || die "cpufreq-hw is no cooling device"
-src drivers/cpufreq/cpufreq.c | grep -q 'policy->cdev = of_cpufreq_cooling_register(policy);' || die "cpufreq cooling"
-src drivers/thermal/cpufreq_cooling.c | grep -q 'struct device_node \*np = of_get_cpu_node(policy->cpu, NULL);' ||
+# grep -c reads all input: grep -q exits early and, under pipefail, git show's
+# SIGPIPE then failed these checks intermittently (P8-1T-ADSP r2 host run).
+src drivers/cpufreq/qcom-cpufreq-hw.c | grep -c 'CPUFREQ_IS_COOLING_DEV' >/dev/null || die "cpufreq-hw is no cooling device"
+src drivers/cpufreq/cpufreq.c | grep -c 'policy->cdev = of_cpufreq_cooling_register(policy);' >/dev/null || die "cpufreq cooling"
+src drivers/thermal/cpufreq_cooling.c | grep -c 'struct device_node \*np = of_get_cpu_node(policy->cpu, NULL);' >/dev/null ||
 	die "cooling device node is not the policy CPU"
-src drivers/thermal/qcom/qcom-spmi-adc-tm5.c | grep -q '"qcom,spmi-adc-tm5-gen2"' || die "ADC-TM5 gen2 compatible"
-src drivers/iio/adc/qcom-spmi-adc5.c | grep -q '"qcom,spmi-adc7"' || die "ADC7 compatible"
+src drivers/thermal/qcom/qcom-spmi-adc-tm5.c | grep -c '"qcom,spmi-adc-tm5-gen2"' >/dev/null || die "ADC-TM5 gen2 compatible"
+src drivers/iio/adc/qcom-spmi-adc5.c | grep -c '"qcom,spmi-adc7"' >/dev/null || die "ADC7 compatible"
 echo "PASS cpufreq cooling binds the policy CPU (cpu0, cpu4, cpu7); ADC7 and ADC-TM5 gen2 drivers match the DT"
 
 # 4. CONFIG fragment: exactly four lines, nothing that reads a fuse.
