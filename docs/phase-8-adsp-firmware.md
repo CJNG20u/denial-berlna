@@ -74,4 +74,4 @@ python3 -I scripts/host/adsp-firmware.py check --release 17-8-2 $out
 - the charger-domain evidence strings are present.
 
 `pin` writes digests only and never overwrites existing pins. Then follow
-[the candidate packet](../reports/phase-8-p8-1t-adsp-candidate.md#pinning-after-the-owners-copy).
+[the pinning steps](../reports/phase-8-adsp-ownership.md#pinning-after-the-owners-copy) and the [review packet](../reports/phase-8-p8-1t-adsp-candidate.md).

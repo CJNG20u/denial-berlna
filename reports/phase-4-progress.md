@@ -731,7 +731,20 @@ of the installed 17-8-2, copied read-only by the owner
   and SSR all match stock. Shutdown needs no AP stop (Assumption). Charging
   without an AP client is Inaccessible.
 
-Next: the owner's read-only 17-8-2 copy, then `inspect`/`compare`/`pin`, a
-commit, a clean ADSP build, `phase8-adsp-pin.sh`, and independent review.
-Not done: the 17-8-2 copy, pins, clean build, review, packaging, CI and
-device access. Physical and graphical NO-GO.
+**Update, candidate pinned (host only):**
+- The owner copied 17-8-2 read-only, and it verified.
+- 17-12 and 17-8-2 share the Qualcomm base and layout. 19/38 files differ
+  (Motorola relink).
+- Committed as `d3d5f10`.
+- Clean build `20261216T153037Z-d3d5f10bd938-thermal-adsp` PASS: Image
+  `9ec53714…`, DTB `66d6134d…`.
+- initramfs `display-adsp-r1` `080cc3d8…`.
+- [p8-1t-adsp.inputs](../kernel/phase8/p8-1t-adsp.inputs) derived:
+  payload.itb `837a1ea4…`.
+- All ADSP and existing-variant regressions pass.
+- [Review packet](phase-8-p8-1t-adsp-candidate.md) and an unsigned external
+  draft record (`fa91f24a…`).
+
+Next: independent Codex review. Then recovery §7, owner signature,
+packaging, operation review and fresh approval. None of these is done.
+Physical and graphical NO-GO.
