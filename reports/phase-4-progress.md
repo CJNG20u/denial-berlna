@@ -525,3 +525,24 @@ the v3 layout check passed. `sha256sum -c SHA256SUMS` passed. Image
 package is unchanged. No rebuild and no device operation. Still open: the
 owner's recovery decision, a fresh read-only Android baseline, and written
 approval of one `fastboot boot` of this digest.
+
+### P8-1T seventh boot and reset investigation
+
+**Verified** [seventh boot](phase-8-seventh-boot.md): the owner approved one RAM-only
+boot of `a220b2d0…947b`. U-Boot verified the pinned kernel, DTB and ramdisk.
+Linux reached `SHELL-READY` at t + 2.2 s, then the phone reset with no message
+at t + 6.25 s. It passed through an unidentified `22b8:2eb7` stage and a
+self-restart, then returned to Android with slot, vbmeta, build and Magisk
+unchanged. pstore was empty. Leading hypothesis (**Assumption**): a false
+critical thermal trip followed by the 5000 ms forced power-off. **Verified**
+supporting code facts: the timing matches, and the pinned ADC7 conversion
+ignores its 10 ms timeout and can return code 0, which maps to about 127 °C.
+The stock driver waits 501 ms and fails. The MSM bind is not excluded.
+Host-only changes:
+- the initramfs boot watch and the `/sbin/poweroff` request recorder, tested
+  statically and in QEMU (rc 0);
+- a proposed ADC7 patch, not applied and not compiled.
+
+No kernel rebuild, no pin change, no limit change and no further device
+operation. The P8-1T image must not be booted again. The next trial is a
+reviewed P8-1T-W diagnostic variant.

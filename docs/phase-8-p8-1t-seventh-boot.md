@@ -1,10 +1,12 @@
 # P8-1T · Seventh physical boot: packaging and procedure
 
-**Status: PACKAGED, NOT AUTHORIZED.** Review, owner signature and `package`
-are complete. The image is `a220b2d0391824b6da961648f10cf13155d37207e4dd2e43d8b9d8ffcce3947b`.
-Still open, and no agent can pass them (AGENTS.md §1): the owner's recovery
-decision, a fresh read-only Android baseline, and the owner's written approval
-of one `fastboot boot` of that digest.
+**Status: BOOTED ONCE 2026-12-16, FAILED. Do not boot this image again.**
+Image `a220b2d0391824b6da961648f10cf13155d37207e4dd2e43d8b9d8ffcce3947b`
+reached `SHELL-READY`, then the phone reset 6.25 s after the kernel started,
+with no message, and returned to Android unchanged. See
+[the seventh-boot report](../reports/phase-8-seventh-boot.md). The next trial
+is a re-reviewed diagnostic variant (report §5), with its own signature and
+written approval.
 The trial itself is P8-1 of [the trial plan](phase-8-first-graphical-boot.md)
 §3, run with the P8-1T image. This page gives the exact commands.
 
@@ -19,8 +21,8 @@ The trial itself is P8-1 of [the trial plan](phase-8-first-graphical-boot.md)
 | 5 | Independent review of packet [§9, §10 and §11](../reports/phase-8-review-packet.md) | **Done (host).** Codex reviewed §9 and §11 at 0c140a6. Claude Code re-reviewed Codex's §10 refgen hold and the revised pins at cbdc312: [PASS](../reports/phase-8-p8-1t-refgen-rereview.md). The owner accepted this split on 2026-12-15 |
 | 6 | Owner signature of the reviewed record | **Done.** Owner signed it on 2026-12-15. `ssh-keygen -Y verify` with signer `owner` and namespace `denial-berlna-p8-1-review`: Good signature |
 | 7 | `package` | **Done (host), 2026-12-15.** rc 0. `sha256sum -c SHA256SUMS` OK for all three files. The verifier accepted the signed record. The P8-1 package is unchanged. See §2 |
-| 8 | Owner recovery decision (RAM-only return path) and fresh read-only Android baseline | **Open.** Owner, at the time |
-| 9 | Written approval of one `fastboot boot` of the exact image digest | **Open.** Owner |
+| 8 | Owner recovery decision (RAM-only return path) and fresh read-only Android baseline | **Done 2026-12-16.** The owner accepted the RAM-only path. Baseline matched |
+| 9 | Written approval of one `fastboot boot` of the exact image digest | **Used 2026-12-16** (OP-1 and OP-2). Result: [failed](../reports/phase-8-seventh-boot.md) |
 
 ## 2. Review, sign, package (host; reviewer and owner)
 

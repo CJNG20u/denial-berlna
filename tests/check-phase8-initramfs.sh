@@ -3,13 +3,19 @@
 #
 #   STATIC    build it (no touch firmware); the file set is the 5H set plus
 #             exactly the Phase 8 additions; /init differs from the source by
-#             the one hook line; the added scripts carry no storage, flash or
+#             the two hook lines; the added scripts carry no storage, flash or
 #             reboot operation; the RAM-root step is gated on berlna.rootfs=1
-#             and berlna.usbnet=1 and returns to the shell on every failure
+#             and berlna.usbnet=1 and returns to the shell on every failure;
+#             the boot watch only reads and never writes sysfs; /sbin/poweroff
+#             powers off only for a kernel (PID 2 parent) request and is
+#             BusyBox poweroff for everyone else
 #   EMULATED  QEMU virt, emulation kernel, berlna.qemu_test=1 berlna.rootfs=1,
 #             virtio-net standing in for NCM at the same addresses:
 #               timeout   no server: ROOTFS-TIMEOUT, then the normal init end
 #               corrupt   one flipped byte: ROOTFS-FAIL rc=5, init continues
+#               every run: WATCH-START, THERM samples and the t0 state
+#                         snapshot appear, and the QEMU-mode poweroff -f still
+#                         powers down (wrapper passes PID 1's request through)
 #               switch    synthetic root: PID 1 switches (kill -1 of the USB-mode
 #                         children is not exercised: QEMU mode has none),
 #                         marker history carried into the new root
@@ -28,7 +34,7 @@ mkdir "$work/new" "$work/old"
 (cd "$work/old" && zcat "$OUT_DIR/preserved-phase5h/artifacts/initramfs-berlna-stage1.cpio.gz" |
 	cpio -id --quiet --no-absolute-filenames 2>/dev/null || true)
 added=$(comm -13 <(cd "$work/old" && find . ! -type d | sort) <(cd "$work/new" && find . ! -type d | sort))
-[[ $added == $'./usr/bin/berlna-kms-test\n./usr/bin/fetch-rootfs\n./usr/lib/berlna/rootfs-step' ]] ||
+[[ $added == $'./usr/bin/berlna-kms-test\n./usr/bin/fetch-rootfs\n./usr/lib/berlna/boot-watch\n./usr/lib/berlna/rootfs-step' ]] ||
 	die "unexpected file set: $added"
 [[ -z $(comm -23 <(cd "$work/old" && find . ! -type d | sort) <(cd "$work/new" && find . ! -type d | sort)) ]] ||
 	die "a 5H file is missing"
@@ -36,8 +42,18 @@ for f in $(cd "$work/old" && find . -type f ! -name init); do
 	cmp -s "$work/old/$f" "$work/new/$f" || die "5H file changed: $f"
 done
 delta=$(diff "$work/old/init" "$work/new/init" | grep '^[<>]' || true)
-[[ $delta == '> [ -r /usr/lib/berlna/rootfs-step ] && . /usr/lib/berlna/rootfs-step' ]] || 	die "init differs by more than the hook line"
-echo "PASS file set: 5H plus the KMS test, fetcher and RAM-root step; init differs by one hook line"
+[[ $delta == $'> [ -r /usr/lib/berlna/boot-watch ] && . /usr/lib/berlna/boot-watch && boot_watch_start\n> [ -r /usr/lib/berlna/rootfs-step ] && . /usr/lib/berlna/rootfs-step' ]] ||
+	die "init differs by more than the two hook lines"
+grep -A1 -xF 'marker "pseudo-fs-mounted"' "$work/new/init" | tail -1 | grep -qF 'boot_watch_start' ||
+	die "the watch does not start right after pseudo-fs-mounted"
+[[ -L $work/old/sbin/poweroff && -f $work/new/sbin/poweroff && ! -L $work/new/sbin/poweroff ]] ||
+	die "/sbin/poweroff must replace the BusyBox link with the wrapper"
+cmp -s "$work/new/sbin/poweroff" tools/boot-watch/poweroff || die "/sbin/poweroff differs from tools/boot-watch/poweroff"
+cmp -s "$work/new/usr/lib/berlna/boot-watch" tools/boot-watch/boot-watch || die "boot-watch differs from source"
+for l in $(cd "$work/old" && find . -type l ! -path ./sbin/poweroff); do
+	[[ $(readlink "$work/old/$l") == $(readlink "$work/new/$l") ]] || die "5H link changed: $l"
+done
+echo "PASS file set: 5H plus the KMS test, fetcher, RAM-root step and boot watch; /sbin/poweroff wrapped; init differs by two hook lines"
 for s in usr/lib/berlna/rootfs-step usr/bin/fetch-rootfs; do
 	code=$(grep -vE '^\s*#' "$work/new/$s")
 	if grep -nE '/dev/(block|sd[a-z]|mmcblk|ufs|nvme|mtd)|\bmkfs|\bmke2fs|\bfdisk|\bdd\b|\bflash|\bfastboot|\breboot\b|\bpoweroff\b' <<<"$code"; then
@@ -56,6 +72,25 @@ grep -q 'needs berlna.usbnet=1' "$step" || die "the step does not require berlna
 [[ $(grep -cE '\bexit\b' "$step") == 0 ]] || die "the step can exit PID 1"
 [[ $(grep -c 'exec switch_root' "$step") == 1 ]] || die "switch_root"
 echo "PASS scripts: tmpfs only, no storage/flash/reboot, gated on berlna.rootfs=1 and usbnet, never exits PID 1"
+w="$work/new/usr/lib/berlna/boot-watch"
+code=$(grep -vE '^\s*#' "$w")
+if grep -nE '/dev/(block|sd[a-z]|mmcblk|ufs|nvme|mtd)|\bmkfs|\bmke2fs|\bfdisk|\bdd\b|\bflash|\bfastboot|\breboot\b|\bpoweroff\b|\bmount\b|\bexit\b' <<<"$code"; then
+	die "boot-watch contains a storage, flash, reboot, poweroff, mount or exit operation"
+fi
+# Writes only to /run, /dev/kmsg (marker) and the ACM tty; never to sysfs or debugfs.
+if grep -nE '>>? *"?/(sys|proc)' <<<"$code"; then die "boot-watch writes to sysfs or procfs"; fi
+if grep -oE '>>? *"?/[a-z]+' <<<"$code" | grep -vE '/(run|dev)$'; then die "boot-watch writes outside /run and /dev"; fi
+pw="$work/new/sbin/poweroff"
+code=$(grep -vE '^\s*#' "$pw" | grep -E '\S')
+[[ $(sed -n 1,2p <<<"$code") == $'PATH=/bin:/sbin:/usr/bin:/usr/sbin\n[ "$PPID" = 2 ] || exec /bin/busybox poweroff "$@"' ]] ||
+	die "/sbin/poweroff must pass every non-kernel caller to BusyBox first"
+[[ $(grep -c 'busybox poweroff' <<<"$code") == 2 &&
+	$(grep -v 'busybox poweroff' <<<"$code" | grep -vF 'marker "POWEROFF-REQUEST' | grep -c poweroff) == 0 && $(tail -1 <<<"$code") == 'exec /bin/busybox poweroff -f' ]] ||
+	die "/sbin/poweroff may power off only at its end"
+if grep -nE '/dev/(block|sd[a-z]|mmcblk|ufs|nvme|mtd)|\bdd\b|\bflash|\bfastboot|\breboot\b|\bmount\b|>>? *"?/(sys|proc)' <<<"$code"; then
+	die "/sbin/poweroff contains a storage, flash, reboot, mount or sysfs write"
+fi
+echo "PASS boot watch reads only and writes /run, kmsg and ACM; /sbin/poweroff acts only for the kernel (PID 2) and ends in BusyBox poweroff -f"
 
 [[ -f $kernel ]] || { echo "SKIP emulated runs: no emulation kernel"; exit 0; }
 t=tools/rootfs-transfer
@@ -84,10 +119,13 @@ boot() { # NAME WAIT
 		-netdev "user,id=n0,net=172.16.42.0/24,host=172.16.42.254,restrict=on,guestfwd=tcp:172.16.42.2:8080-cmd:socat - TCP:127.0.0.1:$port" \
 		-device virtio-net-pci,netdev=n0 >"$work/$1.log" 2>&1 || true
 	tr -d '\r' <"$work/$1.log" | grep -E 'ROOTFS-|fetch-rootfs:|SWITCHED|qemu-test-complete' | sed "s/^/[$1] /"
+	grep -q 'BERLNA-DIAG: WATCH-START' "$work/$1.log" && grep -q 'BERLNA-DIAG: THERM up=' "$work/$1.log" &&
+		grep -q 'BERLNA-DIAG: WATCH t0 bound' "$work/$1.log" || die "$1: boot watch did not start"
 }
 boot timeout 5
 grep -q 'ROOTFS-TIMEOUT' "$work/timeout.log" && grep -q 'qemu-test-complete' "$work/timeout.log" ||
 	die "timeout did not return to the init"
+grep -q 'reboot: Power down' "$work/timeout.log" || die "QEMU-mode poweroff -f did not power down through the wrapper"
 python3 -I "$t/serve.py" "$work/img" 127.0.0.1 "$port" --corrupt-at 100 2>"$work/serve1.log" &
 srv=$!; sleep 1
 boot corrupt 30
@@ -102,7 +140,7 @@ srv=
 grep -qE 'SWITCHED pid=1 proc=ok dev=ok markers=[1-9]' "$work/switch.log" ||
 	die "PID 1 did not switch cleanly"
 grep -q 'qemu-test-complete' "$work/switch.log" && die "init continued after switching"
-echo "PASS emulated: timeout and corrupt image return to the init; verified root switched as PID 1 with markers"
+echo "PASS emulated: timeout and corrupt image return to the init; verified root switched as PID 1 with markers; boot watch started in every run; PID 1 poweroff -f still powers down"
 
 # Optional (PHASE8_REAL_ROOT=1): the real display-only root through the same
 # PID-1 step into its systemd. QEMU has no DSI panel, so only the hand-off,

@@ -1,0 +1,38 @@
+#!/bin/sh
+# /sbin/poweroff in the Phase 8 diagnostic initramfs.
+#
+# The kernel's orderly_poweroff() (thermal critical trip, hardware protection)
+# runs /sbin/poweroff as a usermode helper with UMH_WAIT_EXEC; kernel/umh.c
+# clones it with CLONE_PARENT, so its parent is kthreadd (PID 2). Before this
+# wrapper that was BusyBox poweroff, which only signals PID 1 (ignored by the
+# stage-1 init), so the kernel's forced power-off 5 s later did the work and
+# left no trace on the ACM log (seventh boot).
+#
+# For that caller only: record the request, the thermal state and the last
+# kernel-watch lines (kmsg, panel console, ACM), then power off at once. The
+# kernel's own forced power-off (CONFIG_THERMAL_EMERGENCY_POWEROFF_DELAY_MS,
+# 5000 ms) remains the backstop if this stalls. The protection only gets
+# faster. Every other caller gets BusyBox poweroff unchanged.
+PATH=/bin:/sbin:/usr/bin:/usr/sbin
+[ "$PPID" = 2 ] || exec /bin/busybox poweroff "$@"
+
+marker() {
+	line="BERLNA-DIAG: $*"
+	echo "$line" >/dev/kmsg 2>/dev/null
+	echo "$line" >>/run/markers 2>/dev/null
+	[ -e /run/usb-ready ] && [ -c /dev/ttyGS0 ] && echo "$line" >/dev/ttyGS0 2>/dev/null
+}
+
+marker "POWEROFF-REQUEST from the kernel (orderly_poweroff: hardware protection or critical trip)"
+if [ -r /usr/lib/berlna/boot-watch ]; then
+	. /usr/lib/berlna/boot-watch
+	marker "POWEROFF-STATE $(therm_line)"
+fi
+if [ -e /run/usb-ready ] && [ -c /dev/ttyGS0 ]; then
+	{
+		echo "=== BERLNA kernel watch, last 40 lines before power-off ==="
+		tail -n 40 /run/kwatch 2>/dev/null
+	} >/dev/ttyGS0 2>/dev/null
+fi
+sleep 1
+exec /bin/busybox poweroff -f

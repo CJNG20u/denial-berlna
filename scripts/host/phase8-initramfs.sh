@@ -10,6 +10,11 @@
 #   /usr/bin/fetch-rootfs           verified RAM root transfer (Phase 7)
 #   /usr/lib/berlna/rootfs-step     PID-1 switch to the RAM root, berlna.rootfs=1 only
 #   one line in /init, after DIAG-SUMMARY, that sources rootfs-step
+#   /usr/lib/berlna/boot-watch      early kernel/thermal/display watch (tools/boot-watch)
+#   one line in /init, after pseudo-fs-mounted, that starts it
+#   /sbin/poweroff                  replaces the BusyBox link: records a kernel
+#                                   (orderly_poweroff) request, then powers off;
+#                                   any other caller gets BusyBox poweroff
 #   /lib/firmware/novatek/...       only if TOUCH_FIRMWARE_CPIO is given: the
 #                                   private archive from touch-firmware-pack.py,
 #                                   verified against its pinned digest
@@ -45,14 +50,22 @@ cmp -s "$r/init" "$REPO_ROOT/initramfs/init" || die "5H init differs from initra
 install -D -m 0755 "$work/berlna-kms-test" "$r/usr/bin/berlna-kms-test"
 install -D -m 0755 "$REPO_ROOT/tools/rootfs-transfer/fetch-rootfs" "$r/usr/bin/fetch-rootfs"
 install -D -m 0644 "$REPO_ROOT/tools/rootfs-transfer/rootfs-step" "$r/usr/lib/berlna/rootfs-step"
+install -D -m 0644 "$REPO_ROOT/tools/boot-watch/boot-watch" "$r/usr/lib/berlna/boot-watch"
+[[ $(readlink "$r/sbin/poweroff") == /bin/busybox ]] || die "5H /sbin/poweroff is not the BusyBox link"
+rm -- "$r/sbin/poweroff"
+install -m 0755 "$REPO_ROOT/tools/boot-watch/poweroff" "$r/sbin/poweroff"
 anchor='[ "${nerr:-0}" -gt 0 ] && while read -r e; do marker "  error: $e"; done < /run/diag-errors'
 hook='[ -r /usr/lib/berlna/rootfs-step ] && . /usr/lib/berlna/rootfs-step'
+wanchor='marker "pseudo-fs-mounted"'
+whook='[ -r /usr/lib/berlna/boot-watch ] && . /usr/lib/berlna/boot-watch && boot_watch_start'
 [[ $(grep -cxF "$anchor" "$r/init") == 1 ]] || die "init anchor not found exactly once"
-python3 -I - "$r/init" "$anchor" "$hook" <<'PY'
+[[ $(grep -cxF "$wanchor" "$r/init") == 1 ]] || die "init watch anchor not found exactly once"
+python3 -I - "$r/init" "$anchor" "$hook" "$wanchor" "$whook" <<'PY'
 import sys
-path, anchor, hook = sys.argv[1:]
+path, anchor, hook, wanchor, whook = sys.argv[1:]
 s = open(path).read()
 s = s.replace(anchor + "\n", anchor + "\n" + hook + "\n", 1)
+s = s.replace(wanchor + "\n", wanchor + "\n" + whook + "\n", 1)
 open(path, "w").write(s)
 PY
 if [[ -n $fw ]]; then
@@ -66,7 +79,8 @@ python3 -I "$REPO_ROOT/tools/rootfs-transfer/mkcpio.py" "$r" "$out/initramfs-ber
 	echo "base_5h_sha256=1caeab919bd4fde5cffcf1b70df8287408938ab02ab6d4ea5ff6f7845b1da1ef"
 	echo "repo_head=$(git -C "$REPO_ROOT" rev-parse HEAD)"
 	echo "touch_firmware=$([[ -n $fw ]] && echo included || echo absent)"
-	(cd "$r" && sha256sum usr/bin/berlna-kms-test usr/bin/fetch-rootfs usr/lib/berlna/rootfs-step init)
+	(cd "$r" && sha256sum usr/bin/berlna-kms-test usr/bin/fetch-rootfs usr/lib/berlna/rootfs-step \
+		usr/lib/berlna/boot-watch sbin/poweroff init)
 } >"$out/MANIFEST"
 (cd "$out" && sha256sum initramfs-berlna-phase8.cpio.gz MANIFEST >SHA256SUMS)
 chmod -R go-rwx "$out"

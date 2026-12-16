@@ -1,0 +1,104 @@
+# Phase 8 early boot watch. Sourced by /init (after pseudo-fs-mounted) and by
+# /sbin/poweroff. HOST-REVIEWED diagnostic only: it reads /dev/kmsg, sysfs and
+# debugfs and writes to /run (RAM), /dev/kmsg and the ACM tty. It never writes
+# storage, never changes a regulator, clock, thermal or display setting, and
+# never powers off or reboots.
+#
+# Why (reports/phase-8-seventh-boot.md): the seventh boot reset 6.2 s after
+# the kernel started. Kernel messages never reached the ACM log, and a
+# power-off loses pstore. This records, while the USB link is still alive:
+#   /run/kwatch  every kernel record at warning level or above, plus thermal,
+#                ADC, regulator, DRM/MSM/DSI, panel, SMMU and power records
+#                (with their kernel timestamps), forwarded to the ACM once the
+#                host has enumerated it, including what happened before;
+#   THERM        every thermal zone and cooling state, each second for 60 s,
+#                then every 10 s (markers: kmsg, panel console and ACM);
+#   WATCH        refgen state and users, bound MSM/simpledrm/refgen devices,
+#                DRM connectors, framebuffers and deferred devices at
+#                0, 3, 10, 30 and 60 s.
+# Expects marker() from the caller.
+
+therm_line() {
+	s=""
+	for z in /sys/class/thermal/thermal_zone*; do
+		[ -r "$z/type" ] || continue
+		t=$(cat "$z/temp" 2>/dev/null) || t=ERR
+		s="$s $(cat "$z/type")=${t:-ERR}"
+	done
+	c=""
+	for d in /sys/class/thermal/cooling_device*; do
+		[ -r "$d/cur_state" ] && c="$c$(cat "$d/cur_state"),"
+	done
+	echo "up=$(cut -d' ' -f1 /proc/uptime)${s:- no-zones} cdev=${c%,}"
+}
+
+watch_state() {
+	for r in /sys/class/regulator/regulator.*; do
+		[ "$(cat "$r/name" 2>/dev/null)" = refgen ] || continue
+		marker "WATCH $1 refgen state=$(cat "$r/state" 2>/dev/null) users=$(cat "$r/num_users" 2>/dev/null)"
+	done
+	b=""
+	for d in /sys/bus/platform/drivers/msm* /sys/bus/platform/drivers/simple-framebuffer \
+		/sys/bus/platform/drivers/qcom-refgen-regulator; do
+		[ -d "$d" ] && b="$b ${d##*/}=$(ls "$d" | grep -c '\.')"
+	done
+	marker "WATCH $1 bound${b:- none}"
+	marker "WATCH $1 drm $(ls /sys/class/drm 2>/dev/null | tr '\n' ' ')fb $(tr '\n' ' ' </proc/fb 2>/dev/null)"
+	dfr=$(cat /sys/kernel/debug/devices_deferred 2>/dev/null)
+	marker "WATCH $1 deferred $(printf '%s\n' "$dfr" | grep -c .): $(printf '%s\n' "$dfr" | cut -d' ' -f1 | head -n 6 | tr '\n' ' ')"
+}
+
+# Kernel records, deduplicated by sequence number across cat restarts (an
+# overwritten record ends a /dev/kmsg read with EPIPE).
+kwatch_filter() {
+	awk -v out=/run/kwatch 'BEGIN { last = -1 }
+	/^ / { next }
+	{
+		semi = index($0, ";"); if (!semi) next
+		split(substr($0, 1, semi - 1), h, ",")
+		msg = substr($0, semi + 1); lvl = h[1] % 8; seq = h[2] + 0; us = h[3] + 0
+		if (seq <= last) next
+		last = seq
+		if (msg ~ /BERLNA-DIAG:/) next
+		keep = (lvl <= 4)
+		if (!keep && msg ~ /^(calling |initcall )/) next
+		if (!keep && msg ~ /[Tt]hermal|[Tt]emperature|HARDWARE PROTECTION|critical|adc|ADC|tm5|refgen|[Rr]egulator|msm|dpu|DPU|dsi|DSI|mdss|MDSS|drm|DRM|panel|tianma|smmu|SMMU|[Rr]eboot|[Pp]ower ?(down|off)|watchdog|timed out|ETIMEDOUT/) keep = 1
+		if (keep) {
+			printf "K[%5d.%06d] <%d> %s\n", int(us / 1000000), us % 1000000, lvl, msg >> out
+			fflush(out)
+		}
+	}'
+}
+
+kwatch_forward() {
+	sent=0
+	while :; do
+		if [ -e /run/usb-ready ] && [ -c /dev/ttyGS0 ]; then
+			n=$(wc -l </run/kwatch)
+			if [ "$n" -gt "$sent" ]; then
+				{
+					[ "$sent" = 0 ] && echo "=== BERLNA kernel watch (since boot) ==="
+					sed -n "$((sent + 1)),${n}p" /run/kwatch
+				} >/dev/ttyGS0 2>/dev/null && sent=$n
+			fi
+		fi
+		sleep 1
+	done
+}
+
+boot_watch_start() {
+	: >/run/kwatch
+	(while :; do cat /dev/kmsg 2>/dev/null; sleep 1; done | kwatch_filter) &
+	kwatch_forward &
+	(
+		watch_state t0
+		i=0
+		while :; do
+			marker "THERM $(therm_line)"
+			i=$((i + 1))
+			case $i in 3 | 10 | 30 | 60) watch_state "t$i" ;; esac
+			if [ $i -lt 60 ]; then sleep 1; else sleep 10; fi
+		done
+	) &
+	marker "WATCH-START kernel watch, THERM 1 s for 60 s then 10 s, state at 0/3/10/30/60 s"
+}

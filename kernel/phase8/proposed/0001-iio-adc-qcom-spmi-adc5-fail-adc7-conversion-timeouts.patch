@@ -1,0 +1,69 @@
+From: denial-berlna Phase 8 <noreply@invalid>
+Subject: [PATCH] iio: adc: qcom-spmi-adc5: fail PMIC7 conversions that time out
+
+PROPOSED, NOT APPLIED. No build script uses this file. It needs review and
+a justified rebuild before it can change any pinned kernel.
+
+adc7_do_conversion() ignores the result of wait_for_completion_timeout()
+with a 10 ms limit and checks only the fault bit. A conversion that is late
+(the PMIC7 ADC is shared through the PMIC arbiter) therefore returns the
+stale or reset value of the result registers instead of an error. For a
+100 kohm thermistor, code 0 maps to the hottest adcmap7_100k entry
+(130048, about 127 C x 1024), above any critical trip.
+
+Match the downstream Qualcomm driver for this SoC (LineageOS
+android_kernel_motorola_sm7325 78ec2cb0, drivers/iio/adc/qcom-spmi-adc5.c
+adc7_do_conversion): wait up to 501 ms, return -ETIMEDOUT on timeout and
+-EIO when EOC is not set. The thermal core then keeps the zone's previous
+temperature and logs the failed read; valid readings trip exactly as before.
+
+Base: denialwm/linux-perpetua 0c4e7e76fc3d54fdea38b6994f89443a24aa73b8.
+Checked: git apply --check. Not compiled, not run.
+
+--- a/drivers/iio/adc/qcom-spmi-adc5.c
++++ b/drivers/iio/adc/qcom-spmi-adc5.c
+@@ -86,7 +86,12 @@
+ /* For PMIC7 */
+ #define ADC_APP_SID				0x40
+ #define ADC_APP_SID_MASK			GENMASK(3, 0)
+-#define ADC7_CONV_TIMEOUT			msecs_to_jiffies(10)
++/*
++ * PMIC7 conversions go through the PMIC arbiter and can wait behind other
++ * requesters: 15 ms is typical and 500 ms the worst case (Qualcomm's
++ * downstream driver for this SoC waits 501 ms).
++ */
++#define ADC7_CONV_TIMEOUT			msecs_to_jiffies(501)
+ 
+ enum adc5_cal_method {
+ 	ADC5_NO_CAL = 0,
+@@ -368,7 +373,16 @@
+ 	}
+ 
+ 	/* No support for polling mode at present */
+-	wait_for_completion_timeout(&adc->complete, ADC7_CONV_TIMEOUT);
++	if (!wait_for_completion_timeout(&adc->complete, ADC7_CONV_TIMEOUT)) {
++		/*
++		 * Without an end of conversion the result registers hold a
++		 * stale or reset value. For a thermistor, code 0 reads as the
++		 * hottest table entry and can trip a critical thermal zone.
++		 */
++		dev_err(adc->dev, "channel %#x conversion timed out\n", prop->channel);
++		ret = -ETIMEDOUT;
++		goto unlock;
++	}
+ 
+ 	ret = adc5_read(adc, ADC5_USR_STATUS1, &status, 1);
+ 	if (ret)
+@@ -379,6 +393,12 @@
+ 		ret = -EIO;
+ 		goto unlock;
+ 	}
++
++	if (!(status & ADC5_USR_STATUS1_EOC)) {
++		dev_err(adc->dev, "channel %#x EOC not set, status %#x\n", prop->channel, status);
++		ret = -EIO;
++		goto unlock;
++	}
+ 
+ 	ret = adc5_read_voltage_data(adc, data_volt);
+ 
