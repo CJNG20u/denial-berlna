@@ -58,6 +58,11 @@ adsp=${PHASE8_ADSP:-0}
 glink=${PHASE8_GLINK:-0}
 [[ $glink == 0 || $glink == 1 ]] || die "PHASE8_GLINK must be 0 or 1"
 (( !glink || adsp )) || die "GLINK requires PHASE8_ADSP=1"
+# PHASE8_TOUCHDIAG=1: P8-T1, G1 plus the NT36675 download diagnostics (boot #14
+# touch finding, 0006). Kernel Image only: DTBs, config and initramfs stay G1's.
+touchdiag=${PHASE8_TOUCHDIAG:-0}
+[[ $touchdiag == 0 || $touchdiag == 1 ]] || die "PHASE8_TOUCHDIAG must be 0 or 1"
+(( !touchdiag || glink )) || die "TOUCHDIAG requires PHASE8_GLINK=1"
 variant= thermal_syms= thermal_note=
 if ((thermal)); then
 	variant=-thermal thermal_syms="adc5_driver adc_tm5_driver qcom_refgen_driver"
@@ -78,6 +83,10 @@ fi
 if ((glink)); then
 	variant=-thermal-glink
 	thermal_note=", PMK8350 ADC7 and ADC-TM5, refgen regulator, early GPIO2 and ADC snapshots, read-only GPIO2 watch, stock ADSP (upstream auto-boot), PMIC GLINK battery manager and charge-current cooling"
+fi
+if ((touchdiag)); then
+	variant=-thermal-glink-touchdiag
+	thermal_note+=", NT36675 SRAM readback and download attempt schedule, SPI mode log"
 fi
 if [[ ${PHASE8_GATE_ONLY:-0} == 1 ]]; then
 	echo "variant=${variant:-display}"
@@ -290,6 +299,9 @@ cp bootloader/include/berlna_diag.h bootloader/include/berlna_fb.h "$src/include
 for p in "$d6d"/0001-*.patch "$d6e"/0001-*.patch "$d6e1"/0002-*.patch; do
 	patch -s --batch --fuzz=0 -d "$src" -p1 <"$p" || die "$p does not apply"
 done
+if ((touchdiag)); then
+	patch -s --batch --fuzz=0 -d "$src" -p1 <"$d/0006-berlna-nt36675-touch-diag.patch" || die "touch diagnostics patch"
+fi
 # Thermal variant only: ADC7 conversions that time out fail instead of
 # returning stale data (seventh-boot finding; tests/check-phase8-thermal.sh ADC7).
 if ((thermal)); then
@@ -465,6 +477,13 @@ if ((glink)); then
 		grep -qE " [tTdDbBrR] $sym$" "$map" || die "missing built-in $sym"
 	done
 fi
+for msg in "BERLNA-TOUCH verify part=" "BERLNA-SPI mode="; do
+	if grep -qaF "$msg" "$obj/arch/arm64/boot/Image"; then
+		((touchdiag)) || die "touch diagnostics leaked into another variant"
+	else
+		((!touchdiag)) || die "missing touch diagnostic: $msg"
+	fi
+done
 if grep -qaF "BERLNA-ADC gpio2 verified" "$obj/arch/arm64/boot/Image"; then
 	((gpio)) || die "GPIO correction leaked into another variant"
 else
