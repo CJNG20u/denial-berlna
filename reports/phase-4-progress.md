@@ -546,3 +546,18 @@ Host-only changes:
 No kernel rebuild, no pin change, no limit change and no further device
 operation. The P8-1T image must not be booted again. The next trial is a
 reviewed P8-1T-W diagnostic variant.
+
+### P8-1T revision 2 candidate
+
+**Verified** [candidate](phase-8-p8-1t-r2-candidate.md): `PHASE8_THERMAL=1
+tests/check-phase8.sh` at clean 770dbdd passed (run
+`20261216T031952Z-770dbdde7263-thermal`). Image `4726e4fc…`, masked
+`ab299ec5…`. The config is identical to the seventh boot; the only change is
+the ADC7 patch. Initramfs r4 is `0d7dc285…` and rebuilds byte-for-byte. The
+ADC7 host test shows patched equal to stock in six cases. Thermal,
+initramfs and variant tests passed, and `validate` passed twice. Derived
+digests: kernel.gz `0932fb82…`, payload.itb `12a6a602…`; payload.dtb
+unchanged. The seventh-boot package is preserved aside. Host evidence shows
+no static MSM binding blocker; runtime takeover risks remain. Independent
+review (not Claude Code), owner signature, package and boot approval are
+open. No signing, packaging or device access.

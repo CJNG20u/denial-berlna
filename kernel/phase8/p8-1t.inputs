@@ -1,16 +1,21 @@
 # P8-1T (native display plus the Phase 8 thermal layer, packet §9, and the DSI
 # refgen regulator built in, packet §10 (sixth-boot finding); no touch,
-# no RAM root): the exact bytes for review. Unchanged initramfs and U-Boot.
-# DTB adds the refgen hold. P8_VARIANT=p8-1t selects these pins in both modes.
+# no RAM root): the exact bytes for review. Revision 2 after the seventh boot
+# (reports/phase-8-seventh-boot.md): kernel with the ADC7 conversion-timeout
+# fix (kernel/phase8/0001-*.patch), initramfs r4 with the boot watch and the
+# /sbin/poweroff recorder. DTB, U-Boot, control DTB, ABL FDT and cmdline are
+# unchanged. P8_VARIANT=p8-1t selects these pins in both modes.
 # Paths are relative to $OUT_DIR. scripts/host/phase8-package.sh refuses any
 # input whose SHA-256 differs. Changing a line here invalidates any review.
-# Kernel reused from 60a2584, DTB rebuilt with the hold. A kernel rebuild differs only
-# in the kernel GNU build-ID; compare with scripts/host/image-buildid-digest.py:
-# masked digest 922fb67fdb19f47079994387a4d745310966f40eadb9387a821e5d22a9f50164
-image   phase8-runs/RUN/UNREVIEWED-Image              353ed2148a22c1beb1d41fd03d6a6903b223da619d61dab38c0ee24182ec35b8
+# Kernel and DTB: PHASE8_THERMAL=1 tests/check-phase8.sh at 770dbdd, run
+# 20261216T031952Z-770dbdde7263-thermal. A rebuild differs only in the kernel
+# GNU build-ID; compare with scripts/host/image-buildid-digest.py:
+# masked digest ab299ec562ebb25d5f4b7551f0358dc9de05e6f15559fa2d00418583d0913e36
+image   phase8-runs/RUN/UNREVIEWED-Image              4726e4fcab9068f3af88403135718da13a1f0172bf06de3aa0fa04bbec350c1c
 dtb     phase8-runs/RUN/UNREVIEWED-display-thermal.dtb daf2c522500bdf55ca864ba936b8ac84147dafca975e7df074a862b917a144ab
-# scripts/host/phase8-initramfs.sh OUTDIR (no touch firmware); r3 at f9d3021 (late-flip fix)
-initrd  phase8-initramfs/display-r3/initramfs-berlna-phase8.cpio.gz  490e072cda3184b7f05eb4a5b55d822be09e3269a2379bcdb749b41a7b081546
+# scripts/host/phase8-initramfs.sh OUTDIR (no touch firmware); r4 at 770dbdd
+# (boot watch, /sbin/poweroff recorder; reproducible byte-for-byte)
+initrd  phase8-initramfs/display-r4/initramfs-berlna-phase8.cpio.gz  0d7dc285f9d9a847479ec6e95a3dcf8f942bf5380d9cac573e0ef980635ea2c7
 # Unchanged from the fifth (5H) boot: diagnostic U-Boot, its config and control DTB.
 uboot   preserved-phase5h/artifacts/u-boot-berlna-diag.bin       0f403ed2de8b83d6adf1be7326aaf87013fa856df230abe8feba242ff9ae2620
 ubootcf preserved-phase5h/artifacts/config-u-boot-berlna-diag   cd47e17189a4f63961bf268543a3090346f9a6ed5ab5b4501460f7bb467e41fc
@@ -20,5 +25,5 @@ ablfdt  device-backup/images/live-abl-fdt.dtb                  e7a1b57422e68b2ce
 # Derived outputs of `phase8-package.sh validate RUN`, enforced there and by the
 # signed review record in `package` (P8-1 review: derived digests were not enforced).
 derived payload.dtb  f2e26acee3f6beb49e32963ffec46a61c17bb873bc5cceb67772be13f732a048
-derived kernel.gz    1d1b9f45a042e835ede203215ad5b6c62e4c69030c4ffc617276bd2f57bca6f9
-derived payload.itb  f6712e5efd0fba5a913d704e7d20afc033e3176a7eac453b6914e169ee77bc65
+derived kernel.gz    0932fb8241712c4098583fa99252ef8e8565bd447b482a6334276996fcc7ad5c
+derived payload.itb  12a6a6020bd2bf965109fab051a7f373af4d67fa6b828a08a4ad646be347fc57

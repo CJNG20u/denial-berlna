@@ -421,3 +421,11 @@ tests. The kernel Image and config are reused byte-for-byte.
 - Check the draft's digests against the revised run and validation output (§10).
 
 Then follow [the seventh-boot procedure](../docs/phase-8-p8-1t-seventh-boot.md).
+
+## 12. P8-1T revision 2 (after the seventh boot)
+
+[Candidate report](phase-8-p8-1t-r2-candidate.md). The kernel has the ADC7
+conversion-timeout fix (patched equals stock Lineage in six host cases).
+Initramfs r4 adds the boot watch and the `/sbin/poweroff` recorder. DTB,
+cmdline, U-Boot and every trip limit are unchanged. `kernel/phase8/p8-1t.inputs`
+is repinned. Independent review is open; the author is Claude Code.

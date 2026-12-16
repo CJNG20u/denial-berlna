@@ -165,6 +165,10 @@ unchanged. Built artifacts: none outside temporary test directories.
 
 ## 5. Next step (owner decision; nothing authorized)
 
+**Update:** a combined candidate exists, with the watch and the ADC7 fix in one
+boot: [P8-1T revision 2](phase-8-p8-1t-r2-candidate.md). Steps 1 and 3
+below are merged into it.
+
 1. Build initramfs r4 with the watch (`scripts/host/phase8-initramfs.sh`),
    pin a P8-1T-W variant with the **same** P8-1T kernel and DTB, and have it
    independently reviewed and signed.

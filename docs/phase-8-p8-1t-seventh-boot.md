@@ -1,5 +1,9 @@
 # P8-1T · Seventh physical boot: packaging and procedure
 
+**Next candidate:** [P8-1T revision 2](../reports/phase-8-p8-1t-r2-candidate.md),
+unreviewed. It uses this procedure with the revision 2 U-Boot hashes given
+there. The hashes in §2 and §3 below are the seventh boot's.
+
 **Status: BOOTED ONCE 2026-12-16, FAILED. Do not boot this image again.**
 Image `a220b2d0391824b6da961648f10cf13155d37207e4dd2e43d8b9d8ffcce3947b`
 reached `SHELL-READY`, then the phone reset 6.25 s after the kernel started,
