@@ -408,3 +408,13 @@ initramfs and FIT were repinned, and `validate` passed. See
 [packet §8](phase-8-review-packet.md). Recovery readiness stays NO-GO. No
 approval record, packaging or device operation. CI skip requested, no CI
 result claimed.
+
+## P8-1 author re-check of packet §8 · not independent
+
+At `f9892f8` Claude Code reproduced all four §8 steps: tests, the initramfs
+rebuild (`490e072c…`), and `validate` (rc 0). See the
+[author re-check](phase-8-p8-1-author-recheck.md). **No approval record was
+issued.** The author cannot review its own fixes, and the owner must sign
+the record. Independent review by Codex is still required. Recovery and
+thermal gates remain open. No packaging or device operation. CI skip
+requested.
