@@ -748,3 +748,12 @@ of the installed 17-8-2, copied read-only by the owner
 Next: independent Codex review. Then recovery §7, owner signature,
 packaging, operation review and fresh approval. None of these is done.
 Physical and graphical NO-GO.
+
+## 2026-12-16 · Independent P8-1T-ADSP r1 review
+
+**Verified** at d3d5f10 / 59197a0. [Independent review](phase-8-p8-1t-adsp-independent-review.md)
+records NO-GO for packaging, temporary boot, manual start and graphics.
+Host hashes and selected regressions passed. Kernel-derived fixtures exposed
+the adsp name mismatch and false positive log cases. Startup ordering,
+variant test coverage and recovery remain open. Draft untouched. No CI,
+signing, packaging, boot or device access.
