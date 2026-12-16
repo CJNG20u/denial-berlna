@@ -29,7 +29,7 @@ the GPI config's CS-to-clock delay is 0 here as in the stock berlna node.
 No register is written that the stock or 6E.1 path does not write; reads are
 SRAM reads in bootloader state, like the stock NVT_DUMP_PARTITION.
 --- a/drivers/input/touchscreen/nt36536/nt36xxx_fw_update.c	2026-12-16 14:54:56.223630804 -0500
-+++ b/drivers/input/touchscreen/nt36536/nt36xxx_fw_update.c	2026-12-16 14:58:08.994160270 -0500
++++ b/drivers/input/touchscreen/nt36536/nt36xxx_fw_update.c	2026-12-16 15:00:03.287494284 -0500
 @@ -419,6 +419,44 @@
  return:
  	Executive outcomes. 0---succeed. else---fail.
@@ -95,24 +95,24 @@ SRAM reads in bootloader state, like the stock NVT_DUMP_PARTITION.
  
  		//---set xdata index to start address of SRAM---
  		ret = nvt_set_page(SRAM_addr);
-@@ -724,6 +762,73 @@
+@@ -724,6 +762,69 @@
  	CTP_SPI_WRITE(ts->client, buf, 2);
  }
  
 +/*
 + * Read every partition back from SRAM (MCU still held by the bootloader
 + * reset) and compare it with the image. Returns the number of differing
-+ * bytes, or a negative error. Logs the first mismatch per partition.
++ * bytes, or a negative error. Logs the first mismatch per partition. It
++ * reuses ts->fwbuf: the writes are done, and this runs in the same
++ * download context, so no allocation is needed.
 + */
 +static int32_t nvt_berlna_verify_sram(const u8 *fwdata, size_t fwsize)
 +{
 +	uint32_t list, SRAM_addr, BIN_addr, size, len, off, j;
 +	int32_t total = 0, ret;
-+	u8 *buf;
++	u8 *buf = ts->fwbuf;
 +
-+	buf = kmalloc(NVT_BERLNA_RB_LEN + 1, GFP_KERNEL);
-+	if (!buf)
-+		return -ENOMEM;
++	BUILD_BUG_ON(NVT_BERLNA_RB_LEN + 1 + DUMMY_BYTES > NVT_READ_LEN);
 +
 +	for (list = 0; list < partition; list++) {
 +		int32_t bad = 0;
@@ -129,10 +129,8 @@ SRAM reads in bootloader state, like the stock NVT_DUMP_PARTITION.
 +			break;
 +		}
 +		for (off = 0; off < size; off += len) {
-+			if (!nvt_download_allowed()) {
-+				kfree(buf);
++			if (!nvt_download_allowed())
 +				return -ECANCELED;
-+			}
 +			len = min_t(uint32_t, size - off, NVT_BERLNA_RB_LEN);
 +			ret = nvt_set_page(SRAM_addr + off);
 +			if (ret)
@@ -158,10 +156,8 @@ SRAM reads in bootloader state, like the stock NVT_DUMP_PARTITION.
 +			list, SRAM_addr, size, bad, first);
 +		total += bad;
 +	}
-+	kfree(buf);
 +	return total;
 +io:
-+	kfree(buf);
 +	pr_info("BERLNA-TOUCH verify io-error=%d\n", ret);
 +	return ret;
 +}
@@ -169,7 +165,7 @@ SRAM reads in bootloader state, like the stock NVT_DUMP_PARTITION.
  static int32_t nvt_download_firmware_hw_crc(void)
  {
  	uint8_t retry = 0;
-@@ -735,6 +840,8 @@
+@@ -735,6 +836,8 @@
  		if (!nvt_download_allowed())
  			return -ECANCELED;
  
@@ -178,7 +174,7 @@ SRAM reads in bootloader state, like the stock NVT_DUMP_PARTITION.
  		/* bootloader reset to reset MCU */
  		nvt_bootloader_reset();
  
-@@ -766,6 +873,11 @@
+@@ -766,6 +869,11 @@
  			}
  		}
  
@@ -190,7 +186,7 @@ SRAM reads in bootloader state, like the stock NVT_DUMP_PARTITION.
  		if (ts->mmap->BLD_CRC_EN_ADDR) {
  			/* set ilm & dlm reg bank, then have the bootloader check them */
  			nvt_set_bld_hw_crc();
-@@ -783,16 +895,18 @@
+@@ -783,16 +891,18 @@
  		ret = nvt_check_fw_reset_state(RESET_STATE_INIT);
  		if (ret) {
  			NVT_ERR("nvt_check_fw_reset_state failed. (%d)\n", ret);
