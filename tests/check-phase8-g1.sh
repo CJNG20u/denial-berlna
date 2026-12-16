@@ -24,7 +24,7 @@ patch -s --batch --fuzz=0 "$work/session-guard-g1" <tools/g1/session-guard-g1.pa
 bash -n "$work/session-guard-g1"
 # Read-only: no write to sysfs, debugfs, SPMI or a regulator from the library.
 ! grep -nE '>[[:space:]]*/sys|>[[:space:]]*/proc|echo .* > */(sys|dev)|devmem|spmi' tools/g1/g1-admission
-grep -qx "g1_valid_gpio2='type=10 subtype=11 mode=00 pull=05 enable=80'" tools/g1/g1-admission
+grep -qx "g1_valid_gpio2='type=10 subtype=11 mode=00 pull=04 enable=00'" tools/g1/g1-admission
 echo "PASS static: library, interlock, patched rootfs step and guard parse; library is read-only"
 
 # --- 2. Admission library on fixtures -------------------------------------
@@ -57,7 +57,7 @@ K[    0.342400] <6> qcom-spmi-adc5 c440000.spmi:pmic@0:adc@3100: BERLNA-ADC post
 K[    3.100000] <6> remoteproc remoteproc0: powering up adsp
 K[    3.200000] <6> remoteproc remoteproc0: Booting fw image qcom/sm7325/motorola/berlna/adsp.mdt, size 1234
 K[    4.500000] <6> remoteproc remoteproc0: remote processor adsp is now up
-K[    6.010000] <6> qcom-spmi-adc5 c440000.spmi:pmic@0:adc@3100: BERLNA-ADC gpio2 changed type=10 subtype=11 mode=00 pull=05 enable=80 raw=3197
+K[    6.010000] <6> qcom-spmi-adc5 c440000.spmi:pmic@0:adc@3100: BERLNA-ADC gpio2 changed type=10 subtype=11 mode=00 pull=04 enable=00 raw=3197
 K[    7.010000] <6> qcom-spmi-adc5 c440000.spmi:pmic@0:adc@3100: BERLNA-ADC gpio2 after-change raw=7150
 K[    8.010000] <6> qcom-spmi-adc5 c440000.spmi:pmic@0:adc@3100: BERLNA-ADC gpio2 after-change raw=7200
 EOF
@@ -113,8 +113,21 @@ mk() { sed -i "$1" "$work/f/run/markers"; }
 run good 0 ':'
 run since-value 0 ':'
 setup; [[ $(sh -c ". '$lib'; g1_chgskin_since") == 9.010000 ]] || { echo "FAIL since"; exit 1; }; ok
+# The first G1 boot (2026-12-16), as reported: ADSP up, then GPIO2 disabled.
+setup; kw '/remoteproc\|gpio2 changed\|after-change/d'
+cat >>"$work/f/run/kwatch" <<'EOF2'
+K[    0.721810] <6> remoteproc remoteproc0: remote processor adsp is now up
+K[    0.958867] <6> qcom-spmi-adc5 c440000.spmi:pmic@0:adc@3100: BERLNA-ADC gpio2 changed type=10 subtype=11 mode=00 pull=04 enable=00 raw=6940
+K[    0.996535] <6> qcom-spmi-adc5 c440000.spmi:pmic@0:adc@3100: BERLNA-ADC gpio2 after-change raw=6938
+K[    1.501229] <6> qcom-spmi-adc5 c440000.spmi:pmic@0:adc@3100: BERLNA-ADC gpio2 after-change raw=6914
+EOF2
+[[ $(sh -c ". '$lib'; g1_chgskin_since") == 3.958867 ]] || { echo "FAIL G1 boot evidence"; exit 1; }; ok
 run no-change 1 'kw "/gpio2 changed/d"'
-run change-wrong-pull 1 'kw "s/changed type=10 subtype=11 mode=00 pull=05/changed type=10 subtype=11 mode=00 pull=04/"'
+run change-predicted 1 'kw "s/pull=04 enable=00 raw=/pull=05 enable=80 raw=/"'
+run change-still-enabled 1 'kw "s/pull=04 enable=00 raw=/pull=04 enable=80 raw=/"'
+run change-wrong-pull 1 'kw "s/pull=04 enable=00 raw=/pull=05 enable=00 raw=/"'
+run change-wrong-enable 1 'kw "s/pull=04 enable=00 raw=/pull=04 enable=01 raw=/"'
+run change-wrong-subtype 1 'kw "s/changed type=10 subtype=11/changed type=10 subtype=10/"'
 run change-wrong-mode 1 'kw "s/changed type=10 subtype=11 mode=00/changed type=10 subtype=11 mode=01/"'
 run change-before-up 1 'kw "s/K\[    6.010000\]/K[    4.000000]/; /is now up/d"; echo "K[    5.000000] <6> remoteproc remoteproc0: remote processor adsp is now up" >>"$work/f/run/kwatch"'
 run no-up 1 'kw "/is now up/d"'

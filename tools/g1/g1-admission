@@ -5,7 +5,10 @@
 # chg-skin (PM7325B GPIO2, ADC 0x34b) reads about 59000 while GPIO2 keeps the
 # post-ABL 10 uA pull-down (ninth and tenth boots). It counts only once the
 # read-only 0004 watch has seen GPIO2 change, after the single ADSP start, to
-# the stock static configuration, with both following raw codes plausible.
+# the configuration the ADSP set on the first G1 boot, with both following raw
+# codes plausible. That boot read enable=00: EN_CTL bit 7 (master enable)
+# clear, the peripheral disabled, which the PMIC GPIO pinctrl driver treats as
+# bias-high-impedance. The pull=04 bits then no longer drive the pin.
 # THERM rows from up to 3 s after that change are exempt for chg-skin only;
 # the kernel's 60000 critical trip and every other zone are never exempt.
 # Without that evidence, chg-skin never counts and admission is refused.
@@ -14,7 +17,7 @@
 # power_supply thermal zone). It reads ERR until the charger service answers;
 # after its first valid reading it must stay valid.
 
-g1_valid_gpio2='type=10 subtype=11 mode=00 pull=05 enable=80'
+g1_valid_gpio2='type=10 subtype=11 mode=00 pull=04 enable=00'
 
 # Prints the uptime from which chg-skin rows count; fails without evidence.
 g1_chgskin_since() {

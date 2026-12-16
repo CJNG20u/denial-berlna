@@ -814,3 +814,33 @@ Whether the ADSP fixes GPIO2 remains an **Assumption**, tested by G1
 step 2. Next: independent review of G1, then the owner's signature,
 packaging and written approval of one boot. No signing, packaging, boot or
 device access.
+
+### 2026-12-16 · P8-G1 independent review
+
+**Verified** 73ede35 build log PASS and c2702fd local G1 tests and package
+validation PASS. [Packaging approved](phase-8-g1-review.md) for the pinned
+run. CI unverified. Owner signature and physical approvals pending.
+No image packaged or phone accessed. **Assumption** GPIO2 recovery and
+charger operation require live confirmation. Exact full restore remains NO-GO.
+
+## 2026-12-16 · First G1 boot; P8-G1 r2 admission (host only after the boot)
+
+**Owner report** of the first G1 boot: the ADSP came up at 0.72 s, PMIC GLINK and
+battmgr reported (chg-skin ≈32.8 °C, battery 27 °C), and the interlock
+printed `KMS-REFUSED`. GPIO2 changed to `pull=04 enable=00` (raw 6940/6938/6914),
+not the predicted `pull=05 enable=80`. The raw log stays private.
+
+**Verified (source)**: `enable=00` clears `EN_CTL` bit 7. The PMIC GPIO peripheral is
+disabled, which is high-Z (`bias-high-impedance`) in both Perpetua `0c4e7e76` and
+Motorola/Lineage `78ec2cb0` `pinctrl-spmi-gpio.c`.
+
+r2 changes only `g1_valid_gpio2` to the observed tuple. Fixtures now refuse the
+old prediction and the near misses, and accept this boot's exact lines. The
+other admission, ADC, thermal, battery, ADSP and guard rules are unchanged.
+Initramfs `display-glink-r2` `19827fbe` (reproduced 2×). Kernel, DTB, cmdline
+and run are r1's. `payload.itb` is `d7307d3b`. Repinned in `kernel/phase8/p8-g1.inputs`.
+Passing: `check-phase8-g1.sh` (with the r2 archive under BusyBox),
+`check-phase8-guard.sh`, `check-phase8-package-variant.sh`,
+`check-phase8-package-cmdline.sh`, and `P8_VARIANT=p8-g1 validate`. CI unverified.
+Next: r2 packaging sign-off, the owner's signature and written approval of one boot.
+Nothing was packaged and the phone was not accessed.

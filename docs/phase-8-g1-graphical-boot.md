@@ -55,9 +55,10 @@ mode, DisplayPort altmode and suspend.
 - **Admission** (`tools/g1/g1-admission`, read-only), used by the KMS
   interlock and the rootfs step:
   - **chg-skin counts** only after the 0004 watch sees GPIO2 change, after
-    exactly one `remote processor adsp is now up`, to the stock
-    `type=10 subtype=11 mode=00 pull=05 enable=80`, with both later raw codes
-    in 5511–11088. chg-skin rows within 3 s of that change are exempt; every
+    exactly one `remote processor adsp is now up`, to
+    `type=10 subtype=11 mode=00 pull=04 enable=00`, with both later raw codes
+    in 5511–11088. r2: this is the state the ADSP set on the first G1 boot
+    (§10). r1 required the predicted `pull=05 enable=80` and refused KMS. chg-skin rows within 3 s of that change are exempt; every
     other zone keeps the full-history rule.
   - **Battery.** `qcom-battmgr-bat` must report 10–40 °C and stay valid.
   - **Refusals.** Admission is refused on any ADSP crash, fatal, watchdog or
@@ -91,7 +92,7 @@ owner's own USB port. Nothing is written to the phone.
 | Step | Action (owner) | Success, measured | Abort if |
 |---|---|---|---|
 | 1 | `fastboot boot` the reviewed `UNSAFE-chainload-phase8-p8-g1` image | ACM within 60 s; `KERNEL-OK`; panel console | No ACM in 60 s |
-| 2 | Wait at most 120 s. On ACM: `grep -E 'is now up\|gpio2 changed\|gpio2 after' /run/kwatch; tail -3 /run/markers; cat /sys/class/power_supply/qcom-battmgr-bat/{status,capacity,temp}` | One `remote processor adsp is now up`. One `gpio2 changed … pull=05 enable=80` with 2 after-change codes in 5511–11088. chg-skin within 1–2 °C of sdm-skin/quiet within 10 s. Battery temperature 15–40 °C; status `Charging` or `Not charging`/`Full` | ACM lost and not back in 60 s; any crash or recovery line; chg-skin still ≈59000 at 120 s (**stop here: hypothesis false**, §7); battery ERR after 120 s |
+| 2 | Wait at most 120 s. On ACM: `grep -E 'is now up\|gpio2 changed\|gpio2 after' /run/kwatch; tail -3 /run/markers; cat /sys/class/power_supply/qcom-battmgr-bat/{status,capacity,temp}` | One `remote processor adsp is now up`. One `gpio2 changed … pull=04 enable=00` (r2) with 2 after-change codes in 5511–11088. chg-skin within 1–2 °C of sdm-skin/quiet within 10 s. Battery temperature 15–40 °C; status `Charging` or `Not charging`/`Full` | ACM lost and not back in 60 s; any crash or recovery line; chg-skin still ≈59000 at 120 s (**stop here: hypothesis false**, §7); battery ERR after 120 s |
 | 3 | `berlna-kms-test` (KMS-ONCE, 20 s, 300 frames) | `KMS-DONE`, visible pattern, console returns, ACM alive | Any `KMS-REFUSED`/`KMS-FAIL`; panel white or noisy |
 | 4 | On the host: `python3 -I tools/rootfs-transfer/serve.py "$OUT_DIR/phase8-rootfs/image" 172.16.42.2 8080` | `ROOTFS-FETCH`, `SHA-256 verified`, `ROOTFS-FIRMWARE`, `ROOTFS-GUARD`, `ROOTFS-SWITCH` | `ROOTFS-REFUSED`, `ROOTFS-FAIL` |
 | 5 | Use Denial for at most 10 minutes: open and close an app, show the keyboard | Home screen on the panel; touch works; `BERLNA-GUARD: t=…` every 10 s with all six zones; board zones below 43 °C (44032); battery below 42 °C | Any `BERLNA-GUARD: STOP`; noticeable heat; any PMIC alarm other than 37000 |
@@ -131,15 +132,15 @@ The hypothesis that the ADSP owns and fixes GPIO2 is then false.
   kernel critical trip and the charge-current trips, or keep searching for
   the GPIO2 owner. Neither is implemented here.
 
-## 8. Pins (clean build at 73ede35)
+## 8. Pins (clean build at 73ede35; initramfs r2)
 
 | Input | SHA-256 |
 |---|---|
 | Image (run `20261216T165156Z-73ede35455a5-thermal-glink`) | `494407449e4bde435a22ff95e3ad1d48b6b409807165ef32af4740ffcda1602f` (build-ID-masked `a65d1af8…`, equal to the trial build) |
 | DTB `display-touch-thermal-glink` | `056ce90f10ab01e1fd63c1656d106b9eae2871d4f7606c8a7c9c0b6588a5f1b3` |
-| initramfs `display-glink-r1` | `61689210a0eec71ca5df4c30dbf406188af2e922c90c4d20d090a2ea1a8a13af` (reproduced 3×) |
+| initramfs `display-glink-r2` | `19827fbe2a346a9dd8c829b1026bfa0e4dd1b6397700a9b6aa55b8e6bb34cd02` (reproduced 2×; only `g1-admission` differs from r1 `61689210…`, preserved) |
 | cmdline `p8-g1.cmdline` | `f9d8d8dbe088a91bcdb16e5dceacfa997cb68325ca9aa667f0a6bc629fb79680` |
-| payload.dtb / kernel.gz / payload.itb | `d37fd4ec…` / `8bb893f4…` / `a4fe57c9…` |
+| payload.dtb / kernel.gz / payload.itb | `d37fd4ec…` / `8bb893f4…` / `d7307d3b…` (r1 `a4fe57c9…`) |
 
 The other DTBs equal earlier runs (`display-touch-thermal` `8850d7b7…`).
 `P8_VARIANT=p8-g1 phase8-package.sh validate RUN` passes and writes nothing.
@@ -153,3 +154,42 @@ cross-named cmdline, and for another run.
 2. The owner signs the review record. Then
    `P8_VARIANT=p8-g1 scripts/host/phase8-package.sh package RUN RECORD`.
 3. The owner's written approval of one `fastboot boot` of that image, then §5.
+
+## 10. r2: GPIO2 state observed on the first G1 boot
+
+The owner's first G1 boot (2026-12-16, owner report; raw log private) brought
+up the ADSP, PMIC GLINK and battery reporting. chg-skin settled near 32.8 °C,
+battery 27 °C. The interlock printed `KMS-REFUSED`: GPIO2 did not reach the
+predicted signature.
+
+| Time (s) | Line |
+|---|---|
+| 0.721810 | `remote processor adsp is now up` |
+| 0.958867 | `gpio2 changed type=10 subtype=11 mode=00 pull=04 enable=00 raw=6940` |
+| 0.996535 | `gpio2 after-change raw=6938` |
+| 1.501229 | `gpio2 after-change raw=6914` |
+
+**Semantics, Verified (source).** `enable` is `EN_CTL` (0x46).
+`PMIC_GPIO_REG_MASTER_EN_SHIFT` is 7. With bit 7 clear, the GPIO peripheral is
+disabled. `pinctrl-spmi-gpio.c` treats that state as `bias-high-impedance`:
+`pmic_gpio_config_get` reports it only when `!pad->is_enabled`, and
+`pmic_gpio_config_set` sets `is_enabled = false` for it. The definitions match
+in Perpetua `0c4e7e76` and in the Motorola/Lineage `android_kernel_motorola_sm7325`
+`78ec2cb0`. The ADSP therefore turned the pad off rather than rewriting
+`DIG_PULL_CTL`, so the post-ABL `pull=04` bits remain but no longer drive the pin.
+The raw codes are consistent with this: they read about 6900–6940 against 3197 with
+the sink, inside the 5511–11088 band.
+
+**Change (r2).** Only `g1_valid_gpio2` in `tools/g1/g1-admission`. It now names
+the exact observed tuple. The predicted `pull=05 enable=80`, the unchanged
+`pull=04 enable=80`, and any other near miss are refused (fixtures in
+`tests/check-phase8-g1.sh`, plus this boot's four lines). Everything else is
+unchanged: the single-ADSP-up rule, crash/recovery refusal, watch-stop
+refusal, two after-change codes, ADC7 diagnostics, six-zone history, battery
+10–40 °C, live-zone checks, the session guard and the kernel trips. Kernel, DTB, cmdline and
+run are r1's. The r1 packaging review covers payload `a4fe57c9…`. r2
+(`d7307d3b…`) needs its own packaging sign-off and the owner's approval of
+one boot.
+
+Touch and GPU issues are deferred.
+
