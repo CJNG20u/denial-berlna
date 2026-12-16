@@ -1,0 +1,20 @@
+# P8-G1 candidate (first graphical boot), pending independent review.
+# PHASE8_THERMAL=1 PHASE8_ADC_DIAG=1 PHASE8_ADSP=1 PHASE8_GLINK=1 tests/check-phase8.sh at 73ede35
+# 20261216T165156Z-73ede35455a5-thermal-glink
+# masked digest a65d1af84a7b2babb2c1ffa02029d14b611ce9824238a723df2cb6074b381578 (equal to the dirty trial build)
+# scripts/host/phase8-adc-initramfs.sh OUT --glink 17-8-2 FW TOUCH_FW (reproduced twice).
+image   phase8-runs/RUN/UNREVIEWED-Image                    494407449e4bde435a22ff95e3ad1d48b6b409807165ef32af4740ffcda1602f
+dtb     phase8-runs/RUN/UNREVIEWED-display-touch-thermal-glink.dtb 056ce90f10ab01e1fd63c1656d106b9eae2871d4f7606c8a7c9c0b6588a5f1b3
+initrd  phase8-initramfs/display-glink-r1/initramfs-berlna-phase8.cpio.gz 61689210a0eec71ca5df4c30dbf406188af2e922c90c4d20d090a2ea1a8a13af
+# Unchanged from the fifth (5H) boot: diagnostic U-Boot, its config and control DTB.
+uboot   preserved-phase5h/artifacts/u-boot-berlna-diag.bin       0f403ed2de8b83d6adf1be7326aaf87013fa856df230abe8feba242ff9ae2620
+ubootcf preserved-phase5h/artifacts/config-u-boot-berlna-diag   cd47e17189a4f63961bf268543a3090346f9a6ed5ab5b4501460f7bb467e41fc
+control preserved-phase5h/artifacts/sm7325-motorola-berlna.dtb  7e63884287bac7f844252ec694c16ee94f22e2b4fc2160ef681ee6b30d615ac8
+# Private live ABL FDT (Phase 3.6 capture), for the placement contract only.
+ablfdt  device-backup/images/live-abl-fdt.dtb                  e7a1b57422e68b2cea6ee42980e2f565ed7ac8e52b85d4168c44e0a912db9f18
+# Command line: p8-1t-adsp.cmdline plus berlna.usbnet=1 berlna.rootfs=1 berlna.rootfs_wait=1800.
+cmdline p8-g1.cmdline f9d8d8dbe088a91bcdb16e5dceacfa997cb68325ca9aa667f0a6bc629fb79680
+# Derived outputs of `phase8-package.sh validate RUN`, enforced there and by the signed review record.
+derived payload.dtb d37fd4ec33edd1d3774c5012f874f0267955d4bd0bf9fc582e98bb0114f81d29
+derived kernel.gz 8bb893f45f7913fa4f0e23940a921bdc5476fd6ee26df0d282c3ba224feb82cf
+derived payload.itb a4fe57c9ef1272f94dcdaa945c9afd8465f28782b88ba7d1feb55bb20ea057e3

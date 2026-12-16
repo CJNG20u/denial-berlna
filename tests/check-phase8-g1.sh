@@ -29,6 +29,8 @@ echo "PASS static: library, interlock, patched rootfs step and guard parse; libr
 
 # --- 2. Admission library on fixtures -------------------------------------
 busybox=
+g1dir=${1:+$(realpath -e "$1")}
+set -- ${g1dir:+"$g1dir"}
 if [[ -n ${1:-} ]]; then
 	mkdir "$work/initrd"
 	(cd "$work/initrd" && zcat "$1/initramfs-berlna-phase8.cpio.gz" | cpio --quiet -id --no-absolute-filenames bin/busybox)

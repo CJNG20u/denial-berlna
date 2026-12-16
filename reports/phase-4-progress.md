@@ -784,3 +784,33 @@ Next: independent Codex review of r2. Recovery §7, owner signature,
 packaging, operation review and fresh approval are all still open.
 Physical, manual-start and graphical NO-GO. No CI, signing, packaging,
 boot or device access.
+
+## 2026-12-16 · Strategy change: P8-G1, first graphical candidate (host only)
+
+The owner redirected work from diagnostic-only revisions to practical
+bring-up. [P8-G1](../docs/phase-8-g1-graphical-boot.md) adopts the reference
+configuration of the mainline SM7325/QCM6490 ports (spacewar, dubai, FP5):
+- the stock ADSP with upstream PAS auto-boot and recovery;
+- `pmic-glink` with `qcom_battmgr` built in;
+- the stock berlna charge-current table as a cooling device on chg-skin.
+
+USB stays peripheral-only, which keeps the ACM console. The thermal trips
+are unchanged. The admission rule counts chg-skin only after GPIO2 reaches
+the stock configuration once the ADSP is up, and requires a valid battery
+temperature. P8-1T-ADSP r1/r2 are superseded and preserved.
+
+**Verified** at 73ede35, clean run `20261216T165156Z-73ede35455a5-thermal-glink`:
+- Image `49440744`, masked `a65d1af8`, equal to the dirty trial build;
+- G1 DTB `056ce90f`; the other DTBs are unchanged;
+- initramfs `display-glink-r1` `61689210`, reproduced three times;
+- cmdline `f9d8d8db`;
+- `payload.itb` `a4fe57c9`.
+
+Pins: `kernel/phase8/p8-g1.inputs`. The suites pass, including
+`check-phase8-g1.sh`, the packaging regressions and every earlier variant's
+validate.
+
+Whether the ADSP fixes GPIO2 remains an **Assumption**, tested by G1
+step 2. Next: independent review of G1, then the owner's signature,
+packaging and written approval of one boot. No signing, packaging, boot or
+device access.

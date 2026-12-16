@@ -140,12 +140,16 @@ diff <(dtc -q -I dtb -O dts "${path[dtb]}") <(dtc -q -I dtb -O dts "$w/payload.d
 [[ $(wc -l <"$w/dtb.diff") == 1 && $(cat "$w/dtb.diff") == '> 		bootargs = "'"${cmdline//\"/\\\"}"'";' ]] ||
 	{ cat "$w/dtb.diff"; die "the payload DTB differs from the reviewed DTB by more than bootargs"; }
 status() { fdtget -t s "$w/payload.dtb" "$1" status 2>/dev/null || echo okay; }
-for n in /soc@0/gpu@3d00000 /soc@0/ufshc@1d84000 /soc@0/efuse@784000 /soc@0/geniqup@ac0000/spi@a94000; do
+for n in /soc@0/gpu@3d00000 /soc@0/ufshc@1d84000 /soc@0/efuse@784000; do
 	[[ $(status "$n") == disabled ]] || die "payload DTB enables $n"
 done
+# Touch (SPI13) only for P8-G1, whose pinned cmdline only P8-G1 may name.
+spi13=disabled
+[[ $cmdfile == p8-g1.cmdline ]] && spi13=okay
+[[ $(status /soc@0/geniqup@ac0000/spi@a94000) == "$spi13" ]] || die "payload DTB: SPI13 is not $spi13"
 size=$(stat -c %s "$w/payload.dtb")
 ((size <= 2 * 1024 * 1024)) || die "payload DTB exceeds U-Boot's FDT buffer"
-echo "PASS payload DTB: reviewed DTB + bootargs only; GPU, UFS, eFuse, SPI13 disabled; framebuffer on"
+echo "PASS payload DTB: reviewed DTB + bootargs only; GPU, UFS, eFuse disabled; SPI13 $spi13; framebuffer on"
 
 # Kernel: deterministic gzip, round-trip, U-Boot extraction limits (as 5H).
 gzip -9 -n -c "${path[image]}" >"$w/kernel.gz"

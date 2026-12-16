@@ -131,7 +131,22 @@ The hypothesis that the ADSP owns and fixes GPIO2 is then false.
   kernel critical trip and the charge-current trips, or keep searching for
   the GPIO2 owner. Neither is implemented here.
 
-## 8. Shortest path from here
+## 8. Pins (clean build at 73ede35)
+
+| Input | SHA-256 |
+|---|---|
+| Image (run `20261216T165156Z-73ede35455a5-thermal-glink`) | `494407449e4bde435a22ff95e3ad1d48b6b409807165ef32af4740ffcda1602f` (build-ID-masked `a65d1af8…`, equal to the trial build) |
+| DTB `display-touch-thermal-glink` | `056ce90f10ab01e1fd63c1656d106b9eae2871d4f7606c8a7c9c0b6588a5f1b3` |
+| initramfs `display-glink-r1` | `61689210a0eec71ca5df4c30dbf406188af2e922c90c4d20d090a2ea1a8a13af` (reproduced 3×) |
+| cmdline `p8-g1.cmdline` | `f9d8d8dbe088a91bcdb16e5dceacfa997cb68325ca9aa667f0a6bc629fb79680` |
+| payload.dtb / kernel.gz / payload.itb | `d37fd4ec…` / `8bb893f4…` / `a4fe57c9…` |
+
+The other DTBs equal earlier runs (`display-touch-thermal` `8850d7b7…`).
+`P8_VARIANT=p8-g1 phase8-package.sh validate RUN` passes and writes nothing.
+It is refused for a G1 cmdline on a DTB without touch, for a tampered or
+cross-named cmdline, and for another run.
+
+## 9. Shortest path from here
 
 1. Independent review of this host candidate: the G1 pins
    (`kernel/phase8/p8-g1.inputs`), the run log, and `tests/check-phase8-g1.sh`.
