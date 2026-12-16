@@ -68,6 +68,23 @@ if [ -f gpio ]; then
 	reject 'no confirmation' cancel
 	mv baseline /run/kwatch
 fi
+if [ -f adsp ]; then
+	# P8-1T-ADSP is evidence-only: even a verified owner change with in-range
+	# later codes cannot admit KMS while the boot history holds hot rows.
+	cp /run/kwatch baseline
+	{
+		echo 'BERLNA-ADC gpio2 changed type=10 subtype=11 mode=00 pull=05 enable=80 raw=3197'
+		echo 'BERLNA-ADC gpio2 after-change raw=7150'
+		echo 'BERLNA-ADC gpio2 after-change raw=7200'
+	} | awk '{print "6," NR+100 ",200,-;" $0}' | kwatch_filter
+	cp /run/markers hot
+	sed -i '1s/31000/59170/' /run/markers
+	reject evidence
+	mv hot /run/markers
+	echo 'BERLNA-ADC gpio2 watch stopped rc=limit' >>/run/kwatch
+	reject evidence
+	mv baseline /run/kwatch
+fi
 cp /run/markers /run/good
 sed -i "s/up=[0-9.]* /up=999999.00 /" /run/markers
 reject evidence

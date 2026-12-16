@@ -20,7 +20,13 @@
 #       another pin file, in validate mode only: the gate's own tests, and
 #       kernel/phase8/p8-1t.inputs (P8-1T, thermal layer; packet §9).
 #
-#   P8_VARIANT=p8-1 (default), p8-1t, p8-1t-adc or p8-1t-gpio selects the pin file for both modes:
+#   Command line: kernel/phase8/p8-1.cmdline, unless the pin file has a line
+#       "cmdline NAME SHA256" naming kernel/phase8/NAME (pinned by the SHA-256
+#       of its newline-stripped text, the same value as the review record's
+#       "cmdline" key). P8-1T-ADSP must name p8-1t-adsp.cmdline, which may
+#       only append its two read-only diagnostic tokens to p8-1.cmdline.
+#
+#   P8_VARIANT=p8-1 (default), p8-1t, p8-1t-adc, p8-1t-gpio or p8-1t-adsp selects the pin file for both modes:
 #       kernel/phase8/p8-1.inputs or kernel/phase8/p8-1t.inputs (thermal layer
 #       and DSI refgen; packet sections 9 and 10). The package directory and image
 #       name carry the variant, so packaging P8-1T never touches the P8-1
@@ -45,22 +51,46 @@ mode=${1:-} run=${2:-}
 	die "usage: $0 validate RUN | package RUN REVIEW_RECORD"
 d="$REPO_ROOT/kernel/phase8"
 variant=${P8_VARIANT:-p8-1}
-[[ $variant == p8-1 || $variant == p8-1t || $variant == p8-1t-adc || $variant == p8-1t-gpio ]] || die "P8_VARIANT must be p8-1 or p8-1t or p8-1t-adc or p8-1t-gpio"
+[[ $variant == p8-1 || $variant == p8-1t || $variant == p8-1t-adc || $variant == p8-1t-gpio || $variant == p8-1t-adsp ]] ||
+	die "P8_VARIANT must be p8-1 or p8-1t or p8-1t-adc or p8-1t-gpio or p8-1t-adsp"
 inputs="$d/$variant.inputs"
 if [[ -n ${P8_INPUTS:-} ]]; then
-	[[ $mode == validate ]] || die "P8_INPUTS is for validate only; package uses P8_VARIANT (p8-1 or p8-1t or p8-1t-adc or p8-1t-gpio)"
+	[[ $mode == validate ]] || die "P8_INPUTS is for validate only; package uses P8_VARIANT (p8-1 or p8-1t or p8-1t-adc or p8-1t-gpio or p8-1t-adsp)"
 	[[ -z ${P8_VARIANT:-} ]] || die "P8_INPUTS and P8_VARIANT are exclusive"
 	inputs=$P8_INPUTS
 fi
+[[ -f $inputs ]] || die "no pin file $(basename "$inputs")"
 echo "variant $variant: pins $(basename "$inputs")"
-cmdline=$(cat "$d/p8-1.cmdline")
+base=$(cat "$d/p8-1.cmdline")
+cmdfile=p8-1.cmdline cmdpin=
+while read -r key rel sha; do
+	[[ $key == cmdline ]] || continue
+	[[ -z $cmdpin ]] || die "more than one cmdline line in $(basename "$inputs")"
+	[[ $rel =~ ^p8-1[a-z0-9-]*\.cmdline$ && $sha =~ ^[0-9a-f]{64}$ ]] || die "malformed cmdline pin"
+	cmdfile=$rel cmdpin=$sha
+done <"$inputs"
+cmdline=$(cat "$d/$cmdfile") || die "missing $cmdfile"
+cmd_sha=$(printf '%s' "$cmdline" | sha256sum | cut -d' ' -f1)
+[[ -z $cmdpin || $cmd_sha == "$cmdpin" ]] || die "$cmdfile differs from its pin"
+adsp_extra='dyndbg="func _pmic_arb_read_apid_map +p" log_buf_len=1M'
+if [[ $variant == p8-1t-adsp ]]; then
+	[[ $cmdfile == p8-1t-adsp.cmdline ]] || die "P8-1T-ADSP pins must name p8-1t-adsp.cmdline"
+fi
+if [[ $cmdfile == p8-1t-adsp.cmdline ]]; then
+	# Named by the P8-1T-ADSP pins, or by a validate-only P8_INPUTS dry run.
+	[[ $variant == p8-1t-adsp || ( -n ${P8_INPUTS:-} && $mode == validate ) ]] ||
+		die "only P8-1T-ADSP may name another command line"
+	[[ $cmdline == "$base $adsp_extra" ]] || die "p8-1t-adsp.cmdline must be p8-1.cmdline plus exactly: $adsp_extra"
+elif [[ $cmdfile != p8-1.cmdline ]]; then
+	die "only P8-1T-ADSP may name another command line"
+fi
 [[ $cmdline == *msm.separate_gpu_kms=1* && $cmdline == *panic_on_oops=1* && $cmdline == *panic=45* ]] ||
 	die "the P8-1 command line lost a required token"
 [[ $cmdline != *berlna.usbnet* && $cmdline != *berlna.rootfs* ]] || die "P8-1 carries no USB network and no RAM root"
-cmd_sha=$(printf '%s' "$cmdline" | sha256sum | cut -d' ' -f1)
+echo "cmdline $cmdfile sha256 $cmd_sha"
 declare -A path want derived
 while read -r key rel sha; do
-	[[ -z $key || $key == \#* ]] && continue
+	[[ -z $key || $key == \#* || $key == cmdline ]] && continue
 	if [[ $key == derived ]]; then
 		derived[$rel]=$sha
 		continue
@@ -94,7 +124,8 @@ cp "${path[dtb]}" "$w/payload.dtb"
 fdtput -t s "$w/payload.dtb" /chosen bootargs "$cmdline"
 [[ $(fdtget -t s "$w/payload.dtb" /chosen/framebuffer@e1000000 status) == okay ]] || die "boot framebuffer not enabled"
 diff <(dtc -q -I dtb -O dts "${path[dtb]}") <(dtc -q -I dtb -O dts "$w/payload.dtb") | grep '^[<>]' >"$w/dtb.diff" || true
-[[ $(wc -l <"$w/dtb.diff") == 1 && $(cat "$w/dtb.diff") == '> 		bootargs = "'"$cmdline"'";' ]] ||
+[[ $(fdtget -t s "$w/payload.dtb" /chosen bootargs) == "$cmdline" ]] || die "bootargs round trip"
+[[ $(wc -l <"$w/dtb.diff") == 1 && $(cat "$w/dtb.diff") == '> 		bootargs = "'"${cmdline//\"/\\\"}"'";' ]] ||
 	{ cat "$w/dtb.diff"; die "the payload DTB differs from the reviewed DTB by more than bootargs"; }
 status() { fdtget -t s "$w/payload.dtb" "$1" status 2>/dev/null || echo okay; }
 for n in /soc@0/gpu@3d00000 /soc@0/ufshc@1d84000 /soc@0/efuse@784000 /soc@0/geniqup@ac0000/spi@a94000; do

@@ -10,7 +10,7 @@ if [[ ${1:-} == --gpio2 ]]; then
 fi
 for n in a b; do scripts/host/phase8-adc-initramfs.sh "$work/$n" "$@"; done
 diff -qr "$work/a" "$work/b"
-python3 -I - "$work/gate" "$OUT_DIR"/phase8-initramfs/display-r4/*.cpio.gz "$work"/a/*.gz <<'PY'
+python3 -I - "$work/gate" "$OUT_DIR"/phase8-initramfs/display-r4/*.cpio.gz "$work"/a/*.gz "${1:-}" "${2:-}" <<'PY'
 import gzip,sys,re,pathlib
 def files(path):
     data=gzip.open(path).read()
@@ -27,7 +27,30 @@ def files(path):
         assert name not in result
         result[name]=(h[1:5],h[9:11],data[pos:pos+h[6]])
         pos=(pos+h[6]+3)&~3
-a,b=map(files,sys.argv[2:])
+a,b=map(files,sys.argv[2:4])
+if sys.argv[4]=='--adsp':
+    import hashlib,subprocess
+    bw='usr/lib/berlna/boot-watch'
+    want=pathlib.Path('tools/boot-watch/boot-watch').read_bytes()
+    assert a[bw][2]==want
+    import tempfile,os
+    with tempfile.TemporaryDirectory() as t:
+        pathlib.Path(t,'boot-watch').write_bytes(want)
+        subprocess.run(['patch','-s','--batch','--fuzz=0',os.path.join(t,'boot-watch'),'tools/boot-watch/boot-watch-adsp.patch'],check=True)
+        patched=pathlib.Path(t,'boot-watch').read_bytes()
+    mode,meta,data=b.pop(bw)
+    assert (mode,meta)==a[bw][:2] and data==patched
+    a.pop(bw)
+    tool=b.pop('usr/bin/berlna-adsp-start')
+    assert tool[2]==pathlib.Path('tools/adsp/berlna-adsp-start').read_bytes() and tool[0][0]&0o777==0o755
+    assert b.pop('usr/lib/berlna/adsp')[0][0]&0o170000==0o040000
+    man=b.pop('usr/lib/berlna/adsp/MANIFEST')[2].decode().splitlines()
+    assert man==pathlib.Path(f'tests/fixtures/adsp-{sys.argv[5]}.sha256').read_text().splitlines()
+    for line in man:
+        h,name=line.split('  ')
+        mode,meta,data=b.pop('usr/lib/berlna/adsp/'+name)
+        assert hashlib.sha256(data).hexdigest()==h and mode[0]&0o777==0o444
+    assert not any(k.startswith('lib/firmware') for k in b)
 old='usr/bin/berlna-kms-test'
 assert b.pop('usr/lib/berlna/kms-render')==a[old]
 assert b.pop(old)==(a[old][0],a[old][1],pathlib.Path(sys.argv[1]).read_bytes())
@@ -39,6 +62,7 @@ assert src.count('adc5_read(adc,')==2 and not re.search(r"\w+write\w*\(",src) an
 PY
 mkdir "$work/fixture"
 if [[ ${1:-} == --gpio2 ]]; then touch "$work/fixture/gpio"; fi
+if [[ ${1:-} == --adsp ]]; then touch "$work/fixture/adsp"; fi
 sed 's|/sys/|/fixture/sys/|g;s|/proc/fb|/fixture/fb|g;s|-c /dev/dri/card1|-c /dev/null|;s|$(tty)|/dev/ttyGS0|;s|/usr/lib/berlna/kms-render|/fixture/render|' "$work/gate" >"$work/fixture/gate"
 cat >"$work/fixture/render" <<'MOCK'
 #!/bin/sh

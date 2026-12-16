@@ -640,6 +640,14 @@ two FIT validations passed. The original r2 archive verified. No CI or
 device access. Independent review pending. Recovery, thermal clearance
 and separate owner approvals remain open. Physical NO-GO.
 
+## P8-1T-ADC r1 independent decision
+
+**Verified** at 8d48b35 with kernel 9242142. [Independent review](phase-8-p8-1t-adc-independent-review.md)
+grants host packaging GO subject to owner signature and package rechecks.
+Unsigned record prepared. Eight hashes recomputed, three derived pins
+checked against prior validation evidence. No new CI or hardware access.
+Physical boot and graphics remain NO-GO pending their separate gates.
+
 ## Ninth boot · GPIO2 bias evidence
 
 **Verified** [capture and stock decode](phase-8-ninth-boot.md) for the
@@ -656,3 +664,74 @@ and 9 log cases passed, as did ARM64 guest admission and FIT validation.
 Physical bias change and sensor response remain untested. No CI or
 device operations. Independent review, recovery and separate owner
 decisions remain outstanding. Physical and graphical NO-GO.
+
+## P8-1T-GPIO r1 independent decision
+
+**Verified** d79cffa with kernel f9bda21. [Independent review](phase-8-p8-1t-gpio-independent-review.md)
+clears host packaging subject to owner signature and package checks.
+All 11 pins agree using existing derived validation. Unsigned record prepared.
+Physical boot and graphics remain NO-GO pending PMIC ownership, Android
+restoration, recovery, thermal evidence and separate approvals. No new CI
+or device access.
+
+## Tenth boot · SPMI ownership
+
+**Verified** [GPIO r1 rejection trace](phase-8-tenth-boot.md) at d79cffa
+with kernel f9bda21. The Qualcomm arbiter refused the write before bus
+submission based on the mapped owner. Stock enforces the same condition.
+Both charging codes were 3197. No exception justified. Preserve display
+and thermal gates. Host inspection only, no build, CI or device access.
+
+## P8-1T-ADSP r1 host candidate
+
+**Verified host-only** [ownership investigation and candidate](phase-8-adsp-ownership.md)
+on d79cffa plus uncommitted changes.
+
+- The scan-boundary difference (Perpetua also bounds the scan by the
+  FEATURES APID count) cannot explain the gap, because the stock kernel
+  never writes GPIO2.
+- The stock ADSP `charger_pd` has its own PM8350B-class VAdc with a static
+  GPIO configuration step and `chg_therm` handling. Android boots it, the
+  stage-1 image does not.
+- The mainline Nothing spacewar port reads the same 0x34b channel with ADSP
+  and pmic_glink enabled.
+
+Candidate:
+- The stock ADSP is started manually by the owner, through mainline PAS and
+  the in-kernel pd-mapper, with no pmic-glink.
+- A read-only GPIO2 watch (0004) replaces the refused write (0003).
+- A cmdline dyndbg dumps the arbiter ownership table once.
+- The boot is evidence-only: the existing full-history rule refuses KMS in it.
+
+New host tests passed: ADSP watch, start helper, log parser, firmware pins,
+ADSP initramfs with a QEMU guest. ADC r1 and GPIO r1 repacks are unchanged.
+
+Harness defect fixed: a linker SIGBUS on a full tmpfs recorded
+`verdict=PASS` with no Image (runs 141901Z and 142659Z). `check-phase8.sh`
+now requires its final marker before recording PASS.
+
+Build PASS: run 143408Z, Image `5b83c75b…`, ADSP DTB `66d6134d…`, existing DTBs unchanged.
+
+**Update, owner decision on the firmware source:** use the exact stock ADSP
+of the installed 17-8-2, copied read-only by the owner
+([procedure](../docs/phase-8-adsp-firmware.md)).
+- `adsp-firmware.py` now verifies completeness, the SHA-384 table, the
+  RSA-PSS SHA-256 signature and the chain to a pinned Motorola Root CA 723
+  (the root in the phone's own ABL). It also has `inspect`, `pin` (never
+  overwrites) and `compare`. **Verified** on 17-12; 10 mutations refused.
+- The private store is `../denial-berlna-out/firmware-adsp/{17-12,17-8-2}`.
+  17-8-2 is empty until the owner copies it.
+- Packaging has a pinned per-variant command line. The ADSP line is
+  `p8-1.cmdline` plus the `dyndbg` table dump and `log_buf_len=1M`. The other
+  four variants still reproduce their derived digests.
+- `phase8-adsp-pin.sh` writes `p8-1t-adsp.inputs` from a clean run plus
+  17-8-2.
+- The start helper disables remoteproc recovery before `start`.
+- Integration review: the carve-out, IOMMU (none), LCX/LMX, interrupts, QMP
+  and SSR all match stock. Shutdown needs no AP stop (Assumption). Charging
+  without an AP client is Inaccessible.
+
+Next: the owner's read-only 17-8-2 copy, then `inspect`/`compare`/`pin`, a
+commit, a clean ADSP build, `phase8-adsp-pin.sh`, and independent review.
+Not done: the 17-8-2 copy, pins, clean build, review, packaging, CI and
+device access. Physical and graphical NO-GO.

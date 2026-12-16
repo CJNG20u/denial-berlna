@@ -1,0 +1,11 @@
+--- boot-watch
++++ boot-watch
+@@ -62,6 +62,8 @@
+ 		if (msg ~ /BERLNA-DIAG:/) next
+ 		keep = (lvl <= 4)
+ 		if (!keep && msg ~ /^(calling |initcall )/) next
++		# P8-1T-ADSP: arbiter ownership table (cmdline dyndbg) and remote processor path.
++		if (!keep && msg ~ /spmi-[0-9]+: (PPID APID Write-EE|0X[0-9A-F]+ +[0-9]+ +[0-9]+ +[0-9]+$)|remoteproc|remote processor|q6v5|pd-mapper|[Ss]ysmon|qrtr|glink/) keep = 1
+ 		if (!keep && msg ~ /[Tt]hermal|[Tt]emperature|HARDWARE PROTECTION|critical|adc|ADC|tm5|refgen|[Rr]egulator|msm|dpu|DPU|dsi|DSI|mdss|MDSS|drm|DRM|panel|tianma|smmu|SMMU|[Rr]eboot|[Pp]ower ?(down|off)|watchdog|timed out|ETIMEDOUT/) keep = 1
+ 		if (keep) {
+ 			printf "K[%5d.%06d] <%d> %s\n", int(us / 1000000), us % 1000000, lvl, msg >> out

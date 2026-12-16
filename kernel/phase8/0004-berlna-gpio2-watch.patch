@@ -1,0 +1,58 @@
+--- a/berlna-adc-diag.h
++++ b/berlna-adc-diag.h
+@@ -19,0 +20,42 @@
++/* P8-1T-ADSP only. Read-only watch of the GPIO2 configuration bytes after
++ * probe, to record any change made by firmware that owns the peripheral.
++ * Linux never writes it. Single qualifying ADC7 instance; state is touched
++ * at probe (before IIO registration) and then only under adc->lock.
++ */
++static struct spmi_device *berlna_gpio2;
++static u8 berlna_gpio2_last[3];
++static unsigned int berlna_gpio2_changes, berlna_gpio2_after;
++
++static void berlna_gpio2_watch(struct adc5_chip *adc, u16 raw)
++{
++	u8 id[2], now[3];
++	int ret;
++
++	if (!berlna_gpio2 || berlna_gpio2_changes > 8)
++		return;
++	if (berlna_gpio2_after) {
++		berlna_gpio2_after--;
++		dev_info(adc->dev, "BERLNA-ADC gpio2 after-change raw=%u\n", raw);
++	}
++	ret = spmi_ext_register_readl(berlna_gpio2, 0x8940, &now[0], 1);
++	if (!ret)
++		ret = spmi_ext_register_readl(berlna_gpio2, 0x8942, &now[1], 1);
++	if (!ret)
++		ret = spmi_ext_register_readl(berlna_gpio2, 0x8946, &now[2], 1);
++	if (!ret && !memcmp(now, berlna_gpio2_last, sizeof(now)))
++		return;
++	if (!ret)
++		ret = spmi_ext_register_readl(berlna_gpio2, 0x8904, id, sizeof(id));
++	if (ret) {
++		berlna_gpio2_changes = 9;
++		dev_info(adc->dev, "BERLNA-ADC gpio2 watch stopped rc=%d\n", ret);
++		return;
++	}
++	memcpy(berlna_gpio2_last, now, sizeof(now));
++	berlna_gpio2_after = 2;
++	if (++berlna_gpio2_changes > 8)
++		dev_info(adc->dev, "BERLNA-ADC gpio2 watch stopped rc=limit\n");
++	dev_info(adc->dev, "BERLNA-ADC gpio2 changed type=%02x subtype=%02x mode=%02x pull=%02x enable=%02x raw=%u\n",
++		 id[0], id[1], now[0], now[1], now[2], raw);
++}
++
+@@ -65 +107 @@
+-	if (!ret)
++	if (!ret) {
+@@ -67,0 +110,6 @@
++		berlna_gpio2_last[0] = mode;
++		berlna_gpio2_last[1] = pull;
++		berlna_gpio2_last[2] = enable;
++		berlna_gpio2 = target;
++		return;
++	}
+@@ -90,0 +139,2 @@
++	if (channel == 0x34b && !ret)
++		berlna_gpio2_watch(adc, *raw);

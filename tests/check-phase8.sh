@@ -46,6 +46,12 @@ thermal=${PHASE8_THERMAL:-0}
 gpio=${PHASE8_GPIO2:-0}
 [[ $gpio == 0 || $gpio == 1 ]] || die "PHASE8_GPIO2 must be 0 or 1"
 (( !gpio || diag )) || die "GPIO2 requires ADC diagnostics"
+# PHASE8_ADSP=1: P8-1T-ADSP. The refused GPIO2 write (tenth boot) is replaced
+# by a read-only watch, and the stock ADSP remote processor becomes available.
+adsp=${PHASE8_ADSP:-0}
+[[ $adsp == 0 || $adsp == 1 ]] || die "PHASE8_ADSP must be 0 or 1"
+(( !adsp || diag )) || die "ADSP requires ADC diagnostics"
+(( !adsp || !gpio )) || die "ADSP excludes the refused GPIO2 write"
 variant= thermal_syms= thermal_note=
 if ((thermal)); then
 	variant=-thermal thermal_syms="adc5_driver adc_tm5_driver qcom_refgen_driver"
@@ -59,6 +65,14 @@ if ((gpio)); then
 	variant=-thermal-gpio
 	thermal_note+=", guarded GPIO2 pull change"
 fi
+if ((adsp)); then
+	variant=-thermal-adsp
+	thermal_note+=", read-only GPIO2 watch, stock ADSP remoteproc (manual start)"
+fi
+if [[ ${PHASE8_GATE_ONLY:-0} == 1 ]]; then
+	echo "variant=${variant:-display}"
+	exit 0
+fi
 work=$(mktemp -d "${TMPDIR:-/tmp}/phase8.XXXXXXXX")
 work=$(realpath "$work")
 cd "$REPO_ROOT"
@@ -71,6 +85,9 @@ mkdir -p -m 700 "$runs"
 mkdir -m 700 "$evidence"
 keep_evidence() {
 	local rc=$?
+	# A broken log pipe can end the run with status 0 before its last check
+	# (P8-1T-ADSP host run: linker SIGBUS on a full tmpfs recorded PASS).
+	((rc || completed)) || rc=1
 	trap - EXIT
 	set +e
 	exec >&3 2>&4
@@ -90,6 +107,7 @@ mkdir "$work/logs"
 logs="$work/logs"
 exec > >(tee "$logs/runner.log") 2>&1
 teepid=$!
+completed=0
 trap keep_evidence EXIT
 trap 'exit 1' HUP INT TERM
 
@@ -162,6 +180,34 @@ if ((thermal)); then
 	python3 -I -B scripts/host/phase8-thermal.py "$work/display-touch.dtb" "$work/display-touch-thermal.dtb" "$stock"
 	dtbs="$dtbs display-thermal display-touch-thermal"
 fi
+if ((adsp)); then
+	# Same display-thermal DTB as the ninth and tenth boots, plus the ADSP.
+	echo "daf2c522500bdf55ca864ba936b8ac84147dafca975e7df074a862b917a144ab  $work/display-thermal.dtb" | sha256sum -c -
+	dts "$d/display-thermal-adsp.dts" display-thermal-adsp
+	for x in display-thermal display-thermal-adsp; do dtc -q -I dtb -O dts -o "$work/$x.rt" "$work/$x.dtb"; done
+	diff "$work/display-thermal.rt" "$work/display-thermal-adsp.rt" >"$logs/dtb-adsp.diff" && die "the ADSP DTB is unchanged"
+	[[ $? == 1 ]] || die "dtb diff failed"
+	python3 -I - "$logs/dtb-adsp.diff" <<'PYADSP' || die "the ADSP DTB changes more than remoteproc_adsp"
+import re, sys
+lines = [l.rstrip("\n") for l in open(sys.argv[1])]
+changed = sorted(l for l in lines if l[:2] in ("< ", "> "))
+want = sorted(['< \t\t\tstatus = "disabled";', '> \t\t\tstatus = "okay";',
+               '> \t\t\tfirmware-name = "qcom/sm7325/motorola/berlna/adsp.mdt";'])
+if changed != want:
+    sys.exit(f"unexpected DTB delta: {changed}")
+PYADSP
+	adspnode=/soc@0/remoteproc@3700000
+	[[ $(fdtget -t s "$work/display-thermal-adsp.dtb" $adspnode status) == okay &&
+		$(fdtget -t s "$work/display-thermal-adsp.dtb" $adspnode compatible) == qcom,sc7280-adsp-pas ]] ||
+		die "ADSP node"
+	for node in /soc@0/remoteproc@4080000 /soc@0/remoteproc@8a00000 /soc@0/remoteproc@a300000; do
+		[[ $(fdtget -t s "$work/display-thermal-adsp.dtb" "$node" status 2>/dev/null) == disabled ]] ||
+			die "$node is not disabled"
+	done
+	[[ $(fdtget -l "$work/display-thermal-adsp.dtb" / | grep -c '^pmic-glink$') == 0 ]] || die "pmic-glink enabled"
+	echo "PASS ADSP DTB: display-thermal plus remoteproc@3700000 status and firmware-name only; MPSS, CDSP, WPSS off; no pmic-glink"
+	dtbs="$dtbs display-thermal-adsp"
+fi
 # What stays off in both. fdtget prints nothing for a node without status.
 status() { fdtget -t s "$1" "$2" status 2>/dev/null || echo okay; }
 for dtb in $dtbs; do
@@ -211,6 +257,7 @@ if [[ ${PHASE8_SKIP_BUILD:-0} == 1 ]]; then
 	echo "SKIP ARM64 Image build (PHASE8_SKIP_BUILD=1)"
 	baseline
 	echo "PASS Phase 8 host checks (no build)"
+	completed=1
 	exit 0
 fi
 src="$work/src" obj="$work/kbuild"
@@ -242,6 +289,10 @@ if ((diag)); then
 		patch -s --batch --fuzz=0 -d "$src/drivers/iio/adc" -p1 <"$d/0003-berlna-gpio2.patch"
 		cp "$d/berlna-gpio2.h" "$src/drivers/iio/adc/"
 	fi
+	if ((adsp)); then
+		echo "286cf64c77792e31135073ef72bff8ded9fcabee348b682e59d427e7f5e646d5  $d/berlna-adc-diag.h" | sha256sum -c -
+		patch -s --batch --fuzz=0 -d "$src/drivers/iio/adc" -p1 <"$d/0004-berlna-gpio2-watch.patch"
+	fi
 fi
 # The panel driver in tree, with its commands generated from the stock streams.
 mkdir "$work/gen"
@@ -256,6 +307,7 @@ cat "$d/panel.Kconfig" >>"$pd/Kconfig"
 echo 'obj-$(CONFIG_DRM_PANEL_MOTOROLA_BERLNA_TIANMA) += panel-motorola-berlna-tianma.o' >>"$pd/Makefile"
 fragments=("$d6d/display.config" "$d6e1/touch-builtin.config" "$d/display.config")
 ((thermal)) && fragments+=("$d/thermal.config" "$d/refgen.config")
+((adsp)) && fragments+=("$d/adsp.config")
 ARCH=arm64 "$src/scripts/kconfig/merge_config.sh" -m -O "$obj" "$art/config-berlna-stage1" \
 	"${fragments[@]}" >"$logs/merge" 2>&1 ||
 	{ cat "$logs/merge"; die "merge failed"; }
@@ -311,6 +363,7 @@ if grep -vE "$exempt" "$logs/config-delta" |
 fi
 expected=$d/config-delta.expected
 ((thermal)) && expected=$d/config-delta-thermal.expected
+((adsp)) && expected=$d/config-delta-thermal-adsp.expected
 if [[ -f $expected ]]; then
 	diff "$expected" "$logs/config-delta" || die "config delta differs from the recorded one"
 	echo "PASS config: $(wc -l <"$logs/config-delta") resolved changes over 5H, equal to the recorded delta"
@@ -362,6 +415,17 @@ if ((thermal)); then
 else
 	grep -qaF "$adcmsg" "$obj/arch/arm64/boot/Image" && die "the ADC7 timeout patch reached the P8-1 Image"
 fi
+if grep -qaF "BERLNA-ADC gpio2 changed" "$obj/arch/arm64/boot/Image"; then
+	((adsp)) || die "GPIO2 watch leaked into another variant"
+else
+	((!adsp)) || die "GPIO2 watch missing"
+fi
+if ((adsp)); then
+	for sym in qcom_pas_driver qcom_pdm_drv qrtr_proto_init qcom_smd_qrtr_driver sysmon_driver qcom_glink_smem_register; do
+		grep -qE " [tTdDbBrR] $sym$" "$map" || die "missing built-in $sym"
+	done
+	grep -qaF "disallowed SPMI write" "$obj/arch/arm64/boot/Image" || die "SPMI ownership check missing"
+fi
 if grep -qaF "BERLNA-ADC gpio2 verified" "$obj/arch/arm64/boot/Image"; then
 	((gpio)) || die "GPIO correction leaked into another variant"
 else
@@ -386,3 +450,4 @@ echo "PASS ARM64 Image ($(du -h "$obj/arch/arm64/boot/Image" | cut -f1), ${SECON
 cat "$logs/outputs.sha256" "$logs/image-buildid-masked.sha256"
 baseline
 echo "PASS Phase 8 host checks"
+completed=1

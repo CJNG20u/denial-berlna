@@ -1,0 +1,63 @@
+#!/bin/sh
+# P8-1T-ADSP only. NEVER started by init. One owner-started ADSP boot on the
+# stage-1 RAM image, after the console, ACM shell and thermal watch are up.
+#
+# - Checks the staged split image against its manifest before anything else.
+# - Accepts exactly one remoteproc named 3700000.remoteproc, offline.
+# - Copies the image to the tmpfs firmware path named by the DTB and writes
+#   "start" once, after disabling automatic recovery so that a crash stays
+#   visible. No retry, no stop, no PMIC access.
+# - Waits at most 30 s for "running" and prints the result. The kernel log
+#   and the read-only GPIO2 watch record the outcome for the saved log.
+# ROOT is empty on the phone; host tests point it at a fixture tree.
+set -u
+ROOT=${BERLNA_ROOT:-}
+STAGE=$ROOT/usr/lib/berlna/adsp
+FW=$ROOT/lib/firmware/qcom/sm7325/motorola/berlna
+say() { echo "BERLNA-ADSP: $*"; }
+fail() { say "REFUSED: $*"; exit 1; }
+
+[ -e "$ROOT/run/berlna-adsp-started" ] && fail "already attempted in this boot"
+[ -f "$STAGE/MANIFEST" ] || fail "no staged manifest"
+# The manifest is the pinned release file: adsp.mdt and adsp.bNN names only.
+n=$(wc -l <"$STAGE/MANIFEST")
+[ "$n" -ge 3 ] && [ "$n" -le 99 ] || fail "manifest must list 3-99 files"
+grep -qvE '^[0-9a-f]{64}  adsp\.(mdt|b[0-9][0-9])$' "$STAGE/MANIFEST" && fail "malformed manifest"
+grep -qE '  adsp\.mdt$' "$STAGE/MANIFEST" || fail "manifest lacks adsp.mdt"
+(cd "$STAGE" && sha256sum -c MANIFEST >/dev/null 2>&1) || fail "staged image does not match its manifest"
+[ -e "$FW/adsp.mdt" ] && fail "firmware already present at the DTB path"
+
+found=
+for r in "$ROOT"/sys/class/remoteproc/remoteproc*; do
+	[ -f "$r/name" ] || continue
+	[ "$(cat "$r/name")" = 3700000.remoteproc ] || continue
+	[ -z "$found" ] || fail "more than one ADSP remoteproc"
+	found=$r
+done
+[ -n "$found" ] || fail "no 3700000.remoteproc"
+[ "$(cat "$found/state")" = offline ] || fail "ADSP state is $(cat "$found/state"), not offline"
+[ "$(cat "$found/firmware")" = qcom/sm7325/motorola/berlna/adsp.mdt ] || fail "unexpected firmware name"
+[ -f "$found/recovery" ] || fail "no recovery control"
+
+: >"$ROOT/run/berlna-adsp-started" || fail "cannot record the attempt"
+mkdir -p "$FW" || fail "firmware directory"
+while read -r _ name; do
+	cp "$STAGE/$name" "$FW/$name" || fail "copy $name"
+done <"$STAGE/MANIFEST"
+# A crash must stay visible: no silent restart of the charger firmware.
+echo disabled >"$found/recovery" && [ "$(cat "$found/recovery")" = disabled ] ||
+	{ say "could not disable recovery; not started"; exit 2; }
+say "start $(basename "$found") at $(cut -d' ' -f1 "$ROOT/proc/uptime") s"
+echo start >"$found/state" || { say "start write failed, state $(cat "$found/state")"; exit 2; }
+i=0
+while [ $i -lt 30 ]; do
+	s=$(cat "$found/state")
+	if [ "$s" = running ]; then
+		say "running at $(cut -d' ' -f1 "$ROOT/proc/uptime") s"
+		exit 0
+	fi
+	sleep 1
+	i=$((i + 1))
+done
+say "not running after 30 s, state $s"
+exit 3

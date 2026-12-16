@@ -1,0 +1,19 @@
+// SPDX-License-Identifier: (GPL-2.0+ OR BSD-3-Clause)
+/*
+ * P8-1T-ADSP only. Enable the stock ADSP so that its own charger protection
+ * domain (msm/adsp/charger_pd), the write owner of PM7325B peripherals that
+ * Linux EE0 may not write, can configure them as it does under Android.
+ * See reports/phase-8-adsp-ownership.md.
+ *
+ * - kodiak.dtsi node, memory-region adsp@86700000 (equal to the stock map),
+ *   SMP2P, IPCC GLINK edge, AOSS QMP, LCX/LMX: all unchanged.
+ * - The split image is loaded by the MDT loader from this path. The initramfs
+ *   does not hold it at boot, so the probe-time auto-boot finds nothing and
+ *   the remote processor stays offline until a separate, owner-started step.
+ * - No pmic-glink node: no UCSI, altmode or battery client on the AP, so the
+ *   USB role and the ACM console stay under the existing DWC3 configuration.
+ */
+&remoteproc_adsp {
+	firmware-name = "qcom/sm7325/motorola/berlna/adsp.mdt";
+	status = "okay";
+};

@@ -1,0 +1,8 @@
+// SPDX-License-Identifier: (GPL-2.0+ OR BSD-3-Clause)
+/*
+ * P8-1T-ADSP scratch-only composition: the ninth-boot display-thermal DTB plus
+ * the stock ADSP remote processor. Compiled outside the repository by
+ * tests/check-phase8.sh (PHASE8_ADSP=1). Not in any Makefile, payload or image.
+ */
+#include "display-thermal.dts"
+#include "berlna-adsp.dtsi"
