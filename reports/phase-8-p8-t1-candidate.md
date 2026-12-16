@@ -1,8 +1,20 @@
 # P8-T1 · Touch firmware-download diagnostics · Independent review packet
 
-**Pending independent review (Codex). Packaging and the physical boot are
-NO-GO until the review approves, the owner signs the record and the owner
-approves the boot in writing.**
+**Status 2026-12-16: r1 reviewed NO-GO
+([review](phase-8-p8-t1-independent-review.md)). r2 (`4961b73`) answers it
+and is NOT re-reviewed (Codex usage limit). The r2 kernel Image is not built
+and not pinned: §7 and `p8-t1.inputs` still describe r1. Packaging and the
+physical boot are NO-GO until the r2 build, fresh pins, an approving
+re-review, the owner's signature and the owner's written boot approval.**
+
+**r2 host evidence (Verified, dirty-tree run `20261216T203537Z-1ce39574f09e`,
+same content as `4961b73`):** `PHASE6E1_TOUCHDIAG=1 tests/check-phase6e1.sh`
+passes. The lifecycle suite passes 22/22, and `nt36675_touchdiag` passes 7/7
+on the larger synthetic image, including site-targeted allocation failures.
+An earlier r2 run needed the second sweep pass (pass 1 missed `0x1b`), which
+confirms the sweep instability. Not yet run at `4961b73`: the r2 kernel
+build, the clean-tree KUnit rerun, and the baseline 6E.1 harness with the
+new fixture generator.
 
 P8-T1 is P8-G1 r2 (boot #14: Denial Mobile home screen) with one change:
 the kernel Image carries

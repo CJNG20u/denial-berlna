@@ -1,3 +1,5 @@
+# STALE (r1): these pins describe the r1 Image (0006 before 4961b73). r2 is not built or pinned.
+# Do not package from this file until it is refreshed from an r2 build and re-reviewed.
 # P8-T1 (touch download diagnostics): P8-G1 r2 with the 0006+0007 kernel Image. DTB, initramfs,
 # cmdline, U-Boot and ABL pins are P8-G1 r2's, byte for byte (the build reproduces every G1 DTB).
 # PHASE8_THERMAL=1 PHASE8_ADC_DIAG=1 PHASE8_ADSP=1 PHASE8_GLINK=1 PHASE8_TOUCHDIAG=1 tests/check-phase8.sh at aed6aa4

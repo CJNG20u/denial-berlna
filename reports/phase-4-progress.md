@@ -999,3 +999,19 @@ Rootfs repacked with the fix: `rootfs.tar.gz` **`6cea47662c27d42aebc5ae5f55af703
     executing. It is open for the reviewer.
 - **Packet:** [phase-8-p8-t1-candidate.md](phase-8-p8-t1-candidate.md).
 - **Next:** independent review, then owner signature and boot approval.
+- **Review (r1): NO-GO**
+  ([phase-8-p8-t1-independent-review.md](phase-8-p8-t1-independent-review.md)).
+  - Safety findings were favourable: the attempts are bounded, there are no
+    new write destinations, the speed change reaches both GENI paths, and
+    only the Image differs from G1.
+  - Required: result logging on every path, clearer readback semantics,
+    stronger KUnit tests, and an alloc-fault sweep with stable coverage.
+- **r2 (`4961b73`) answers every finding.** The integrated KUnit harness
+  passes (lifecycle 22/22, touchdiag 7/7, dirty-tree run with the same
+  content).
+- **Stopped at review (Codex usage limit).** Still to do:
+  1. build the r2 Image;
+  2. refresh `p8-t1.inputs` (marked STALE, r1);
+  3. run the clean-tree and baseline KUnit runs;
+  4. get the Codex re-review;
+  5. get the owner's signature and boot approval.
