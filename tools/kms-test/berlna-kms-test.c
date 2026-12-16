@@ -24,6 +24,9 @@
  * 4. Page-flips for --frames frames and reports the measured refresh rate.
  *    Success needs every one of them completed within --seconds: an
  *    incomplete run is failure 7, never KMS-FLIP-OK (P8-1 review M1).
+ *    The deadline is checked again when each flip completes, so a required
+ *    flip (the final one included) that completes late is not counted and
+ *    the run fails with 7 (P8-1 re-review M1).
  * 5. With --touch, draws a cross where the digitizer reports contacts and
  *    prints each contact; the edge cases print min/max seen per axis.
  *
@@ -500,7 +503,17 @@ int main(int argc, char **argv)
 			fail(7, "page flip %d: %s", done, strerror(errno));
 		if (wait_flip(fd, 1000))
 			fail(7, "no flip completion within 1 s at frame %d", done);
-		last = now();
+		double completed = now();
+		if (completed > end) {
+			/* A required flip that completes after the deadline does not
+			 * count, the last one included (P8-1 re-review M1). Extra
+			 * flips during a touch session past --frames are just dropped. */
+			if (done < frames)
+				fail(7, "incomplete: %d of %d flips within %d s; flip %d completed %.3f s late",
+				     done, frames, seconds, done + 1, completed - end);
+			break;
+		}
+		last = completed;
 		if (!done)
 			first = last;
 		done++;

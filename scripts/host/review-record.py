@@ -4,7 +4,11 @@
 P8-1 review follow-up: the old gate grepped the record for each digest as a
 substring anywhere and could not tell who wrote it. This checks:
 
-  * structure: exactly one "independent-review: approved", one "reviewer:"
+  * one byte string: RECORD is read once; the parser and OpenSSH see the
+    same immutable bytes (the file is never reopened for verification);
+  * structure: exactly one "independent-review:" decision line in the whole
+    record and its value is exactly "approved" (a record that also rejects,
+    or decides anything else, is refused); one "reviewer:"
     and one "signer:" line; one "sha256 KEY HEX" line per expected KEY with
     exactly the expected value (inputs, cmdline AND the derived payload.dtb,
     kernel.gz and payload.itb); no unexpected or repeated sha256 key;
@@ -37,9 +41,16 @@ def fail(why):
 
 
 def parse(text, expect):
-    approved = [l for l in text.splitlines() if l == "independent-review: approved"]
-    if len(approved) != 1:
-        fail("needs exactly one line 'independent-review: approved'")
+    # Any line that mentions the decision key counts, whatever its spacing or
+    # case, so a second conflicting decision can never hide beside "approved".
+    decisions = [l for l in text.splitlines()
+                 if l.strip().lower().startswith("independent-review")]
+    if len(decisions) != 1:
+        fail("needs exactly one decision line 'independent-review: approved' "
+             f"(found {len(decisions)} decision lines; conflicting or repeated decisions are refused)")
+    if decisions[0] != "independent-review: approved":
+        fail("needs exactly one line 'independent-review: approved'; "
+             f"the decision line is {decisions[0]!r}")
     fields = {}
     for name in ("reviewer", "signer"):
         lines = [l for l in text.splitlines() if l.startswith(name + ":")]
@@ -85,17 +96,17 @@ def check_allowed_signers(path, repo):
         fail("allowed-signers must be owned by you and writable by nobody else")
 
 
-def verify_signature(record, allowed, signer):
+def verify_signature(record, data, allowed, signer):
+    """Verify DATA, the exact bytes already parsed, never a re-read of RECORD."""
     sig = Path(str(record) + ".sig")
     if not sig.is_file():
         fail(f"no signature {sig.name} next to the record")
-    with open(record, "rb") as data:
-        p = subprocess.run(["ssh-keygen", "-Y", "verify", "-f", str(allowed), "-I", signer,
-                            "-n", NAMESPACE, "-s", str(sig)], stdin=data,
-                           capture_output=True, text=True)
+    p = subprocess.run(["ssh-keygen", "-Y", "verify", "-f", str(allowed), "-I", signer,
+                        "-n", NAMESPACE, "-s", str(sig)], input=data,
+                       capture_output=True)
     if p.returncode != 0:
-        fail(f"signature does not verify for signer {signer!r}: "
-             f"{(p.stderr or p.stdout).strip().splitlines()[-1:]}")
+        msg = (p.stderr or p.stdout).decode(errors="replace").strip().splitlines()[-1:]
+        fail(f"signature does not verify for signer {signer!r}: {msg}")
 
 
 def main(argv):
@@ -119,9 +130,15 @@ def main(argv):
     real = record.resolve()
     if real == repo or repo in real.parents:
         fail("the record must live outside the repository")
-    fields = parse(record.read_text(), expect)
+    try:
+        with open(record, "rb") as f:
+            data = bytes(f.read())  # read once; parse and verify these bytes only
+        text = data.decode("utf-8")
+    except (OSError, UnicodeDecodeError) as e:
+        fail(f"cannot read record: {e}")
+    fields = parse(text, expect)
     check_allowed_signers(allowed, repo)
-    verify_signature(record, allowed, fields["signer"])
+    verify_signature(record, data, allowed, fields["signer"])
     print(f"PASS review record: {len(expect)} digests exact, signed by {fields['signer']!r}"
           f" (reviewer {fields['reviewer']!r}, namespace {NAMESPACE})")
 

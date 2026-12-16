@@ -12,6 +12,7 @@
  *   KSTUB_CONNECTOR    connector type                  (16, DSI)
  *   KSTUB_W, KSTUB_H   running mode                    (1080, 2460)
  *   KSTUB_FLIP_US      microseconds per flip           (6944, ~144 Hz)
+ *   KSTUB_FLIP_US_AT   per-flip override "N=US,M=US"    (none; 0-based flip index)
  *   KSTUB_STALL_AFTER  stop completing flips after N   (never)
  *   KSTUB_LOG          append one line per mode ioctl  (off)
  */
@@ -171,6 +172,29 @@ int ioctl(int fd, unsigned long req, ...)
 	return real(fd, req, arg);
 }
 
+/* Microseconds until flip N completes: KSTUB_FLIP_US, or the KSTUB_FLIP_US_AT
+ * entry "N=US" for that flip (P8-1 re-review M1: a late final flip). */
+static long flip_us(int n)
+{
+	const char *v = getenv("KSTUB_FLIP_US_AT");
+	char *e;
+
+	while (v && *v) {
+		long at = strtol(v, &e, 0), us;
+
+		if (e == v || *e != '=')
+			break;
+		v = e + 1;
+		us = strtol(v, &e, 0);
+		if (e == v)
+			break;
+		if (at == n)
+			return us;
+		v = *e == ',' ? e + 1 : e;
+	}
+	return env("KSTUB_FLIP_US", 6944);
+}
+
 /* glibc declares poll()'s array write-only; the stub must read fd from it. */
 static int stub_poll(struct pollfd *p, nfds_t n, int timeout)
 {
@@ -183,7 +207,7 @@ static int stub_poll(struct pollfd *p, nfds_t n, int timeout)
 			usleep(timeout > 0 ? timeout * 1000 : 0);
 			return 0;
 		}
-		usleep(env("KSTUB_FLIP_US", 6944));
+		usleep(flip_us(flips));
 		p->revents = POLLIN;
 		return 1;
 	}

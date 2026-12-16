@@ -4,6 +4,9 @@
 Usage: test-review-record.py REPO. Uses a throwaway ed25519 key in a private
 temporary directory; nothing is packaged, nothing touches a device.
 """
+import contextlib
+import importlib.util
+import io
 import os
 import shutil
 import subprocess
@@ -79,6 +82,71 @@ try:
     refused("not approved", record([l for l in base if not l.startswith("independent-review")]),
             "independent-review: approved")
     refused("two reviewer lines", record(base + ["reviewer: Someone"]), "exactly one 'reviewer:'")
+    # Re-review H1 (a): one signed record that both approves and rejects.
+    refused("conflicting decisions in one signed record",
+            record(base + ["independent-review: rejected"]), "conflicting or repeated decisions")
+    refused("conflicting decision with altered spacing",
+            record(base + ["Independent-Review :rejected"]), "conflicting or repeated decisions")
+    refused("single decision that is not approval",
+            record([l.replace("approved", "approved-pending") if l.startswith("independent-review")
+                    else l for l in base]), "the decision line is")
+
+    # Re-review H1 (b): the parser and OpenSSH must see the same bytes. Load
+    # the unmodified gate in-process and make the file change between reads.
+    rejection = [l.replace("approved", "rejected") if l.startswith("independent-review") else l
+                 for l in base]
+    signed_rej = record(rejection, name="rej")          # rej + rej.sig signed by the valid key
+    approved_text = "\n".join(base) + "\n"
+    spec = importlib.util.spec_from_file_location("review_record", tool)
+
+    def in_process(target, patch):
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        err = io.StringIO()
+        with patch(mod), contextlib.redirect_stdout(err), contextlib.redirect_stderr(err):
+            try:
+                mod.main([str(target), "--allowed-signers", str(allowed), "--repo", str(repo),
+                          *[f"{k}={v}" for k, v in expect.items()]])
+                return 0, err.getvalue()
+            except SystemExit as e:
+                return (e.code if isinstance(e.code, int) else 1), f"{err.getvalue()}{e.code}"
+
+    # Codex's model: a text read returns the approved fixture while the file
+    # holds a rejection signed by the valid key. The gate must not trust it.
+    @contextlib.contextmanager
+    def mock_read_text(mod):
+        orig = Path.read_text
+        Path.read_text = lambda self, *a, **k: approved_text if self == signed_rej else orig(self, *a, **k)
+        try:
+            yield
+        finally:
+            Path.read_text = orig
+    rc, out = in_process(signed_rej, mock_read_text)
+    assert rc != 0 and "PASS" not in out, ("read_text mock", rc, out)
+    print("PASS refused: parsed text differs from the signed file (read_text mock)")
+
+    # The file is approved when parsed, then replaced by the signed rejection
+    # before OpenSSH runs. The bytes already parsed must fail that signature.
+    swap = w / "swap"
+    swap.write_text(approved_text)
+    shutil.copy(str(signed_rej) + ".sig", str(swap) + ".sig")
+
+    @contextlib.contextmanager
+    def swap_before_verify(mod):
+        real_run = mod.subprocess.run
+        def run_after_swap(cmd, *a, **k):
+            if cmd[:3] == ["ssh-keygen", "-Y", "verify"]:
+                shutil.copy(signed_rej, swap)
+            return real_run(cmd, *a, **k)
+        mod.subprocess.run = run_after_swap
+        try:
+            yield
+        finally:
+            mod.subprocess.run = real_run
+    rc, out = in_process(swap, swap_before_verify)
+    assert rc != 0 and "signature does not verify" in out, ("swap between reads", rc, out)
+    print("PASS refused: record replaced between parse and signature check")
+
     allowed.chmod(0o622)
     refused("allowed-signers writable by others", good, "writable by nobody else")
     allowed.chmod(0o600)

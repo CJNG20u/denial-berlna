@@ -18,7 +18,7 @@ assert_no_device_ops
 export PATH="$TOOLS_PREFIX/usr/bin:$PATH"
 need qemu-system-aarch64 python3 cpio socat timeout
 work=$(mktemp -d "${TMPDIR:-/tmp}/p8i.XXXXXX")
-trap 'kill ${srv:-} 2>/dev/null; rm -rf -- "$work"' EXIT
+trap 'stop_pid "${srv:-}"; rm -rf -- "$work"' EXIT
 cd "$REPO_ROOT"
 kernel="$OUT_DIR/phase7-emu-kernel/Image"
 scripts/host/phase8-initramfs.sh "$work/out" >/dev/null

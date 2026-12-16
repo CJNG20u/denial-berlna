@@ -21,7 +21,7 @@ assert_no_device_ops
 export PATH="$TOOLS_PREFIX/usr/bin:$PATH"
 need cc aarch64-linux-gnu-gcc qemu-aarch64-static qemu-system-aarch64 git socat python3 cpio timeout
 work=$(mktemp -d "${TMPDIR:-/tmp}/kmst.XXXXXX")
-trap 'kill "${vm:-}" 2>/dev/null; rm -rf -- "$work"' EXIT
+trap 'stop_pid "${vm:-}"; rm -rf -- "$work"' EXIT
 cd "$REPO_ROOT"
 pinned=0c4e7e76fc3d54fdea38b6994f89443a24aa73b8
 src=tools/kms-test/berlna-kms-test.c

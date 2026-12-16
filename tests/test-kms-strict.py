@@ -34,6 +34,25 @@ expect("strict refuses a non-panel mode", 4, run(KSTUB_H=2400), "KMS-FAIL 4")
 rc, out = run("--seconds", "2", KSTUB_FLIP_US=50000)
 expect("incomplete run is failure 7", 7, (rc, out), "KMS-FAIL 7 incomplete:", "of 300 flips within 2 s")
 assert "KMS-FLIP-OK" not in out and "KMS-DONE" not in out, out
+# P8-1 re-review M1: the deadline applies when a flip completes, the final
+# required flip included. Every flip below completes within the 1 s flip
+# timeout; only the deadline can refuse them.
+rc, out = run("--frames", "2", "--seconds", "1", KSTUB_FLIP_US=650000)
+expect("late final flip (2 x 650 ms in 1 s) is failure 7", 7, (rc, out),
+       "KMS-FAIL 7 incomplete: 1 of 2 flips within 1 s; flip 2 completed")
+assert "KMS-FLIP-OK" not in out and "KMS-DONE" not in out, out
+# Codex profile at the real 20 s / 300 settings: 298 x 63.5 ms, then 0.6 s and
+# 0.9 s. The waits alone total 20.423 s, so frame 300 completes late.
+t0 = time.monotonic()
+rc, out = run(KSTUB_FLIP_US=63500, KSTUB_FLIP_US_AT="298=600000,299=900000")
+expect("late final frame at 20 s / 300 frames is failure 7", 7, (rc, out),
+       "KMS-FAIL 7 incomplete: 299 of 300 flips within 20 s; flip 300 completed")
+assert "KMS-FLIP-OK" not in out and "KMS-DONE" not in out, out
+print(f"PASS late final frame refused after {time.monotonic() - t0:.1f} s, no success marker")
+# On-time control for the same mechanism: the final flip is slow but in time.
+expect("slow but on-time final flip still passes", 0,
+       run("--frames", "3", "--seconds", "2", KSTUB_FLIP_US_AT="2=700000"),
+       "KMS-FLIP-OK frames=3 ", "KMS-DONE ok")
 expect("stalled flips fail within 1 s", 7, run(KSTUB_STALL_AFTER=10),
        "KMS-FAIL 7 no flip completion within 1 s at frame 10")
 # Watchdog with stdout on a full pipe that nobody drains: must end on its own.

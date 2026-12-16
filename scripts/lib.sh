@@ -74,6 +74,18 @@ dirty_suffix() {
 	return 0
 }
 
+# EXIT-trap cleanup of a host background process (QEMU or a local server).
+# Safe under `set -euo pipefail` when the PID is empty, unset or already
+# reaped, so the trap can never fail and skip the rest of the cleanup
+# (P8-1 re-review: `kill ""` returned 1 after the VM had exited).
+stop_pid() {
+	local pid=${1:-}
+	[[ $pid =~ ^[0-9]+$ ]] || return 0
+	kill "$pid" 2>/dev/null || true
+	wait "$pid" 2>/dev/null || true
+	return 0
+}
+
 # Refuse to run anything that could talk to a phone.
 assert_no_device_ops() {
 	if [[ "${DENIAL_BERLNA_ALLOW_DEVICE:-}" != "" ]]; then
