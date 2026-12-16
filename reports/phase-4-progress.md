@@ -1040,3 +1040,19 @@ Rootfs repacked with the fix: `rootfs.tar.gz` **`6cea47662c27d42aebc5ae5f55af703
   3. the packet §7 update;
   4. the Codex r2 re-review (brief prepared in the session scratchpad);
   5. owner signature, packaging, then owner boot approval.
+
+### 2026-12-16 · P8-T1 r2 reviewed GO and packaged (host only)
+
+- **Reproducibility:** a rebuild at `e52827e` gives the same masked digest
+  (`b9b800d7…`).
+- **KUnit:** a second touchdiag run passes (22/22, 7/7). The retry pass
+  completed the sweep's bitmap.
+- **Codex r2 re-review:** GO for host packaging and one temporary diagnostic
+  boot ([review](phase-8-p8-t1-r2-independent-review.md)). Nonblocking
+  N1/N2 are deferred.
+- **Packaging:** the owner signed the review record (verified with
+  `ssh-keygen -Y verify`). `P8_VARIANT=p8-t1` packaging passes, including the
+  signed record's 11 digests. Image `c5675f93…`, payload.itb `aba29307…`.
+  The package is read-only.
+- **G1 r2 fallback:** image `fce832d2…` still verifies.
+- **Next:** boot #15 (P8-T1 r2), after the owner's written approval.
