@@ -511,3 +511,17 @@ fails its DTB pin. An unsigned record with decision `approved` is in
 `$OUT_DIR/p8-1t-refgen-review`. Still open: owner signature, `package`,
 recovery decision and written approval. No package, key use or device
 operation. The owner accepted the split review on 2026-12-15.
+
+### P8-1T packaged
+
+**Verified** On 2026-12-15 the owner signed `$OUT_DIR/p8-1t-refgen-review`
+(`ssh-keygen -Y verify` reported a good signature). With the owner's
+authorization, `P8_VARIANT=p8-1t phase8-package.sh package
+20261216T023300Z-60a2584eac9d-refgen` then ran (rc 0). All 7 inputs, the
+cmdline and the 3 derived digests matched. The signed record was accepted and
+the v3 layout check passed. `sha256sum -c SHA256SUMS` passed. Image
+`chainload-phase8-p8-1t-UNSAFE.img`: 20,467,712 bytes, SHA-256
+`a220b2d0391824b6da961648f10cf13155d37207e4dd2e43d8b9d8ffcce3947b`. The P8-1
+package is unchanged. No rebuild and no device operation. Still open: the
+owner's recovery decision, a fresh read-only Android baseline, and written
+approval of one `fastboot boot` of this digest.

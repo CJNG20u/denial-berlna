@@ -1,8 +1,10 @@
 # P8-1T · Seventh physical boot: packaging and procedure
 
-**Status: NOT AUTHORIZED.** Host preparation is complete. Three gates
-remain, and no agent can pass them (AGENTS.md §1): independent review, the
-owner's signature, and the owner's written approval of one `fastboot boot`.
+**Status: PACKAGED, NOT AUTHORIZED.** Review, owner signature and `package`
+are complete. The image is `a220b2d0391824b6da961648f10cf13155d37207e4dd2e43d8b9d8ffcce3947b`.
+Still open, and no agent can pass them (AGENTS.md §1): the owner's recovery
+decision, a fresh read-only Android baseline, and the owner's written approval
+of one `fastboot boot` of that digest.
 The trial itself is P8-1 of [the trial plan](phase-8-first-graphical-boot.md)
 §3, run with the P8-1T image. This page gives the exact commands.
 
@@ -12,11 +14,11 @@ The trial itself is P8-1 of [the trial plan](phase-8-first-graphical-boot.md)
 |---|---|---|
 | 1 | Kernel and DTBs | **Done.** Run `20261216T023300Z-60a2584eac9d-refgen` uses the verified 60a2584 Image and rebuilt DTBs with the refgen hold |
 | 2 | Pins | **Done.** `kernel/phase8/p8-1t.inputs`. `validate` rc 0, deterministic |
-| 3 | `package` can read the P8-1T pins | **Done (host), needs review.** `P8_VARIANT=p8-1t`. It writes to its own directory and never touches the sixth-boot P8-1 package. Tested by `tests/check-phase8-package-variant.sh` |
-| 4 | Review record | **Prepared, unsigned:** `$OUT_DIR/p8-1t-refgen-review` (decision `approved`, signer `owner`, the 11 draft digests unchanged). Without the owner's `.sig`, the verifier refuses it |
+| 3 | `package` can read the P8-1T pins | **Done (host), reviewed at 0c140a6.** `P8_VARIANT=p8-1t`. It writes to its own directory and never touches the sixth-boot P8-1 package. Tested by `tests/check-phase8-package-variant.sh` |
+| 4 | Review record | **Done.** `$OUT_DIR/p8-1t-refgen-review` (decision `approved`, signer `owner`, the 11 draft digests unchanged) |
 | 5 | Independent review of packet [§9, §10 and §11](../reports/phase-8-review-packet.md) | **Done (host).** Codex reviewed §9 and §11 at 0c140a6. Claude Code re-reviewed Codex's §10 refgen hold and the revised pins at cbdc312: [PASS](../reports/phase-8-p8-1t-refgen-rereview.md). The owner accepted this split on 2026-12-15 |
-| 6 | Owner signature of the reviewed record | **Open.** Owner only |
-| 7 | `package` | **Open.** Possible only after 5 and 6 |
+| 6 | Owner signature of the reviewed record | **Done.** Owner signed it on 2026-12-15. `ssh-keygen -Y verify` with signer `owner` and namespace `denial-berlna-p8-1-review`: Good signature |
+| 7 | `package` | **Done (host), 2026-12-15.** rc 0. `sha256sum -c SHA256SUMS` OK for all three files. The verifier accepted the signed record. The P8-1 package is unchanged. See §2 |
 | 8 | Owner recovery decision (RAM-only return path) and fresh read-only Android baseline | **Open.** Owner, at the time |
 | 9 | Written approval of one `fastboot boot` of the exact image digest | **Open.** Owner |
 
@@ -44,9 +46,16 @@ cd "$OUT_DIR/UNSAFE-chainload-phase8-p8-1t" && sha256sum -c SHA256SUMS
 ```
 
 **Image:** `$OUT_DIR/UNSAFE-chainload-phase8-p8-1t/chainload-phase8-p8-1t-UNSAFE.img`.
-Its SHA-256 exists only once `package` has run. It is the first line of that
-`SHA256SUMS`, and the owner's approval must quote it. Its `payload.itb` must be
-`f6712e5efd0fba5a913d704e7d20afc033e3176a7eac453b6914e169ee77bc65`.
+**Verified** after `package` (rc 0) and `sha256sum -c SHA256SUMS` (rc 0):
+
+| File | Bytes | SHA-256 |
+|---|---|---|
+| `chainload-phase8-p8-1t-UNSAFE.img` | 20,467,712 | `a220b2d0391824b6da961648f10cf13155d37207e4dd2e43d8b9d8ffcce3947b` |
+| `payload.itb` | 19,540,209 | `f6712e5efd0fba5a913d704e7d20afc033e3176a7eac453b6914e169ee77bc65` (pin) |
+| `payload.dtb` | 132,818 | `f2e26acee3f6beb49e32963ffec46a61c17bb873bc5cceb67772be13f732a048` (pin) |
+
+The owner's approval must quote the image digest. `REVIEW-RECORD` in the
+package directory is byte-identical to the signed record.
 
 The FIT description and configuration name still read `berlna phase 8 P8-1`.
 Changing them would change the pinned FIT. The variant is identified by the
