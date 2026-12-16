@@ -20,8 +20,13 @@
 #           DTBs display-thermal and display-touch-thermal (scripts/host/
 #           phase8-thermal.py), kernel/phase8/thermal.config in the merge, the
 #           recorded delta config-delta-thermal.expected, and ADC7/ADC-TM5
-#           built in. The run directory gets a "-thermal" suffix. Without it,
-#           the run is exactly the display-only P8-1 build.
+#           built in. It also applies kernel/phase8/refgen.config (the DSI
+#           refgen regulator built in; sixth-boot finding). The run directory
+#           gets a "-thermal" suffix. Without it, the run is exactly the
+#           display-only P8-1 build that was booted the sixth time.
+#   SUPPLY  scripts/host/phase8-supplier-gate.py: every supplier of an enabled
+#           display node has a built-in driver. P8-1 must reproduce exactly
+#           the known refgen defect; P8-1T must have none.
 #
 # EVIDENCE: $OUT_DIR/phase8-runs/<UTC>-<commit>/ keeps transcripts, configs,
 # the Image and both DTBs (private, UNREVIEWED host outputs: not a boot
@@ -35,7 +40,8 @@ thermal=${PHASE8_THERMAL:-0}
 [[ $thermal == 0 || $thermal == 1 ]] || die "PHASE8_THERMAL must be 0 or 1"
 variant= thermal_syms= thermal_note=
 if ((thermal)); then
-	variant=-thermal thermal_syms="adc5_driver adc_tm5_driver" thermal_note=", PMK8350 ADC7 and ADC-TM5"
+	variant=-thermal thermal_syms="adc5_driver adc_tm5_driver qcom_refgen_driver"
+	thermal_note=", PMK8350 ADC7 and ADC-TM5, refgen regulator"
 fi
 work=$(mktemp -d "${TMPDIR:-/tmp}/phase8.XXXXXXXX")
 work=$(realpath "$work")
@@ -93,7 +99,7 @@ baseline() {
 	echo "variant=${variant:-display}"
 	for x in "$d"/* "$d6d"/{display.config,berlna-display.dtsi,candidate.dts,panel-motorola-berlna-tianma.c,tianma.h,0001-*.patch} \
 		"$d6e"/{berlna-touch.dtsi,candidate.dts,0001-*.patch} "$d6e1"/{touch-builtin.config,0002-*.patch} \
-		device/berlna/sm7325-motorola-berlna.dts "$0"; do
+		device/berlna/sm7325-motorola-berlna.dts scripts/host/phase8-supplier-gate.py "$0"; do
 		echo "sha256 $(sha256sum "$x" | cut -d' ' -f1) $x"
 	done
 	echo "sha256 $(sha256sum "$art/config-berlna-stage1" | cut -d' ' -f1) 5H config-berlna-stage1"
@@ -204,7 +210,7 @@ sha256sum "$pd/commands.h" | sed "s#$pd/##" >"$logs/commands.h.sha256"
 cat "$d/panel.Kconfig" >>"$pd/Kconfig"
 echo 'obj-$(CONFIG_DRM_PANEL_MOTOROLA_BERLNA_TIANMA) += panel-motorola-berlna-tianma.o' >>"$pd/Makefile"
 fragments=("$d6d/display.config" "$d6e1/touch-builtin.config" "$d/display.config")
-((thermal)) && fragments+=("$d/thermal.config")
+((thermal)) && fragments+=("$d/thermal.config" "$d/refgen.config")
 ARCH=arm64 "$src/scripts/kconfig/merge_config.sh" -m -O "$obj" "$art/config-berlna-stage1" \
 	"${fragments[@]}" >"$logs/merge" 2>&1 ||
 	{ cat "$logs/merge"; die "merge failed"; }
@@ -249,10 +255,11 @@ for k in sorted(set(a) | set(b)):
     if a.get(k, "n") != b.get(k, "n"):
         print(f"{k} {a.get(k, 'n')} -> {b.get(k, 'n')}")
 PYDELTA
-# The thermal layer's one THERMAL_ option is the forced power-off delay; it is
-# exempt by exact line, and only in the thermal variant.
+# The thermal layer's one THERMAL_ option is the forced power-off delay, and
+# the one REGULATOR_ option is the DSI refgen driver (sixth-boot finding). Both
+# are exempt by exact line, and only in the thermal variant.
 exempt='^$'
-((thermal)) && exempt='^CONFIG_THERMAL_EMERGENCY_POWEROFF_DELAY_MS 0 -> 5000$'
+((thermal)) && exempt='^(CONFIG_THERMAL_EMERGENCY_POWEROFF_DELAY_MS 0 -> 5000|CONFIG_REGULATOR_QCOM_REFGEN m -> y)$'
 if grep -vE "$exempt" "$logs/config-delta" |
 	grep -E '^CONFIG_(USB|PHY|TYPEC|EXTCON|SCSI|MMC|MTD|BLK|NVMEM|THERMAL|QCOM_TSENS|ARM_SMMU|CPU_FREQ|REGULATOR)'; then
 	die "the delta reaches USB, storage, thermal, SMMU, cpufreq or regulator options"
@@ -281,7 +288,18 @@ for sym in dpu_kms_init msm_dsi_host_init dsi_phy_7nm_7280_cfgs tianma_driver nv
 	$thermal_syms; do
 	grep -qE " [tTdDbBrR] $sym$" "$map" || die "missing built-in $sym"
 done
-if ((!thermal)) && grep -qE ' [tTdD] (adc5_driver|adc_tm5_driver)$' "$map"; then die "ADC built into the display-only Image"; fi
+if ((!thermal)) && grep -qE ' [tTdD] (adc5_driver|adc_tm5_driver|qcom_refgen_driver)$' "$map"; then
+	die "ADC or refgen built into the display-only Image (P8-1 must stay the sixth-boot build)"
+fi
+# Display supplier gate (sixth boot): the RAM-only initramfs loads no modules.
+# P8-1 must reproduce exactly the refgen defect it booted with, P8-1T none.
+known=()
+((thermal)) || known=(--expect-missing qcom,sm8250-refgen-regulator)
+for dtb in $dtbs; do
+	python3 -I -B scripts/host/phase8-supplier-gate.py "$work/$dtb.dtb" "$src" "$obj/.config" "${known[@]}" \
+		>"$logs/supplier-gate-$dtb" 2>&1 || { cat "$logs/supplier-gate-$dtb"; die "supplier gate ($dtb)"; }
+	echo "$dtb: $(tail -1 "$logs/supplier-gate-$dtb")"
+done
 # The linker always emits the KUnit suite markers; the sections must be empty.
 for sec in __kunit_suites __kunit_init_suites; do
 	[[ $(awk -v s="${sec}_start" '$3 == s {print $1}' "$map") == \
