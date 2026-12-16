@@ -308,3 +308,32 @@ The kernel was reused because its inputs are unchanged since `434ceb1`.
 initramfs `490e072c…` changes only the KMS test. The FIT is `6ce6ee8e…`.
 `validate` passed. No review record, package or device operation.
 CI skip requested.
+
+## P8-1T thermal layer and readiness (host only)
+
+**Verified locally** at `cebdcaf` plus the pin and documentation commit.
+Details are in [packet §9](phase-8-review-packet.md#9-thermal-layer-option-t1-cebdcaf-as-variant-p8-1t),
+and the blocker list is in [readiness](phase-8-p8-1-readiness.md).
+
+- **Owner baseline** (owner-reported 2026-12-15): boot completed 1, slot
+  `_a`, vbmeta unchanged, battery 78 %, 28 °C.
+- **Thermal T1, additive.** PMK8350 ADC7 and ADC-TM5 gen2 read four stock
+  thermistors (xo, quiet, sdm-skin, chg-skin). Kernel trips: passive 45000
+  caps all three cpufreq domains; critical 60000 forces a power-off after
+  5 s, because BusyBox `poweroff` is ignored by the stage-1 init. Values are
+  °C × 1024, as in the stock table, so the trips fire at 43.9 and 58.6 °C.
+  No TSENS, QFPROM, GPU or UFS change.
+- **Tests:** `check-phase8-thermal.sh` (22 rejected DT mutations, the pinned
+  ADC7 conversion on the host, source paths) and
+  `PHASE8_THERMAL=1 check-phase8.sh`, run
+  `20261216T012049Z-cebdcaff34a3-thermal`, rc 0, with a 22-line config
+  delta. The display-only DTBs are byte-identical to the pins.
+- **Pins:** `kernel/phase8/p8-1t.inputs`. Image `9171a939…`, masked
+  `560e2e2f…`, thermal DTB `55791c77…`, FIT `99532af2…`. `validate` was
+  deterministic. P8-1 and `package` are unchanged.
+- **Recovery gaps re-checked:** unchanged and not closable from the host.
+- **Runbook:** P8-1T pre-start temperature gate and abort rules.
+
+Not repeated, because their inputs are unchanged: the KMS test, initramfs,
+RAM root and Phase 7 suites. No review record, package or device operation.
+CI skip requested.

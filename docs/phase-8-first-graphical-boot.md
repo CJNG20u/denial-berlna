@@ -36,6 +36,22 @@ cap, 4 render threads, 15 minutes, memory floor) and by the owner's hand on
 the phone. Hardware LMh/TSENS protection in firmware is an **Assumption**, not
 verified. Thermal acceptance for P8-1 stays an owner decision (packet §5).
 
+**Thermal variant P8-1T (packet §9).** `kernel/phase8/berlna-thermal.dtsi`
+and `thermal.config` add the PMK8350 ADC7 and ADC-TM5 gen2 with four stock
+board thermistors. The zones are `xo`, `quiet`, `sdm-skin` and `chg-skin`.
+The values are in the ADC7 table unit, °C × 1024 (the stock kernel uses the
+same table). Two kernel safeguards act without any userspace:
+- **45000 passive** (43.9 °C): step_wise lowers the cpufreq limit of all
+  three CPU domains.
+- **60000 critical** (58.6 °C): hardware protection power-off, forced
+  5 s later because the stage-1 init ignores BusyBox `poweroff`.
+
+P8-1T is pinned in `kernel/phase8/p8-1t.inputs`. It uses the same
+initramfs, U-Boot, control DTB and command line as P8-1. Only `validate`
+accepts that pin file (through `P8_INPUTS`). `package` still reads only
+`p8-1.inputs`. Which of P8-1 and P8-1T is reviewed and packaged is a
+reviewer and owner decision (§6).
+
 ## 2. Artifacts (host outputs, UNREVIEWED)
 
 | Artifact | Source | Where |
@@ -65,6 +81,12 @@ Command line: 5H diagnostic line + `msm.separate_gpu_kms=1`. No `berlna.usbnet`.
    and the PMIC alarm zones (stage indicators only, see §1; `37000` is the
    default, not a temperature):
    `for z in /sys/class/thermal/thermal_zone*; do echo "$(cat $z/type) $(cat $z/temp)"; done`
+   **P8-1T only: temperature gate before step 4.** The four zones
+   `xo`, `quiet`, `sdm-skin` and `chg-skin` must exist. Each must read
+   between 10240 and 40960 (10–40 °C in the table unit). A missing zone, a
+   value outside that range (an open thermistor reads −40960) or an alarm
+   value other than 37000 means: do not start; return (§5). Read the same
+   line again after step 4 and record both readings.
 4. Note the time on the host logger, then run
    `berlna-kms-test --seconds 20 --frames 300`. Expected markers:
    `KMS-OPEN … driver=msm-kms` (the KMS-only driver that
@@ -146,6 +168,11 @@ any PMIC alarm zone other than `37000`; any
 `BERLNA-GUARD: STOP`; a kernel oops (the line carries `panic_on_oops=1` and
 `panic=45`, so the phone resets to Android by itself).
 
+For P8-1T, also abort on any board zone at or above 45000. If the phone
+powers itself off, that is the 60000 critical trip (`critical temperature
+reached`, then `HARDWARE PROTECTION shutdown` in the log). Let the phone cool
+and power it on into Android. No reset is needed.
+
 ## 5. Return to Android (owner)
 
 Nothing is written to the phone, so a reset ends every trial:
@@ -183,7 +210,10 @@ would still need the unresolved full-restore path in
      that key is usable from the agent's shell, so keep it off this host or
      passphrase-protected.
 2. **Owner**: decide the recovery question for RAM-only trials (8A) and
-   accept or refuse the P8-1 thermal position (packet §5).
+   choose the thermal position: P8-1 without a sensor (packet §5) or
+   P8-1T with board thermistors and kernel trips (packet §9). Choosing P8-1T
+   means review and package its pins. `package` reads only `p8-1.inputs`,
+   so a reviewed change must point it at `p8-1t.inputs`.
 3. **Host**: `P8_ALLOWED_SIGNERS=… scripts/host/phase8-package.sh package RUN REVIEW_RECORD`.
    It refuses unless the derived digests equal their pins and the signed
    record names exactly those values. This creates

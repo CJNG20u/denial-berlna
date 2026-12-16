@@ -17,7 +17,8 @@
 #           were printed but never enforced).
 #       It writes NO boot image and keeps nothing: it prints the digests a
 #       reviewer should expect and deletes the directory. P8_INPUTS may name
-#       another pin file, in validate mode only (for the gate's own tests).
+#       another pin file, in validate mode only: the gate's own tests, and
+#       kernel/phase8/p8-1t.inputs (P8-1T, thermal layer; packet §9).
 #
 #   phase8-package.sh package RUN REVIEW_RECORD
 #       The same, then the v3 boot image in $OUT_DIR/UNSAFE-chainload-phase8-p8-1.
@@ -59,9 +60,9 @@ while read -r key rel sha; do
 done <"$inputs"
 for key in image dtb initrd uboot ubootcf control ablfdt; do
 	[[ -f ${path[$key]} && ! -L ${path[$key]} ]] || die "missing input $key: ${path[$key]}"
-	[[ $(sha256sum "${path[$key]}" | cut -d' ' -f1) == "${want[$key]}" ]] || die "input $key differs from p8-1.inputs"
+	[[ $(sha256sum "${path[$key]}" | cut -d' ' -f1) == "${want[$key]}" ]] || die "input $key differs from $(basename "$inputs")"
 done
-echo "PASS inputs: 7 files match kernel/phase8/p8-1.inputs; cmdline sha256 $cmd_sha"
+echo "PASS inputs: 7 files match kernel/phase8/$(basename "$inputs"); cmdline sha256 $cmd_sha"
 if [[ $mode == package ]]; then
 	rec=${3:?REVIEW_RECORD}
 	rec=$(realpath -e "$rec")

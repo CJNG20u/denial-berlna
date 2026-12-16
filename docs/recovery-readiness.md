@@ -123,3 +123,30 @@ provides that evidence. The tally is now:
 - 3 of them with an owner-verified slot and vbmeta record (boots 1, 2 and 4);
 - 1 with "Android recovered" only (boot 3);
 - 1 owner-reported (boot 5).
+
+**Fresh Android baseline before P8-1 (owner-reported, recorded 2026-12-15).**
+The owner reports a read-only Android check, now after the fifth boot:
+`sys.boot_completed` = 1, active slot `_a`, vbmeta digest unchanged from
+the recorded value, battery 78 %, 28 °C, health good. This is an **owner
+report**; no raw output entered the repository. It supplies the slot and
+vbmeta evidence that the fifth boot's return lacked, so the tally becomes:
+5 of 5 RAM-only boots returned to Android, and the current state of the
+installation matches the pre-trial records (slot `_a`, same vbmeta digest).
+It does not change the full-restore verdict.
+
+**Recovery gaps re-checked against local material (2026-12-15, host only).**
+- The 39 backed-up boot-chain images verify against `SHA256SUMS.images`.
+  The official 17-12 package verifies against its recorded SHA-256 list.
+  **Verified** locally.
+- The 17-12 package contains no programmer or blankflash: no `.elf`,
+  `.mbn`, firehose or single-image file. Its `super` is 17-12 (the
+  `phase5e-super` extraction), not the installed 17-8-2. The third-party
+  17-8 package is a different build (17-8, not 17-8-2) and stays untrusted.
+- Device-unique partitions (persist, modem state, calibration) exist only on
+  the phone. Reading them is a device operation that needs root and `dd`
+  against `/dev/block`, which AGENTS.md §1 reserves for a separate written
+  owner approval. No host material can close this gap.
+
+So the full-restore gaps are unchanged and cannot be closed from the host:
+the 17-8-2 `super`, the device-unique partitions and a trusted blankflash.
+None of them is on the RAM-only return path, which writes nothing.

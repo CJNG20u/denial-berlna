@@ -91,7 +91,8 @@ targeted re-review, FIT `aa6fd12e…7ac81d0` (initramfs `e11d6972…`), see §8.
   board thermistors over SPMI, reads no fuse, and stays outside the eFuse
   gate. **Option A (6F F6):** TSENS with the QFPROM driver built but its node
   disabled; it crosses the eFuse gate and needs an owner decision.
-  Neither is in any candidate.
+  Neither was in a candidate when this section was written. T1 is now
+  variant P8-1T (§9). P8-1 itself is unchanged.
 
 ## 6. What the reviewer is asked to decide
 
@@ -220,3 +221,103 @@ Unchanged and still open: recovery readiness NO-GO, owner recovery and thermal
 decisions, fresh Android baseline, owned-bias parking outside clearance
 (**Assumption**: one persistent panel device), exact-operation approval. No
 review record, no package, no device operation.
+
+## 9. Thermal layer, option T1 (`cebdcaf`), as variant P8-1T
+
+Implements §5 option T1 additively. The display-only P8-1 is unchanged:
+its DTB, config delta and `p8-1.inputs` are byte-identical, so §8 can be
+reviewed independently of this section. **Verified locally**, host only.
+Not independently reviewed.
+
+**What it adds**
+- `kernel/phase8/berlna-thermal.dtsi`: four PMK8350 ADC7 channels with the
+  stock berlna channel numbers, 100 kΩ pull-up, ratiometric calibration,
+  200 µs settle and 1/1 pre-scaling: `xo` 0x044, `quiet` 0x144,
+  `sdm-skin` 0x146 and `chg-skin` 0x34b. Each is cross-checked against the
+  private effective stock DT by label. The ADC-TM5 gen2 (`adc-tm@3400`,
+  disabled upstream) monitors the four channels. There are four thermal
+  zones, polled every 1 s in addition to the ADC-TM threshold IRQ:
+  - passive 45000: step_wise lowers the limit of cooling devices `cpu0`,
+    `cpu4` and `cpu7`, the policy CPUs of the three cpufreq domains that 5H
+    showed on the phone (5H report, `qcom-cpufreq-hw` policies 0–3, 4–6
+    and 7);
+  - critical 60000: hardware protection power-off.
+- `kernel/phase8/thermal.config`: `QCOM_VADC_COMMON`, `QCOM_SPMI_ADC5` and
+  `QCOM_SPMI_ADC_TM5` change from m to y. `THERMAL_EMERGENCY_POWEROFF_DELAY_MS`
+  goes from 0 to 5000. **Why the delay:** a critical trip runs
+  `orderly_poweroff()`, which runs `/sbin/poweroff`. In the stage-1
+  initramfs that is BusyBox, which only sends SIGUSR2 to PID 1. The init
+  script has no trap, so PID 1 ignores the signal and BusyBox exits 0. With
+  0 ms, nothing would power off. With 5000 ms, `kernel_power_off()` runs
+  5 s later, and `emergency_restart()` runs if that fails. P
+  `thermal_core.c:314–331`, `reboot.c:972–1062`. **Verified** by source.
+- No TSENS, QFPROM, GPU, UFS, USB, storage, regulator or cpufreq option
+  changes. The eFuse gate is not crossed.
+
+**Unit (Verified, source).** For these channels the ADC7 reports the
+`adcmap7_100k` value. That table steps 1024 per °C (100 kΩ maps to 25600),
+and it is identical in the stock Lineage kernel. Linux values are therefore
+°C × 1024, the same as Android's. The trips fire at 43.9 °C and 58.6 °C,
+slightly early. A shorted thermistor reads 130048, which trips critical and
+powers off: a safe failure. An open thermistor reads −40960 and would hide
+heat. The runbook's pre-start gate (all four zones between 10240 and
+40960) catches that before the test.
+
+**Tests**
+- `tests/check-phase8-thermal.sh` (rc 0, no build):
+  - the display DTB still equals the P8-1 pin;
+  - `scripts/host/phase8-thermal.py` on both pairs (display, display-touch):
+    exact node and property delta, stock cross-check, trip limits, cooling
+    maps, TSENS, eFuse, GPU and UFS untouched. 22 unsafe mutations are
+    rejected, each for its intended reason;
+  - schema adds no diagnostic;
+  - `tests/phase8-thermal-scale.c` runs the pinned `qcom-vadc-common.c` on
+    the host under ASan/UBSan: monotonic over every code, 25600 at half
+    scale, and ADC-TM5 gen2 threshold codes for 25000, 45000 and 60000
+    that read back within 7 units;
+  - source assertions for the critical path, the init's missing trap, the
+    cpufreq cooling node and both compatibles.
+- `PHASE8_THERMAL=1 tests/check-phase8.sh` at clean `cebdcaf`, run
+  `20261216T012049Z-cebdcaff34a3-thermal`, rc 0. All 5H/6D/6E checks pass,
+  plus the thermal DT checks. The config delta is 22 lines, equal to
+  `config-delta-thermal.expected` (the 18 P8-1 lines plus 4). The storage
+  gate passes. `adc5_driver` and `adc_tm5_driver` are built in. There is no
+  QFPROM, TSENS, UFS or KUnit. The 5H baseline is unchanged before and after.
+- `P8_INPUTS=kernel/phase8/p8-1t.inputs phase8-package.sh validate RUN`:
+  rc 0 twice, with identical derived digests. Nothing was written. P8-1's
+  own `validate` also still passes.
+
+```text
+Image          9171a9396882a0572b66c0f2a55399e9ea46749468a84e471d24222adfbdea16
+Image masked   560e2e2fbc686e2dbec92264ad466fa73681fc3f580ca734f2f274fac459b3e1
+thermal DTB    55791c77ef4c3d3113ae241d059e5247c3583047eb35bc7aaa9074269c2677e9  (display + thermal)
+touch+thermal  33df5bd59090e3e94fa04bc0e78a4fd84c70fce38f3cce520ed98b4e12eb0929  (P8-2/P8-3; not pinned)
+initramfs      490e072cda3184b7f05eb4a5b55d822be09e3269a2379bcdb749b41a7b081546  (= P8-1)
+cmdline        2e578f2cbb356eb859e967da96137636408d7bcbfd5276bd8606ab53af217f10  (= P8-1)
+payload DTB    8a69393a139121a552d99504ff6beaf5ca0522679a5861acbb75d21662ae6a78
+kernel.gz      ea12179117ab81507c068ec88188eea0a360cd4af57ac86a36ecc07293161120
+payload FIT    99532af2e461386022af97a2cf9378b7c2a029b1697c56c43f285c5f8445572b
+```
+
+**Hardware effects a reviewer should weigh**
+- The ADC-TM5 gen2 probe programs the PMK8350 ADC-TM channel, threshold and
+  enable registers over SPMI. This is the same peripheral that Android's
+  driver programs. **Assumption:** Android reprograms it after the return,
+  as it does after any boot.
+- With a wrong channel the critical trip could fire early. The result is a
+  power-off, which is on the safe side. The channel numbers match stock.
+- The session guard in the RAM root (P8-3) still stops at 70000 on any zone.
+  The kernel acts first at 45000 and 60000. Lowering the guard means a
+  rebuilt root, which belongs to P8-3.
+- **Inaccessible** until a trial: the ADC probe on this unit, real
+  readings, ADC-TM interrupts, and PSCI power-off from Linux.
+
+**Packaging.** `package` still reads only `p8-1.inputs`. If the owner
+chooses P8-1T, a reviewed change must point `package` at `p8-1t.inputs`.
+The review record then names the P8-1T digests above. No record, package
+or device operation exists.
+
+**Review asked (if P8-1T is chosen):** read `git diff c039542 cebdcaf`.
+Run `tests/check-phase8-thermal.sh`. Rebuild with `PHASE8_THERMAL=1
+tests/check-phase8.sh` and compare the masked Image digest and both thermal
+DTBs. Run `validate` with `P8_INPUTS=kernel/phase8/p8-1t.inputs`.

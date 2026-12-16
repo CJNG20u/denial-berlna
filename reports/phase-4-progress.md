@@ -418,3 +418,16 @@ issued.** The author cannot review its own fixes, and the owner must sign
 the record. Independent review by Codex is still required. Recovery and
 thermal gates remain open. No packaging or device operation. CI skip
 requested.
+
+## P8-1T thermal layer · host only
+
+**Verified locally** at `cebdcaf` and the following pin commit. The PMK8350
+ADC7 and ADC-TM5 gen2 now read four stock board thermistors, with kernel
+trips at 45000 (cpufreq cooling) and 60000 (forced power-off). The values
+are in the stock table unit, °C × 1024. This is an additive variant: P8-1's
+pins and DTB are unchanged. The owner-reported fresh Android baseline is
+recorded. The recovery gaps were re-checked, are unchanged, and cannot be
+closed from the host. Remaining work: independent review, owner thermal and
+recovery decisions, a signed record and exact-operation approval
+([readiness](phase-8-p8-1-readiness.md)). No approval record, packaging or
+device operation. CI skip requested, no CI result claimed.

@@ -1,0 +1,24 @@
+# P8-1T (native display plus the Phase 8 thermal layer, packet §9; no touch,
+# no RAM root): the exact bytes for review. Same initramfs, U-Boot, control
+# DTB, ABL FDT and cmdline as P8-1 (p8-1.inputs). Only `validate` reads this
+# file (P8_INPUTS=kernel/phase8/p8-1t.inputs); `package` reads p8-1.inputs.
+# Paths are relative to $OUT_DIR. scripts/host/phase8-package.sh refuses any
+# input whose SHA-256 differs. Changing a line here invalidates any review.
+# Kernel and payload source DTB: PHASE8_THERMAL=1 tests/check-phase8.sh. A rebuild differs only
+# in the kernel GNU build-ID; compare with scripts/host/image-buildid-digest.py:
+# masked digest 560e2e2fbc686e2dbec92264ad466fa73681fc3f580ca734f2f274fac459b3e1
+image   phase8-runs/RUN/UNREVIEWED-Image              9171a9396882a0572b66c0f2a55399e9ea46749468a84e471d24222adfbdea16
+dtb     phase8-runs/RUN/UNREVIEWED-display-thermal.dtb 55791c77ef4c3d3113ae241d059e5247c3583047eb35bc7aaa9074269c2677e9
+# scripts/host/phase8-initramfs.sh OUTDIR (no touch firmware); r3 at f9d3021 (late-flip fix)
+initrd  phase8-initramfs/display-r3/initramfs-berlna-phase8.cpio.gz  490e072cda3184b7f05eb4a5b55d822be09e3269a2379bcdb749b41a7b081546
+# Unchanged from the fifth (5H) boot: diagnostic U-Boot, its config and control DTB.
+uboot   preserved-phase5h/artifacts/u-boot-berlna-diag.bin       0f403ed2de8b83d6adf1be7326aaf87013fa856df230abe8feba242ff9ae2620
+ubootcf preserved-phase5h/artifacts/config-u-boot-berlna-diag   cd47e17189a4f63961bf268543a3090346f9a6ed5ab5b4501460f7bb467e41fc
+control preserved-phase5h/artifacts/sm7325-motorola-berlna.dtb  7e63884287bac7f844252ec694c16ee94f22e2b4fc2160ef681ee6b30d615ac8
+# Private live ABL FDT (Phase 3.6 capture), for the placement contract only.
+ablfdt  device-backup/images/live-abl-fdt.dtb                  e7a1b57422e68b2cea6ee42980e2f565ed7ac8e52b85d4168c44e0a912db9f18
+# Derived outputs of `phase8-package.sh validate RUN`, enforced there and by the
+# signed review record in `package` (P8-1 review: derived digests were not enforced).
+derived payload.dtb  8a69393a139121a552d99504ff6beaf5ca0522679a5861acbb75d21662ae6a78
+derived kernel.gz    ea12179117ab81507c068ec88188eea0a360cd4af57ac86a36ecc07293161120
+derived payload.itb  99532af2e461386022af97a2cf9378b7c2a029b1697c56c43f285c5f8445572b
