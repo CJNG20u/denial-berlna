@@ -16,6 +16,13 @@
 #           the 6E/6E.1 touch patches. Panel, MSM KMS, touch and simpledrm are
 #           built in; no KUnit hook; no firmware embedded.
 #
+#   THERMAL PHASE8_THERMAL=1 adds the Phase 8 thermal layer (packet §5 T1):
+#           DTBs display-thermal and display-touch-thermal (scripts/host/
+#           phase8-thermal.py), kernel/phase8/thermal.config in the merge, the
+#           recorded delta config-delta-thermal.expected, and ADC7/ADC-TM5
+#           built in. The run directory gets a "-thermal" suffix. Without it,
+#           the run is exactly the display-only P8-1 build.
+#
 # EVIDENCE: $OUT_DIR/phase8-runs/<UTC>-<commit>/ keeps transcripts, configs,
 # the Image and both DTBs (private, UNREVIEWED host outputs: not a boot
 # image, not authorized for any device). PHASE8_SKIP_BUILD=1 skips the Image.
@@ -24,6 +31,12 @@ assert_no_device_ops
 unset KCONFIG_CONFIG KBUILD_OUTPUT KCONFIG_ALLCONFIG
 export PATH="$TOOLS_PREFIX/usr/bin:${DTSCHEMA_VENV:-$SRC_DIR/.venv}/bin:$PATH"
 need python3 git cpp dtc dt-validate make clang ld.lld nm patch sha256sum fdtget
+thermal=${PHASE8_THERMAL:-0}
+[[ $thermal == 0 || $thermal == 1 ]] || die "PHASE8_THERMAL must be 0 or 1"
+variant= thermal_syms= thermal_note=
+if ((thermal)); then
+	variant=-thermal thermal_syms="adc5_driver adc_tm5_driver" thermal_note=", PMK8350 ADC7 and ADC-TM5"
+fi
 work=$(mktemp -d "${TMPDIR:-/tmp}/phase8.XXXXXXXX")
 work=$(realpath "$work")
 cd "$REPO_ROOT"
@@ -31,7 +44,7 @@ head=$(git rev-parse HEAD)
 dirty=$(git status --porcelain -- kernel tests scripts device | wc -l)
 runs=$(realpath -m "$OUT_DIR/phase8-runs")
 [[ $runs != "$(realpath "$REPO_ROOT")"/* ]] || die "evidence directory inside the repository"
-evidence="$runs/$(date -u +%Y%m%dT%H%M%SZ)-${head:0:12}$(dirty_suffix $((dirty)))"
+evidence="$runs/$(date -u +%Y%m%dT%H%M%SZ)-${head:0:12}$variant$(dirty_suffix $((dirty)))"
 mkdir -p -m 700 "$runs"
 mkdir -m 700 "$evidence"
 keep_evidence() {
@@ -77,6 +90,7 @@ baseline() {
 	echo "repo_head=$head"
 	echo "repo_changes=$dirty"
 	echo "perpetua_pinned=$pinned"
+	echo "variant=${variant:-display}"
 	for x in "$d"/* "$d6d"/{display.config,berlna-display.dtsi,candidate.dts,panel-motorola-berlna-tianma.c,tianma.h,0001-*.patch} \
 		"$d6e"/{berlna-touch.dtsi,candidate.dts,0001-*.patch} "$d6e1"/{touch-builtin.config,0002-*.patch} \
 		device/berlna/sm7325-motorola-berlna.dts "$0"; do
@@ -100,7 +114,7 @@ fi
 # 1. DT. Both candidates come from the unchanged board.
 dts() {
 	cpp -nostdinc -undef -D__DTS__ -x assembler-with-cpp -I "$KERNEL_SRC/include" \
-		-I "$KERNEL_SRC/arch/arm64/boot/dts/qcom" -I device/berlna -I "$d6d" -I "$d6e" "$1" -o "$work/$2.pp"
+		-I "$KERNEL_SRC/arch/arm64/boot/dts/qcom" -I device/berlna -I "$d6d" -I "$d6e" -I "$d" "$1" -o "$work/$2.pp"
 	dtc -q -I dts -O dtb -o "$work/$2.dtb" "$work/$2.pp"
 }
 dts device/berlna/sm7325-motorola-berlna.dts base
@@ -110,9 +124,17 @@ cmp "$work/base.dtb" "$art/sm7325-motorola-berlna.dtb"
 echo "PASS scratch base equals the 5H control DTB"
 python3 -I -B scripts/host/phase6d.py "$work/base.dtb" "$work/display.dtb"
 python3 -I -B scripts/host/phase6e.py "$work/display.dtb" "$work/display-touch.dtb"
+dtbs="display display-touch"
+if ((thermal)); then
+	dts "$d/display-thermal.dts" display-thermal
+	dts "$d/display-touch-thermal.dts" display-touch-thermal
+	python3 -I -B scripts/host/phase8-thermal.py "$work/display.dtb" "$work/display-thermal.dtb" "$stock"
+	python3 -I -B scripts/host/phase8-thermal.py "$work/display-touch.dtb" "$work/display-touch-thermal.dtb" "$stock"
+	dtbs="$dtbs display-thermal display-touch-thermal"
+fi
 # What stays off in both. fdtget prints nothing for a node without status.
 status() { fdtget -t s "$1" "$2" status 2>/dev/null || echo okay; }
-for dtb in display display-touch; do
+for dtb in $dtbs; do
 	for node in /soc@0/gpu@3d00000 /soc@0/ufshc@1d84000 /soc@0/efuse@784000; do
 		[[ $(status "$work/$dtb.dtb" "$node") == disabled ]] || die "$dtb: $node is not disabled"
 	done
@@ -123,8 +145,11 @@ for dtb in display display-touch; do
 	[[ $(fdtget -t s "$work/$dtb.dtb" /soc@0/display-subsystem@ae00000/dsi@ae94000/panel@0 compatible) == \
 		motorola,berlna-tianma-nt36672e ]] || die "$dtb: panel"
 done
-[[ $(status "$work/display.dtb" /soc@0/geniqup@ac0000/spi@a94000) == disabled ]] || die "display-only DTB enables SPI13"
-[[ $(status "$work/display-touch.dtb" /soc@0/geniqup@ac0000/spi@a94000) == okay ]] || die "display-touch DTB lacks SPI13"
+for dtb in $dtbs; do
+	want=disabled
+	[[ $dtb == display-touch* ]] && want=okay
+	[[ $(status "$work/$dtb.dtb" /soc@0/geniqup@ac0000/spi@a94000) == "$want" ]] || die "$dtb: SPI13 is not $want"
+done
 
 # The GMU node keeps its 5H status. msm adds it to the KMS match only through an
 # available GPU node, and its own probe only registers a component.
@@ -135,19 +160,18 @@ echo "PASS GPU, UFS and eFuse disabled in both (GMU reachable only through the G
 schema="$OUT_DIR/kbuild/Documentation/devicetree/bindings/processed-schema.json"
 mkdir "$work/bindings"
 cp "$schema" "$work/bindings/"
-for dtb in base display display-touch; do
+for dtb in base $dtbs; do
 	dt-validate -s "$schema" "$work/$dtb.dtb" 2>&1 | sed 's/^[^:]*: //' | sort >"$logs/schema-$dtb"
 done
 # The panel and touch compatibles are new (6D/6E carry their bindings): only
 # "unknown compatible" style diagnostics for exactly those may be added.
-for dtb in display display-touch; do
+for dtb in $dtbs; do
 	comm -13 "$logs/schema-base" "$logs/schema-$dtb" >"$logs/schema-delta-$dtb"
 	if grep -vE 'motorola,berlna-tianma-nt36672e|novatek,nt36675-spi' "$logs/schema-delta-$dtb"; then
 		die "$dtb adds a schema diagnostic outside the new compatibles"
 	fi
 done
-cp "$work"/{display,display-touch}.dtb "$logs/"
-for dtb in display display-touch; do mv "$logs/$dtb.dtb" "$logs/UNREVIEWED-$dtb.dtb"; done
+for dtb in $dtbs; do cp "$work/$dtb.dtb" "$logs/UNREVIEWED-$dtb.dtb"; done
 echo "PASS upstream schema adds nothing beyond the two new compatibles"
 
 # 2. CONFIG and BUILD.
@@ -179,13 +203,15 @@ cp "$work/gen/commands.h" "$pd/commands.h"
 sha256sum "$pd/commands.h" | sed "s#$pd/##" >"$logs/commands.h.sha256"
 cat "$d/panel.Kconfig" >>"$pd/Kconfig"
 echo 'obj-$(CONFIG_DRM_PANEL_MOTOROLA_BERLNA_TIANMA) += panel-motorola-berlna-tianma.o' >>"$pd/Makefile"
+fragments=("$d6d/display.config" "$d6e1/touch-builtin.config" "$d/display.config")
+((thermal)) && fragments+=("$d/thermal.config")
 ARCH=arm64 "$src/scripts/kconfig/merge_config.sh" -m -O "$obj" "$art/config-berlna-stage1" \
-	"$d6d/display.config" "$d6e1/touch-builtin.config" "$d/display.config" >"$logs/merge" 2>&1 ||
+	"${fragments[@]}" >"$logs/merge" 2>&1 ||
 	{ cat "$logs/merge"; die "merge failed"; }
 make -s -C "$src" O="$obj" ARCH=arm64 LLVM=1 olddefconfig >"$logs/olddefconfig" 2>&1 ||
 	{ cat "$logs/olddefconfig"; die "olddefconfig failed"; }
 cp "$obj/.config" "$logs/config-phase8"
-python3 -I - "$obj/.config" "$d6d/display.config" "$d6e1/touch-builtin.config" "$d/display.config" <<'PYCONFIG' ||
+python3 -I - "$obj/.config" "${fragments[@]}" <<'PYCONFIG' ||
 import re, sys
 def config(path):
     out = {}
@@ -223,12 +249,18 @@ for k in sorted(set(a) | set(b)):
     if a.get(k, "n") != b.get(k, "n"):
         print(f"{k} {a.get(k, 'n')} -> {b.get(k, 'n')}")
 PYDELTA
-if grep -E '^CONFIG_(USB|PHY|TYPEC|EXTCON|SCSI|MMC|MTD|BLK|NVMEM|THERMAL|QCOM_TSENS|ARM_SMMU|CPU_FREQ|REGULATOR)' \
-	"$logs/config-delta"; then
+# The thermal layer's one THERMAL_ option is the forced power-off delay; it is
+# exempt by exact line, and only in the thermal variant.
+exempt='^$'
+((thermal)) && exempt='^CONFIG_THERMAL_EMERGENCY_POWEROFF_DELAY_MS 0 -> 5000$'
+if grep -vE "$exempt" "$logs/config-delta" |
+	grep -E '^CONFIG_(USB|PHY|TYPEC|EXTCON|SCSI|MMC|MTD|BLK|NVMEM|THERMAL|QCOM_TSENS|ARM_SMMU|CPU_FREQ|REGULATOR)'; then
 	die "the delta reaches USB, storage, thermal, SMMU, cpufreq or regulator options"
 fi
-if [[ -f $d/config-delta.expected ]]; then
-	diff "$d/config-delta.expected" "$logs/config-delta" || die "config delta differs from the recorded one"
+expected=$d/config-delta.expected
+((thermal)) && expected=$d/config-delta-thermal.expected
+if [[ -f $expected ]]; then
+	diff "$expected" "$logs/config-delta" || die "config delta differs from the recorded one"
 	echo "PASS config: $(wc -l <"$logs/config-delta") resolved changes over 5H, equal to the recorded delta"
 else
 	echo "NOTE no recorded delta yet: $(wc -l <"$logs/config-delta") changes in config-delta"
@@ -245,9 +277,11 @@ fi
 cp "$obj/System.map" "$logs/System.map"
 map="$obj/System.map"
 for sym in dpu_kms_init msm_dsi_host_init dsi_phy_7nm_7280_cfgs tianma_driver nvt_ts_probe nvt_spi_driver \
-	spi_geni_driver gpi_driver simpledrm_platform_driver mdss_platform_driver msm_fbdev_driver_fbdev_probe; do
+	spi_geni_driver gpi_driver simpledrm_platform_driver mdss_platform_driver msm_fbdev_driver_fbdev_probe \
+	$thermal_syms; do
 	grep -qE " [tTdDbBrR] $sym$" "$map" || die "missing built-in $sym"
 done
+if ((!thermal)) && grep -qE ' [tTdD] (adc5_driver|adc_tm5_driver)$' "$map"; then die "ADC built into the display-only Image"; fi
 # The linker always emits the KUnit suite markers; the sections must be empty.
 for sec in __kunit_suites __kunit_init_suites; do
 	[[ $(awk -v s="${sec}_start" '$3 == s {print $1}' "$map") == \
@@ -259,13 +293,14 @@ fi
 grep -q '^CONFIG_KUNIT=y' "$obj/.config" && die "CONFIG_KUNIT enabled"
 if grep -qE ' [tTdD] (qfprom_driver|tsens_driver|ufshcd_init)$' "$map"; then die "eFuse, TSENS or UFS built in"; fi
 cp "$obj/arch/arm64/boot/Image" "$logs/UNREVIEWED-Image"
-(cd "$logs" && sha256sum UNREVIEWED-Image UNREVIEWED-display.dtb UNREVIEWED-display-touch.dtb) >"$logs/outputs.sha256"
+(cd "$logs" && sha256sum UNREVIEWED-Image $(for dtb in $dtbs; do echo "UNREVIEWED-$dtb.dtb"; done)) >"$logs/outputs.sha256"
 # The kernel's own GNU build-ID varies between builds (it hashes non-loaded
 # ELF sections); every loaded byte does not. Compare rebuilds by this digest.
 python3 -I -B scripts/host/image-buildid-digest.py "$logs/UNREVIEWED-Image" |
 	sed 's#  .*/#  #' >"$logs/image-buildid-masked.sha256"
 echo "PASS ARM64 Image ($(du -h "$obj/arch/arm64/boot/Image" | cut -f1), ${SECONDS}s): MSM KMS, Tianma panel," \
-	"NT36675 touch and simpledrm built in; no GPU node, eFuse, TSENS, UFS or KUnit; not packaged"
+	"NT36675 touch and simpledrm built in$thermal_note;" \
+	"no GPU node, eFuse, TSENS, UFS or KUnit; not packaged"
 cat "$logs/outputs.sha256" "$logs/image-buildid-masked.sha256"
 baseline
 echo "PASS Phase 8 host checks"

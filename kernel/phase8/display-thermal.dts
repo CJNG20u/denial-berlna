@@ -1,0 +1,10 @@
+// SPDX-License-Identifier: (GPL-2.0+ OR BSD-3-Clause)
+/*
+ * Phase 8 scratch-only composition: the unchanged stage-1 board, the 6D
+ * display candidate and the Phase 8 thermal layer (P8-1 with temperatures).
+ * Compiled outside the repository by tests/check-phase8.sh (PHASE8_THERMAL=1)
+ * and tests/check-phase8-thermal.sh. Not in any Makefile, payload or image.
+ */
+#include "sm7325-motorola-berlna.dts"
+#include "berlna-display.dtsi"
+#include "berlna-thermal.dtsi"
