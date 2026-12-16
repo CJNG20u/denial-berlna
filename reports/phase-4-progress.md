@@ -363,3 +363,14 @@ device operation, no independent review claimed.
 - **Review packet**: [phase-8-review-packet.md](phase-8-review-packet.md).
 - Stopped at the independent review gate. No boot image exists, and there was
   no device operation.
+
+## P8-1 independent review · NO-GO
+
+**Verified** at `6f47719fc93aab237c29d1495f3171fd03cf8bbd`.
+[Independent report](phase-8-p8-1-independent-review.md) records the clean-tree
+runner failure, status-only workaround, successful full rebuild, matching
+masked Image and DTBs, unchanged 5H baseline and passing host validation.
+Strict KMS discovery rejects the selected driver. Probe failure can release
+VDDI under inherited bias. Watchdog output can block. Recovery and thermal
+gates remain open. No approval record, packaging or device access.
+Local validation only. CI skip requested, no CI result claimed.
