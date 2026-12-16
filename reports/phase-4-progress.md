@@ -844,3 +844,128 @@ Passing: `check-phase8-g1.sh` (with the r2 archive under BusyBox),
 `check-phase8-package-cmdline.sh`, and `P8_VARIANT=p8-g1 validate`. CI unverified.
 Next: r2 packaging sign-off, the owner's signature and written approval of one boot.
 Nothing was packaged and the phone was not accessed.
+
+## 2026-12-16 · G1 r2 independent delta review
+
+**Verified** c2702fd → 2f4d35a. [Host packaging GO](phase-8-g1-r2-review.md)
+for FIT d7307d3b only. Local G1 (51 cases), supplemental timestamp and
+thermal replay, guard, package variant, cmdline, G1 validate and unsigned
+record parser passed. CI unverified. Private hardware log inaccessible.
+Owner signature pending. No packaging or device operation performed.
+
+## 2026-12-16 · Boot #12 follow-up: failed re-boots diagnosed (host side)
+
+**Owner report:** boot #12 (G1 r2) brought up the ADSP, thermal correction and
+native DRM. Touch firmware download failed (NVT `nvt_check_fw_reset_state`, deferred).
+`reboot -f` via picocom returned to Android. The next two `fastboot boot` attempts
+"returned to Android".
+
+**Verified (host kernel journal, ms timestamps):** neither attempt skipped the
+image. ABL → U-Boot (`18d1:4ee0`) → Linux gadget (`1d6b:0104`) enumerated both
+times, and Linux died **0.8–1.3 s after `booti`**. The phone then powered up
+about 1.5 s later as `22b8:2eb7` with mass storage (Motorola off-mode
+charging; once it then stayed silent for about 6 min), not as Android
+(`2e76`). Android pstore was empty, and `POWERUPREASON` (read-only via su)
+only covers the later charger → Android transition.
+
+**Assumption (strong, not yet observed on a console):** this is a power-off
+inside the pre-ADSP window. With the post-ABL GPIO2 sink, chg-skin reads a
+bogus 57674–59289 before the ADSP releases GPIO2 (1.05–1.24 s). The value
+rises with board temperature (boots 9–12: about −80 raw per °C xo), and
+boot #12 started only about 0.7k below the 60000 critical trip. The failed
+attempts followed a warm Linux session plus Android. Timing doesn't fit the
+5 s emergency-poweroff delay, so the trigger is either the kernel trip's
+forced power-off or the ADSP charger firmware reading the same thermistor.
+Both are avoided by starting from a cool board.
+
+**Mitigation (no thermal limit changed):** a pre-boot Android read-only gate,
+`chg_therm ≤ 30.5 °C` and `xo-therm-usr ≤ 30.0 °C`. The verified G1 r2
+image (`payload.itb d7307d3b`) is reused unchanged.
+
+**Host tooling:** `scripts/host/acm-log.py` wrote to the O_NONBLOCK port
+without handling EAGAIN, and dropped stdin on the first full buffer (boot
+#12's input problem). It now waits for POLLOUT and keeps input attached. It
+also has a new `--cmd-fifo` so a background capture can take commands. 7/7
+`tests/test-acm-log.py` pass.
+
+## 2026-12-16 · Boot #13 (G1 r2, owner-approved): KMS-DONE, RAM root switched, Denial blocked by a stale rootfs image
+
+**Verified (private ACM and host logs):**
+- **Boot.** The pre-boot gate passed (Android chg_therm 30.4 °C, xo 29.9 °C,
+  display off). The same r2 image (`payload.itb d7307d3b`) booted on the first
+  attempt with no early power-off, which supports the cool-board mitigation.
+  ADSP up at 0.69 s, GPIO2 r2 state at 0.93 s, one ADSP up, no crash lines.
+  Battery Charging, 99 %, 27.0 °C.
+- **KMS.** `KMS-DONE`: 300 flips at 143.1 Hz on 1080×2460@144. The owner saw
+  the colour pattern.
+- **RAM root.** The host firewall (UFW) blocked TCP 8080 on the NCM link until
+  the owner added an interface-scoped allow rule. Then `ROOTFS-FETCH`,
+  `SHA-256 verified`, `ROOTFS-FIRMWARE`, `ROOTFS-GUARD`, `ROOTFS-SWITCH`,
+  and systemd 262 autologin on ttyGS0.
+- **Blocker: stale image.** The served `rootfs.tar.gz` (`f0c5aafc`,
+  2026-12-15 14:20) predates `2b2a6c1`. Against `denial/berlna-display-only` it
+  differs in `etc/denial/session.conf` (no `LIBGL_ALWAYS_SOFTWARE`/`kms_swrast`),
+  `berlna-session-guard.service` (`Type=simple`, no watchdog) and
+  `usr/lib/berlna/session-guard`, and lacks `denial.service.d/thermal.conf`
+  (BindsTo guard). Results:
+  - the guard stopped with `STOP readiness notification` (no `NOTIFY_SOCKET`
+    under `Type=simple`);
+  - Denial was not bound to the guard;
+  - `deniald` aborted (SIGABRT, start-limit-hit) with `could not create EGL
+    display for /dev/dri/card1 … DRI2: failed to get compatible render
+    device` (display-only msm-kms, no render node, no swrast override).
+
+  The three corrected files were written into the RAM root (hashes equal to
+  the repo) at 19:27–19:28 UTC. Before the guard and Denial were started, the
+  phone powered off at 19:28:11 (shell hang-up about 1 s earlier, then
+  off-mode charging `2eb7`). Cause **Inaccessible**: the RAM journal was lost.
+  Candidates are logind's default `HandlePowerKey=poweroff` or a kernel
+  orderly power-off request. Last reading at the switch: chg-skin 35.9 °C,
+  rising during extraction.
+
+Next: rebuild the rootfs image with the current overlay (preserving
+`f0c5aafc`), then the owner's approval of one boot.
+
+**Update:** the owner confirms the 19:28:11 power-off was an accidental
+power-key press (logind's default `HandlePowerKey=poweroff`), not a fault.
+
+**Rootfs repack (host only):** the old image is preserved as
+`phase8-rootfs/image-f0c5aafc`. The current `denial/berlna-rootfs` and
+`denial/berlna-display-only` overlays were applied over the existing built
+root in the same unprivileged namespace, and every overlay file was
+byte-compared. `make-image.sh` then produced `rootfs.tar.gz`
+**`dbee64e6e5af5ba51f60dd72510f5625d1a286fd12ed8826f5f40f1e2bd8f51c`**
+(587845348 bytes, installed 1675868113). The phone side pins no image hash;
+it verifies the served manifest.
+
+## 2026-12-16 · Boot #14 (G1 r2, owner-approved): Denial Mobile home screen on berlna
+
+**Verified (private ACM and host logs; owner visual confirmation):**
+- **Boot.** Gate passed (chg_therm 30.3 °C, xo 29.9 °C). First-try boot of the
+  same r2 image. ADSP up at 1.07 s, GPIO2 r2 state at 1.28 s, no crash lines.
+  Battery Charging, 27.0 °C.
+- **KMS.** `KMS-DONE` at 144.0 Hz; the owner saw the pattern.
+- **RAM root.** The rebuilt rootfs (`dbee64e6`) fetched, verified and switched.
+  The guard (now `Type=notify` with watchdog) reported `ready` and sampled all
+  six zones plus the battery every 10 s. Denial is bound to it.
+- **Blocker: GBM.** `deniald` still failed `DRI2: failed to get compatible
+  render device`. Mesa 26.3's `dri_gbm.so` creates a software GBM screen only
+  with `GBM_ALWAYS_SOFTWARE=1`. `LIBGL_ALWAYS_SOFTWARE` and
+  `MESA_LOADER_DRIVER_OVERRIDE=kms_swrast` alone are not enough on the
+  KMS-only card.
+- **Fix, applied live.** Appending `export GBM_ALWAYS_SOFTWARE=1` to the RAM
+  root's `session.conf` and restarting `denial.service` brought up the Flutter
+  shell at 1080×2460@144 (llvmpipe), Xwayland and the keyboard. **The owner
+  saw the Denial home screen.** The fix is now in
+  `denial/berlna-display-only/etc/denial/session.conf`.
+- **Session.** About 9 min. At the end: board zones 33.7–35.5 °C, battery
+  29 °C, deniald RSS 586 MB, no guard STOP. Ended by `reboot -f` (ACM FIFO);
+  the phone returned to Android.
+- **Touch (deferred, owner report: not working).** `NVTCapacitiveTouchScreen`
+  is registered, but `nvt_download_firmware_hw_crc` fails
+  (`nvt_check_fw_reset_state` retry 11, buf 0x00…). The bin CRCs equal the
+  golden ones, but the hardware results differ (ilm `0xC7D7FA8D`, dlm
+  `0x30F08290`), ending in `bring-up failed (-1), IRQ off`. Firmware
+  `novatek_ts-NT36675-21061805-603a-berlna.bin`.
+
+Rootfs repacked with the fix: `rootfs.tar.gz` **`6cea47662c27d42aebc5ae5f55af7039aacae7267b4b4586a6a668892a806e97`** (`dbee64e6` preserved). Next: touch (host-side investigation).

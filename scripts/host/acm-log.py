@@ -15,6 +15,11 @@ Usage:
     scripts/host/acm-log.py --log /path/outside/repo/acm.log
     scripts/host/acm-log.py --list
     scripts/host/acm-log.py --device /dev/ttyACM0 --log ... --idle-timeout 600
+    scripts/host/acm-log.py --log ... --reconnect --cmd-fifo /private/acm.cmd &
+    printf '%s\n' 'cat /run/markers' > /private/acm.cmd
+
+--cmd-fifo lets a background capture take commands without a terminal: each
+line written to the FIFO is sent to the port and logged as a >>> line.
 
 No root is needed if the user is in the dialout group. ModemManager must not be
 probing the port; the procedure requires it to be stopped first.
@@ -69,16 +74,47 @@ def open_port(device: str, writable: bool = False) -> int:
     return fd
 
 
+def write_all(fd: int, data: bytes, timeout: float = 5.0) -> None:
+    """Write all of data to a non-blocking port, waiting while it is full.
+
+    The ACM port is opened O_NONBLOCK, so a full gadget buffer raises EAGAIN.
+    Boot #12 lost its interactive input to exactly that; wait for POLLOUT.
+    """
+    deadline = time.monotonic() + timeout
+    view = memoryview(data)
+    while view:
+        try:
+            written = os.write(fd, view)
+            view = view[written:]
+            continue
+        except BlockingIOError:
+            pass
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            raise TimeoutError(f"port stayed full for {timeout:.0f}s")
+        select.select([], [fd], [], min(remaining, 0.2))
+
+
+def open_fifo(path: Path) -> int:
+    if not path.exists():
+        os.mkfifo(path, 0o600)
+    # O_RDWR keeps a writer open, so the FIFO never reports EOF between commands.
+    return os.open(path, os.O_RDWR | os.O_NONBLOCK)
+
+
 def stamp() -> str:
     now = datetime.now(timezone.utc)
     return now.strftime("%Y-%m-%dT%H:%M:%S.") + f"{now.microsecond // 1000:03d}Z"
 
 
 def run(device: str | None, log: Path, idle_timeout: float, reconnect: bool,
-        forward_stdin: bool = False) -> int:
+        forward_stdin: bool = False, cmd_fifo: Path | None = None) -> int:
     log.parent.mkdir(parents=True, exist_ok=True)
     buffer = b""
     input_buffer = b""
+    fifo_buffer = b""
+    fifo_fd = open_fifo(cmd_fifo) if cmd_fifo is not None else None
+    writable = forward_stdin or fifo_fd is not None
     last = time.monotonic()
     stdin_fd = sys.stdin.fileno() if forward_stdin else None
     saved_term = None
@@ -109,7 +145,7 @@ def run(device: str | None, log: Path, idle_timeout: float, reconnect: bool,
                             continue
                         target = found[-1]
                     try:
-                        fd = open_port(target, writable=forward_stdin)
+                        fd = open_port(target, writable=writable)
                     except OSError as error:
                         if not reconnect:
                             out.write(f"# cannot open {target}: {error}\n")
@@ -120,7 +156,23 @@ def run(device: str | None, log: Path, idle_timeout: float, reconnect: bool,
                     last = time.monotonic()
 
                 watch = [fd] + ([stdin_fd] if stdin_fd is not None else [])
+                watch += [fifo_fd] if fifo_fd is not None else []
                 ready, _, _ = select.select(watch, [], [], 0.5)
+                if fifo_fd is not None and fifo_fd in ready:
+                    try:
+                        fifo_buffer += os.read(fifo_fd, 4096)
+                    except BlockingIOError:
+                        pass
+                    while b"\n" in fifo_buffer:
+                        line, fifo_buffer = fifo_buffer.split(b"\n", 1)
+                        text = line.decode("utf-8", "replace").rstrip()
+                        try:
+                            write_all(fd, line.rstrip(b"\r") + b"\n")
+                        except (OSError, TimeoutError) as error:
+                            out.write(f"[{stamp()}] # cmd NOT sent ({error}): {text}\n")
+                            continue
+                        out.write(f"[{stamp()}] >>> {text}\n")
+                        last = time.monotonic()
                 if stdin_fd is not None and stdin_fd in ready:
                     typed = os.read(stdin_fd, 256)
                     if b"\x1d" in typed:  # Ctrl-] leaves the logger
@@ -128,10 +180,11 @@ def run(device: str | None, log: Path, idle_timeout: float, reconnect: bool,
                         return 0
                     if typed:
                         try:
-                            os.write(fd, typed)
-                        except OSError as error:
+                            write_all(fd, typed)
+                        except (OSError, TimeoutError) as error:
+                            # Keep stdin attached: one failed write must not
+                            # end interactive control of the session.
                             out.write(f"# write error: {error}\n")
-                            stdin_fd = None
                             continue
                         last = time.monotonic()
                         input_buffer += typed
@@ -174,6 +227,8 @@ def run(device: str | None, log: Path, idle_timeout: float, reconnect: bool,
                 termios.tcsetattr(stdin_fd, termios.TCSANOW, saved_term)
             if fd is not None:
                 os.close(fd)
+            if fifo_fd is not None:
+                os.close(fifo_fd)
 
 
 def main(argv=None) -> int:
@@ -184,6 +239,8 @@ def main(argv=None) -> int:
     parser.add_argument("--reconnect", action="store_true")
     parser.add_argument("--forward-stdin", action="store_true",
                         help="forward typed input to the port (logged as >>> lines)")
+    parser.add_argument("--cmd-fifo", type=Path,
+                        help="FIFO whose lines are sent to the port (logged as >>> lines)")
     parser.add_argument("--list", action="store_true")
     args = parser.parse_args(argv)
 
@@ -199,11 +256,12 @@ def main(argv=None) -> int:
     if args.log is None:
         print("--log is required (keep it outside the repository)", file=sys.stderr)
         return 2
-    if Path(args.log).resolve().is_relative_to(Path.cwd().resolve()):
-        print("refusing to write the log inside the working tree", file=sys.stderr)
-        return 2
+    for private in [args.log] + ([args.cmd_fifo] if args.cmd_fifo else []):
+        if Path(private).resolve().is_relative_to(Path.cwd().resolve()):
+            print("refusing to write the log inside the working tree", file=sys.stderr)
+            return 2
     return run(args.device, args.log, args.idle_timeout, args.reconnect,
-               args.forward_stdin)
+               args.forward_stdin, args.cmd_fifo)
 
 
 if __name__ == "__main__":
