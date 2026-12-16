@@ -285,3 +285,26 @@ passed with the derived pins. Checks run: `check-phase6d.sh`,
 5H baseline passed before and after. Not repeated: Phase 7 tests and the
 RAM-root emulation (unchanged code). No review record, package or device
 operation. CI skip requested.
+
+## P8-1 second re-review corrections · ready for targeted re-review
+
+**Verified locally** at `f9d3021` (code) plus the pin and documentation
+commit. The three NO-GO items of the
+[targeted re-review](phase-8-p8-1-independent-rereview.md) are fixed. Each
+has a regression test that fails on `196e1b8`. The table is in
+[packet §8](phase-8-review-packet.md#8-second-targeted-re-review-corrections-at-f9d3021).
+
+- **Review record**: the gate reads the record once and verifies those
+  same bytes. It allows exactly one decision line, and that line must be
+  `approved`. There are 18 refusals, including a conflicting signed record
+  and a file changed between parse and verify.
+- **M1 late final flip**: the deadline is checked at each completion.
+  Codex's 20 s / 300 profile gives code 7 with no success marker.
+- **Runner trap**: `stop_pid` is used in both QEMU/server runners.
+  `check-kms-test.sh` returns 0.
+
+The kernel was reused because its inputs are unchanged since `434ceb1`.
+`check-phase8.sh` (no build) passed and the DTBs are identical. The
+initramfs `490e072c…` changes only the KMS test. The FIT is `6ce6ee8e…`.
+`validate` passed. No review record, package or device operation.
+CI skip requested.

@@ -397,3 +397,14 @@ the parser and conflicting decisions pass. KMS runner exited 1 during
 cleanup despite passing assertions. Recovery and thermal gates remain
 open. No approval record, packaging or device operation. CI skip requested,
 no CI result claimed.
+
+## P8-1 second re-review corrections · ready for targeted re-review
+
+**Verified locally** at `f9d3021` plus the pin commit. The review record is
+parsed and verified from one byte string, and conflicting decisions are
+refused. A late final flip is failure 7. The runner EXIT traps tolerate an
+empty or already exited PID. The kernel and DTBs were reused unchanged. The
+initramfs and FIT were repinned, and `validate` passed. See
+[packet §8](phase-8-review-packet.md). Recovery readiness stays NO-GO. No
+approval record, packaging or device operation. CI skip requested, no CI
+result claimed.

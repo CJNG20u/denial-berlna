@@ -22,8 +22,9 @@ One RAM-only `fastboot boot`. Nothing is written to the phone.
 Exact inputs: `kernel/phase8/p8-1.inputs`. The digests the packaged payload must
 have are pinned there as `derived` lines and enforced by
 `scripts/host/phase8-package.sh validate` (payload DTB `1b3c4e97…ecbf3`,
-kernel.gz `10a671c7…c47f4a`, FIT `aa6fd12e…7ac81d0`). Superseded after the
-NO-GO review: kernel.gz `86b2751c…68d83`, FIT `59625e61…8614a`.
+kernel.gz `10a671c7…c47f4a`, FIT `6ce6ee8e…4fe3c60d`). Superseded: after the
+NO-GO review, kernel.gz `86b2751c…68d83` and FIT `59625e61…8614a`; after the
+targeted re-review, FIT `aa6fd12e…7ac81d0` (initramfs `e11d6972…`), see §8.
 
 ## 2. Reading order
 
@@ -154,3 +155,68 @@ an **Open** edge outside P8-1); and the rebuild by masked digest.
 Unchanged and still open: recovery readiness NO-GO, owner recovery and thermal
 decisions, fresh Android baseline, exact-operation approval. No review record,
 no package, no device operation.
+
+## 8. Second targeted re-review (corrections at `f9d3021`)
+
+The [targeted re-review](phase-8-p8-1-independent-rereview.md) of `834f9a2`
+closed H1, H2 (for P8-1), M2, L1 and L2, and returned NO-GO on three software
+issues. Each correction has a regression test that fails on `196e1b8` and
+passes on `f9d3021`. **Verified locally**, host only.
+
+| Finding | Correction | Regression test |
+|---|---|---|
+| High: signature and parsed contents could be different bytes; conflicting decisions passed | `scripts/host/review-record.py`: the record is read once into one byte string. That buffer is parsed and the same bytes go to `ssh-keygen -Y verify` on stdin; the file is never reopened. Any line starting `independent-review` (case and spacing ignored) is a decision line. Exactly one is allowed, and it must be exactly `independent-review: approved` | `tests/test-review-record.py`, 5 new refusals (18 total): one signed record that approves and rejects; the same with altered spacing and case; a single non-approval decision; Codex's `Path.read_text` mock (approved text, signed rejection on disk); the file replaced by a signed rejection between parse and verify, with the gate loaded in-process. The old gate returned PASS on the conflict, the mock and the swap cases |
+| Medium: M1 accepted a late final flip | `tools/kms-test/berlna-kms-test.c`: the completion time of each flip is checked against the deadline before it is counted. A required flip that completes late, the last one included, is `KMS-FAIL 7 incomplete: N of M flips within S s; flip N+1 completed … late`. No `KMS-FLIP-OK` or `KMS-DONE` is printed. Extra touch-session flips past `--frames` are dropped. The 1 s flip timeout, the watchdog (`--seconds` + 15 s, exit 9) and the runbook's independent 45 s operator abort are unchanged | `tests/test-kms-strict.py` with `KSTUB_FLIP_US_AT` added to `tests/kms-stub.c`: Codex's profile at the real 20 s / 300 settings (298 × 63.5 ms, then 0.6 s and 0.9 s): code 7 after 20.5 s with no success marker. 2 × 650 ms in 1 s: code 7. On-time control (final flip 0.7 s, inside 2 s): rc 0. The old binary printed `KMS-FLIP-OK frames=300` and `KMS-DONE` with rc 0 on Codex's profile |
+| Runner: EXIT trap `kill ""` returned 1 | `stop_pid` in `scripts/lib.sh` does nothing for an empty, unset or non-numeric PID and ignores a process that has already exited. It is used by `tests/check-kms-test.sh` and also by `tests/check-phase8-initramfs.sh`, which had the same defect unquoted (rc 2, cleanup skipped) | `tests/check-runner-trap.sh`: empty, unset, exited, exited-then-cleared, live and nonexistent PIDs each give rc 0 and remove the work directory. It also shows that the old form still fails under `set -euo pipefail`, and lints for `trap '…kill …'`. `check-kms-test.sh` now returns 0 end to end |
+
+**Kernel reused, not rebuilt.** `git diff 434ceb1 f9d3021 -- kernel device
+initramfs` touches only `kernel/phase8/p8-1.inputs`, which is not a build
+input. The Image, both DTBs and the resolved config come from private run
+`20261216T003124Z-434ceb1962b2`. Its `SHA256SUMS` re-verified, and the
+re-review's independent rebuild matched it by masked digest.
+`PHASE8_SKIP_BUILD=1 tests/check-phase8.sh` at `f9d3021`
+(run `20261216T005533Z-f9d30219bf38`, clean, rc 0) passed. It covered schema,
+mutation, config-delta and storage checks, and the 5H baseline before and
+after. Both DTBs are byte-identical to the pins.
+
+**Initramfs** `display-r3`, built at clean `f9d3021`, twice, identical. Its
+newc headers and contents match `display-r2` in all 397 entries except
+`usr/bin/berlna-kms-test` (mode, owner, mtime and size equal; contents
+`c44126be…` → `9f6516fa…`). `dev/console` is still c 5 1, mode 0600.
+`check-phase8-initramfs.sh` passed with static file-set checks and
+timeout/corrupt/switch emulation, rc 0.
+
+```text
+Image          ec3baca0034a32b6a00b11a79b021ace0b6399c74ac95bbe78088fdc848d78fa  (unchanged, reused)
+Image masked   56f712ec4fede932118653d53e52b44fcd64a0bb579a4589f4c2357dc1b9d50b  (unchanged)
+display DTB    7be63204584285b4cf2c8b610d964ca1b9b5439a49b7fa4240d3ad1c3d7c0a42  (unchanged)
+second DTB     7afb680be33531f7073ac45005214453cdf1b67f9d061736f8ae0e285a92f938  (unchanged)
+initramfs      490e072cda3184b7f05eb4a5b55d822be09e3269a2379bcdb749b41a7b081546  (new: KMS test only)
+cmdline        2e578f2cbb356eb859e967da96137636408d7bcbfd5276bd8606ab53af217f10  (unchanged)
+payload DTB    1b3c4e97b133c0e720e08a04f56dc87504978823c90876f8ee31791a625ecbf3  (unchanged)
+kernel.gz      10a671c7acc200e547a7effbf1a6187a8020c74855fbb8003773787004c47f4a  (unchanged)
+payload FIT    6ce6ee8e26ed4380b0ca9bfdd0722c0d2283cd1f540812cfc7ac152c4fe3c60d  (new: ramdisk)
+```
+
+`scripts/host/phase8-package.sh validate 20261216T003124Z-434ceb1962b2`
+passed the seven input pins, cmdline, payload DTB, FIT hashes, placement
+contract (ABL load address GUARDED at runtime, as before) and all three
+derived pins. Before `payload.itb` was repinned, it refused the old FIT pin.
+It wrote nothing. `package` was not run.
+
+**Minimal re-review asked:**
+
+1. Read `git diff 196e1b8 f9d3021`: the three fixes and their tests.
+2. Run `python3 -IB tests/test-review-record.py "$PWD"`,
+   `tests/check-runner-trap.sh` and `tests/check-kms-test.sh` (outside a
+   LeakSanitizer-restricted sandbox).
+3. Rebuild the initramfs with `scripts/host/phase8-initramfs.sh DIR`. Compare
+   it with `490e072c…`, and with `display-r2` by newc entry.
+4. Run `phase8-package.sh validate 20261216T003124Z-434ceb1962b2` against
+   the pins in this commit.
+
+No kernel rebuild is needed unless the reviewer doubts the input diff above.
+Unchanged and still open: recovery readiness NO-GO, owner recovery and thermal
+decisions, fresh Android baseline, owned-bias parking outside clearance
+(**Assumption**: one persistent panel device), exact-operation approval. No
+review record, no package, no device operation.
