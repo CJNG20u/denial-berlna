@@ -1015,3 +1015,28 @@ Rootfs repacked with the fix: `rootfs.tar.gz` **`6cea47662c27d42aebc5ae5f55af703
   3. run the clean-tree and baseline KUnit runs;
   4. get the Codex re-review;
   5. get the owner's signature and boot approval.
+
+### 2026-12-16 · P8-T1 r2 resumed, paused before re-review
+
+- **r2 kernel:** clean run `20261216T204205Z-a9dd239b97da-thermal-glink-touchdiag`,
+  PASS. Image `c8587743…` (masked `b9b800d7…`). Config and all DTBs are
+  byte-identical to G1 r2.
+- **Pins:** `p8-t1.inputs` is refreshed for r2 and validates. The derived
+  digests are `payload.dtb d37fd4ec…` (= G1 r2), `kernel.gz 8c419f09…` and
+  `payload.itb aba29307…`. The STALE note is removed.
+- **KUnit:**
+  - The baseline 6E.1 harness at `a9dd239` passes.
+  - The clean-tree `PHASE6E1_TOUCHDIAG=1` run at `3d52b2d` passes:
+    lifecycle 22/22, touchdiag 7/7, no splats.
+  - The first clean run missed RBUF and FWBUF in the site test. An
+    experiment kernel's ordinal map showed the probe sequence shifting by one
+    between identical attempts (226–231 fault-able calls per clean probe).
+    Page priming did not help and was removed.
+  - Fix: each ordinal is tried several times, and the complete bitmap is
+    still required.
+- **Next:**
+  1. the reproducibility rebuild at HEAD (stopped when we paused);
+  2. a second touchdiag run for stability;
+  3. the packet §7 update;
+  4. the Codex r2 re-review (brief prepared in the session scratchpad);
+  5. owner signature, packaging, then owner boot approval.

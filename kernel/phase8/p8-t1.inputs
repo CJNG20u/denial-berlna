@@ -1,11 +1,9 @@
-# STALE (r1): these pins describe the r1 Image (0006 before 4961b73). r2 is not built or pinned.
-# Do not package from this file until it is refreshed from an r2 build and re-reviewed.
-# P8-T1 (touch download diagnostics): P8-G1 r2 with the 0006+0007 kernel Image. DTB, initramfs,
+# P8-T1 r2 (touch download diagnostics): P8-G1 r2 with the r2 0006+0007 kernel Image. DTB, initramfs,
 # cmdline, U-Boot and ABL pins are P8-G1 r2's, byte for byte (the build reproduces every G1 DTB).
-# PHASE8_THERMAL=1 PHASE8_ADC_DIAG=1 PHASE8_ADSP=1 PHASE8_GLINK=1 PHASE8_TOUCHDIAG=1 tests/check-phase8.sh at aed6aa4
-# 20261216T200216Z-aed6aa403894-thermal-glink-touchdiag (repo_changes=0, verdict=PASS)
-# masked digest 370fa3431889638caf94da9a4ce52d5f6008400f9e6226914eace14a5639cf8a; config-phase8 equal to G1 r2
-image   phase8-runs/RUN/UNREVIEWED-Image                    360ce631f6c47de65d6c1adedad9ca40f2e51e23185fe3c8fdf162fe29515d21
+# PHASE8_THERMAL=1 PHASE8_ADC_DIAG=1 PHASE8_ADSP=1 PHASE8_GLINK=1 PHASE8_TOUCHDIAG=1 tests/check-phase8.sh at a9dd239
+# 20261216T204205Z-a9dd239b97da-thermal-glink-touchdiag (repo_changes=0, verdict=PASS); config-phase8 equal to G1 r2
+# masked digest b9b800d7affba785ced14ce9e15640375acb28e9ab9a9cba856321509950e9f9
+image   phase8-runs/RUN/UNREVIEWED-Image                    c8587743672ea5ebc1fecf3d0b31261c533cc6b4d711e83b3d2dde3744b217cd
 dtb     phase8-runs/RUN/UNREVIEWED-display-touch-thermal-glink.dtb 056ce90f10ab01e1fd63c1656d106b9eae2871d4f7606c8a7c9c0b6588a5f1b3
 initrd  phase8-initramfs/display-glink-r2/initramfs-berlna-phase8.cpio.gz 19827fbe2a346a9dd8c829b1026bfa0e4dd1b6397700a9b6aa55b8e6bb34cd02
 # Unchanged from the fifth (5H) boot: diagnostic U-Boot, its config and control DTB.
@@ -18,5 +16,5 @@ ablfdt  device-backup/images/live-abl-fdt.dtb                  e7a1b57422e68b2ce
 cmdline p8-g1.cmdline f9d8d8dbe088a91bcdb16e5dceacfa997cb68325ca9aa667f0a6bc629fb79680
 # Derived outputs of `phase8-package.sh validate RUN`, enforced there and by the signed review record.
 derived payload.dtb d37fd4ec33edd1d3774c5012f874f0267955d4bd0bf9fc582e98bb0114f81d29
-derived kernel.gz 2d2c42b3d2a071eadb67c1db4d71ab1bdd748d025cd433912a5cde59f0942420
-derived payload.itb 23eec9e79c47dbcf58426bc819e3122645bf99688213f4694e54b15ce4335cdd
+derived kernel.gz 8c419f09a61b2ec0a6895bb8a8eb13667c1e2863ec2ec71c5d0b7febb68258ca
+derived payload.itb aba2930793c269346eeb0cc20e5df202fd91ff2defd59e5d57f958f058884119
