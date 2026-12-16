@@ -5,6 +5,16 @@ owner decision or a signature. None is host engineering work. There was no
 device operation, no flashing, no partition change, no packaging and no
 review record.
 
+> **Update 2026-12-16, sixth boot.** The owner booted the packaged P8-1. It
+> reached `SHELL-READY` with no KMS takeover. Cause: the DSI refgen
+> regulator was `=m` ([sixth-boot report](phase-8-sixth-boot.md)). P8-1 cannot
+> demonstrate native display. **P8-1T (repinned at `60a2584`, refgen built in)
+> is the next candidate.** It needs independent review of
+> [packet §9 and §10](phase-8-review-packet.md), a signed record for its
+> digests, a reviewed change that points `package` at `p8-1t.inputs`, and
+> fresh written owner approval. The P8-1T artifact row below refers to the
+> earlier `cebdcaf` pins.
+
 ## Closed in this step
 
 | Item | Evidence |

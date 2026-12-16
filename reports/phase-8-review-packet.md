@@ -321,3 +321,39 @@ or device operation exists.
 Run `tests/check-phase8-thermal.sh`. Rebuild with `PHASE8_THERMAL=1
 tests/check-phase8.sh` and compare the masked Image digest and both thermal
 DTBs. Run `validate` with `P8_INPUTS=kernel/phase8/p8-1t.inputs`.
+
+## 10. Sixth-boot finding: DSI refgen built in (`60a2584`), P8-1T only
+
+The sixth physical boot ran the exact P8-1 image to `SHELL-READY` with no
+KMS takeover. On the host: the SC7280 DSI controller requires `refgen`
+(`dsi_cfg.c:219–226`, `dsi_host.c:2166`). The DT supplies it from
+`regulator@88e7000`. Its driver was `=m`, and the RAM-only initramfs loads no
+modules, so `msm_dsi` could never probe and MSM never bound. Full evidence:
+[sixth-boot report](phase-8-sixth-boot.md). **Not independently reviewed.**
+
+**Change (`git diff a6710d8 60a2584`, code only)**
+- `kernel/phase8/refgen.config`: `CONFIG_REGULATOR_QCOM_REFGEN=y`, applied only
+  with `PHASE8_THERMAL=1`.
+- `tests/check-phase8.sh`: the delta gate's regulator ban exempts exactly
+  `CONFIG_REGULATOR_QCOM_REFGEN m -> y`, in the thermal variant only. This
+  corrects §9's "no regulator option" for P8-1T. `qcom_refgen_driver` is
+  required in P8-1T and forbidden in P8-1. The supplier gate runs on every
+  DTB.
+- `scripts/host/phase8-supplier-gate.py`: every provider of an enabled display
+  node must have a `=y` driver. P8-1 must reproduce exactly the refgen
+  defect.
+- `config-delta-thermal.expected` adds that one line. P8-1T pins are repinned
+  (Image and derived digests only; report §5).
+
+**Hardware effect to weigh.** The refgen node has no constraints, so Linux
+never writes its enable register: an enable on an already-on refgen is a
+no-op, and a disable or late cleanup never turns it off (`core.c:2058,3164–3172,3274,6819`).
+The real change is that **MSM now binds at boot**. The H1–H6 takeover risks
+in §3 go from untested-because-unreachable to live. The sixth boot is
+evidence only for the simpledrm/stage-1 path.
+
+**Review asked:** read `git diff a6710d8 60a2584`. Rebuild with
+`PHASE8_THERMAL=1 tests/check-phase8.sh` and compare the masked Image
+`922fb67f…` and the thermal DTB `55791c77…`. Run `validate` with
+`P8_INPUTS=kernel/phase8/p8-1t.inputs`. Confirm that a plain
+`tests/check-phase8.sh` still reproduces P8-1's masked digest `56f712ec…`.

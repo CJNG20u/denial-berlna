@@ -7,6 +7,13 @@ exact step and artifact (AGENTS.md §1). The first independent review returned
 corrections await targeted re-review ([packet §7](../reports/phase-8-review-packet.md)).
 The [Phase 8 report](../reports/phase-8-progress.md) has the evidence.
 
+**Sixth boot (P8-1), 2026-12-16.** The exact P8-1 image reached
+`SHELL-READY`, and the owner returned the phone to Android. No KMS takeover
+happened. The DSI `refgen-supply` regulator was built as a module that never
+loads, so MSM could not bind. P8-1T now builds it in. See the
+[sixth-boot report](../reports/phase-8-sixth-boot.md). P8-1 is kept unchanged
+as the booted artifact, and P8-1T is the next candidate.
+
 ## 1. Prerequisites (all required before trial P8-1)
 
 | # | Prerequisite | State |
@@ -46,7 +53,9 @@ same table). Two kernel safeguards act without any userspace:
 - **60000 critical** (58.6 °C): hardware protection power-off, forced
   5 s later because the stage-1 init ignores BusyBox `poweroff`.
 
-P8-1T is pinned in `kernel/phase8/p8-1t.inputs`. It uses the same
+P8-1T also builds in the DSI refgen regulator (`kernel/phase8/refgen.config`,
+sixth-boot finding), without which MSM cannot bind. P8-1T is pinned in
+`kernel/phase8/p8-1t.inputs`. It uses the same
 initramfs, U-Boot, control DTB and command line as P8-1. Only `validate`
 accepts that pin file (through `P8_INPUTS`). `package` still reads only
 `p8-1.inputs`. Which of P8-1 and P8-1T is reviewed and packaged is a
@@ -76,9 +85,18 @@ Command line: 5H diagnostic line + `msm.separate_gpu_kms=1`. No `berlna.usbnet`.
 1. `fastboot boot` the approved image (owner).
 2. Wait for `SHELL-READY ttyGS0` on the ACM logger (as in 5H). The panel may
    go dark when MSM takes over; the USB console does not depend on it.
+   Run the logger with `--forward-stdin` and type every command below into
+   it, so that the transcript holds inputs and outputs. The sixth boot
+   recorded neither.
 3. From the ACM shell, read only:
    `dmesg | grep -iE 'msm|dpu|dsi|tianma|panel|simpledrm|drm|smmu' ; ls -l /dev/dri ; cat /sys/class/drm/card*-DSI-1/status`
-   and the PMIC alarm zones (stage indicators only, see §1; `37000` is the
+   then the MSM bind check (sixth-boot finding):
+   `cat /sys/kernel/debug/devices_deferred ; ls /sys/bus/platform/drivers/qcom-refgen-regulator/`.
+   `ae94000.dsi` must not be deferred, and P8-1T must list
+   `88e7000.regulator`. A deferred `ae94000.dsi` means failure 2 before the
+   KMS test: save `dmesg` and return (§5). P8-1 (sixth boot) has no refgen
+   driver and fails here by construction.
+   Then the PMIC alarm zones (stage indicators only, see §1; `37000` is the
    default, not a temperature):
    `for z in /sys/class/thermal/thermal_zone*; do echo "$(cat $z/type) $(cat $z/temp)"; done`
    **P8-1T only: temperature gate before step 4.** The four zones
