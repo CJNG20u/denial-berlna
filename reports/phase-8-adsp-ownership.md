@@ -108,6 +108,12 @@ the AP or compensates the reading.
 
 ## 4. Candidate P8-1T-ADSP r1 (host only)
 
+> **Superseded in part by [§9 (r2)](#9-revision-2-after-the-r1-independent-review).**
+> The r1 [independent review](phase-8-p8-1t-adsp-independent-review.md)
+> found that the kernel registers this processor as `adsp`, not
+> `3700000.remoteproc`; that PAS auto-boot was on; and that the result parser
+> accepted two false positives. The r1 text below is kept as the record of r1.
+
 `PHASE8_THERMAL=1 PHASE8_ADC_DIAG=1 PHASE8_ADSP=1 tests/check-phase8.sh`
 
 The ADSP and the refused GPIO2 write variant are mutually exclusive.
@@ -275,8 +281,9 @@ holds no `adsp2*`, so the owner procedure stops if the phone has one.
 - **Charging policy.** It becomes stock ADSP policy, as under Android. No AP
   battmgr client exists, so firmware defaults apply. Behaviour without an
   AP client is **Inaccessible**.
-- **Safe return.** Linux writes nothing to the PMIC. Android's own ADSP sets
-  its intended state on every boot. A warm reset leaves whatever state the
+- **Safe return** (r1 wording; downgraded to **Assumption** in
+  [§9e](#9e-return-to-android-pmic-state-and-charging)). Linux writes nothing
+  to the PMIC. Android's own ADSP sets its intended state on every boot. A warm reset leaves whatever state the
   ADSP chose, which Android then re-establishes. This is safer than the
   refused AP write.
 - Linux-side consumers stay minimal. `QCOM_APR=y` was already in 5H, so the
@@ -313,11 +320,133 @@ python3 -I scripts/host/phase8-adsp-result.py SAVED_LOG
 1. `python3 -I scripts/host/adsp-firmware.py inspect` / `compare` / `pin --release 17-8-2`
    on `../denial-berlna-out/firmware-adsp/17-8-2`
 2. commit, then `TMPDIR=/var/tmp PHASE8_THERMAL=1 PHASE8_ADC_DIAG=1 PHASE8_ADSP=1 tests/check-phase8.sh`
-3. `scripts/host/phase8-adsp-pin.sh RUN` (clean run only), producing
-   `phase8-initramfs/display-adsp-r1` and `kernel/phase8/p8-1t-adsp.inputs`
-4. `tests/check-phase8-adc.sh --adsp 17-8-2 ../denial-berlna-out/firmware-adsp/17-8-2`
-   and `tests/check-phase8-package-cmdline.sh RUN ../denial-berlna-out/phase8-initramfs/display-adsp-r1`
+3. `scripts/host/phase8-adsp-pin.sh RUN REV` (clean run only), producing a new
+   `phase8-initramfs/display-adsp-REV` and `kernel/phase8/p8-1t-adsp.inputs`
+   (an earlier committed revision is replaced in Git only; its run and
+   initramfs directories stay)
+4. `tests/check-phase8-adc.sh --adsp 17-8-2 ../denial-berlna-out/firmware-adsp/17-8-2`,
+   `tests/check-phase8-package-cmdline.sh RUN ../denial-berlna-out/phase8-initramfs/display-adsp-REV`
+   and `tests/check-phase8-package-variant.sh P8_1_RUN P8_1T_RUN RUN`
 5. independent review, then a signed review record. Only then
    `P8_VARIANT=p8-1t-adsp phase8-package.sh package`.
 
 No device operation, CI, signing or packaging was performed.
+
+## 9. Revision 2 (after the r1 independent review)
+
+Host only. Each r1 finding and its r2 correction. The candidate packet is
+[phase-8-p8-1t-adsp-r2-candidate.md](phase-8-p8-1t-adsp-r2-candidate.md).
+
+### 9a. Identity
+
+**Verified** in pinned Perpetua `0c4e7e76`: the DTB's `qcom,sc7280-adsp-pas`
+selects `sm8350_adsp_resource` (`qcom_q6v5_pas.c:2029`, `1203–1216`), whose
+`sysmon_name` `adsp` is passed to `devm_rproc_alloc` (`:932`). sysfs `name`
+and the "remote processor %s is now up" line use that name
+(`remoteproc_core.c:1318`). The rproc device's parent is the platform device
+(`remoteproc_core.c:2519`), which sysfs exposes as the class device's
+`device` link.
+
+[berlna-adsp-start](../tools/adsp/berlna-adsp-start) now treats every
+remoteproc that is named `adsp` **or** whose parent is
+`3700000.remoteproc` as an ADSP candidate. It requires exactly one, and
+that one must have name `adsp`, parent `3700000.remoteproc`, driver
+`qcom_q6v5_pas` and compatible `qcom,sc7280-adsp-pas`. It still checks the
+firmware name, offline state and the manifest. The parser accepts only
+`remote processor adsp is now up` and refuses any other processor's up line,
+including the r1 string.
+
+### 9b. Manual-only start
+
+**Verified** in the same source: PAS sets `auto_boot = true` for this table,
+and `rproc_add` then calls `request_firmware_nowait`, whose callback runs
+`rproc_boot` even without firmware (`remoteproc_core.c:1672–1703`, `2351`).
+Recovery is enabled by default and runs from the crash worker
+(`:1917`). In-kernel `rproc_boot` callers in the pinned tree are sysfs
+`state`, the remoteproc character device and unrelated SoC drivers.
+
+- [0005-berlna-adsp-manual-start.patch](../kernel/phase8/0005-berlna-adsp-manual-start.patch),
+  in the ADSP variant only, sets `auto_boot = false` and
+  `recovery_disabled = true` for `qcom,sc7280-adsp-pas` before
+  `rproc_add`. No firmware request or boot work is ever queued at probe.
+  It logs `BERLNA-ADSP manual start only: auto_boot=0 recovery=disabled`.
+  `check-phase8.sh` requires that string in the ADSP Image and in no other
+  variant.
+- The helper's read-only checks write nothing. It then claims the attempt
+  atomically (`mkdir /run/berlna-adsp-attempt`). After the claim, every
+  failure is terminal for the boot: the claim stays and nothing retries.
+- It writes `recovery=disabled` and reads it back **before** any firmware
+  is visible. It refuses outright if recovery is not already disabled at
+  probe, which shows a kernel without 0005.
+- It publishes the segments by renaming a verified private directory, then
+  `adsp.mdt` last by rename. It verifies the published set.
+- It writes `start` once, from a background writer. A deadline of 30 s,
+  counted from before the write, also bounds a write that never returns.
+  `running` counts only if the write returned success. `crashed`, any other
+  state, a failed write or a blocked write are terminal (exit 3 or 4).
+- **Verified limit.** PAS waits 5 s for the ready interrupt. On timeout it
+  calls `qcom_pas_shutdown` and does not check the result
+  (`qcom_q6v5_pas.c:363–367`). A failed start therefore cannot establish a
+  safe PMIC state. The helper says so and stops. No stop or restart.
+
+### 9c. Result parser
+
+See the module docstring in
+[phase8-adsp-result.py](../scripts/host/phase8-adsp-result.py). Every
+evidence line needs a kernel stamp. File order must be time order, and a
+duplicated line is refused. The ownership table must be one header on one
+bus, followed by a block of rows in increasing PPID order with distinct APIDs
+and a later line. A supporting verdict needs that table, the 0005 line, the
+baseline, valid pre-start `0x34b` codes and exactly one expected change
+after up, then two following codes. The order must be
+`pre-start < up < change < after1 < after2`. Pre-start codes must lie
+outside 5511–11088 and both later codes inside it. A shared write EE is
+reported as a correlation only. "No change" is not proof of absence,
+because the watch samples only at `0x34b` conversions.
+
+Both r1 false positives are fixtures. On the r1 fixture with the
+kernel's up string, `good[-5:]` (no table) and
+`good[:-3] + good[-2:] + good[-3:-2]` (change after its samples) are both
+refused, and so are the same constructions on the r2 fixture.
+
+### 9d. Packaging regression
+
+[check-phase8-package-variant.sh](../tests/check-phase8-package-variant.sh)
+now runs `phase8-package.sh` with `OUT_DIR` set to a private scratch tree.
+That tree holds copies of the pinned inputs and `mkimage`, a seeded
+"existing" package and a seeded `.partial` directory. Every real
+`UNSAFE-chainload-phase8-*` tree is fingerprinted before and after each
+call. Signed wrong-variant records come from a throwaway key and must be
+refused: P8-1→P8-1T, P8-1T→P8-1, ADSP r1→current ADSP pins and
+GPIO→ADSP. **Not exercised:** a record for the exact outputs, which
+would pass the record gate and reach `mkbootimg`. That is real packaging
+and is not authorized. The `$pkg exists` guard therefore remains verified
+by source review only.
+
+### 9e. Return to Android, PMIC state and charging
+
+| Question | Finding | Label |
+|---|---|---|
+| Does Android stop the ADSP before reset? | Motorola `msm_subsystem_restart.c` only suppresses SSR during `SYSTEM_RESTART`/`SYSTEM_POWER_OFF` (lines 693, 960, 1093). No reboot notifier there or in `subsys-pil-tz.c` shuts subsystems down. | **Verified** for these two files only. Userspace or other paths are **Inaccessible** |
+| Does Android tell the ADSP it is going down? | Yes. `qti_battery_charger.c:1910–1940` registers a reboot notifier (priority 255) that sends `BC_SHUTDOWN_NOTIFY` over PMIC GLINK. On power-off with `ship_mode_en`, it also requests PMIC ship mode. | **Verified** (Motorola `78c86034`) |
+| Does Linux r2 do the same? | No. There is no `pmic_glink` client, so the ADSP gets no shutdown notification, and PAS has no `.shutdown`. What `charger_pd` does without it is unknown. | **Verified** absence. Effect **Inaccessible** |
+| Who selects warm or hard PMIC reset? | Android's `msm-poweroff.c:399–432` would choose through `qpnp_pon_system_pwr_off`. The stock effective DT, however, has its only `qcom,system-reset` PON (`pon_pbs@800`) disabled, so that call returns `-ENODEV` (`qpnp-power-on.c:721`). The grep found no `qcom,pshold` restart node. Mainline `qcom-pon.c` registers only reboot-mode. On this phone neither kernel appears to program the reset type, which is left to firmware. | **Verified** in the sources and stock DT. The resulting reset type is **Inaccessible** |
+| Does a reset return PM7325B GPIO and charger registers to defaults? | No PMIC register or PBS documentation is available. | **Inaccessible** |
+| Indirect evidence | The ninth and tenth boots read GPIO2 `pull=04` at 0.34 s after Android had run with its ADSP. **If** Android's ADSP sets `pull=05` (the hypothesis under test), that setting did not survive the reset into the bootloader. This would say nothing about current limits, JEITA or Type-C state. | **Assumption**, conditional on the unproven hypothesis |
+| Does Android re-establish ADSP state on its next boot? | Android loads the same 17-8-2 ADSP at every boot, and `battmgr` initializes its domain then. Whether it rewrites every register that an earlier ADSP session left set is unknown. | **Assumption** |
+| Charging without the Android client | The stock ADSP charger runs its own policy without `qti_battery_charger` and `mmi_charger`, and without the Motorola profile (`SB18D10749`). Limits, JEITA and Type-C role are firmware defaults. Linux reads only VADC rows and writes nothing. Type-C/APSD renegotiation could drop ACM. | **Inaccessible**. No charging-safety claim |
+
+**Consequences (gates unchanged or tightened, none relaxed).**
+- Nothing above guarantees that returning to Android restores
+  ADSP-configured PMIC state. The safe-return claim of §7 ("Android's own
+  ADSP sets its intended state on every boot") is downgraded to
+  **Assumption**.
+- Recovery §7 stays open. Before any ADSP trial the owner needs:
+  - a reviewed loss-of-console and forced-reset plan;
+  - external time and thermal limits;
+  - after the trial, confirmation of a normal Android return, unchanged
+    slot A and vbmeta, USB online, battery temperature, and charging
+    current sign and magnitude compared with the A/B/A2 captures in
+    [phase-8-charging-path.md](phase-8-charging-path.md).
+- No slot change. Separate operation reviews and fresh owner approval are
+  required.

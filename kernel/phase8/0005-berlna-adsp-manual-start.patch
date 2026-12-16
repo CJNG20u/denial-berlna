@@ -1,0 +1,34 @@
+From: denial-berlna Phase 8 <noreply@invalid>
+Subject: [PATCH] remoteproc: qcom_q6v5_pas: berlna ADSP starts only by hand
+
+Applied by tests/check-phase8.sh to the P8-1T-ADSP variant (PHASE8_ADSP=1)
+only, after the r1 independent review
+(reports/phase-8-p8-1t-adsp-independent-review.md). Pinned Perpetua base
+qcom_q6v5_pas.c SHA-256 69572506aacdd14372128184f06cdef5fa2a958c6c7f83e600ad650214d84295.
+
+sm8350_adsp_resource (qcom,sc7280-adsp-pas) sets auto_boot, so rproc_add()
+queues request_firmware_nowait(), whose callback calls rproc_boot() even
+without firmware; recovery is enabled by default. For this diagnostic, the
+ADSP must start only through one sysfs "start" from
+tools/adsp/berlna-adsp-start and a crash must never be recovered. Both are
+set before rproc_add(). No other remote processor or table entry changes.
+
+--- a/drivers/remoteproc/qcom_q6v5_pas.c
++++ b/drivers/remoteproc/qcom_q6v5_pas.c
+@@ -938,6 +938,16 @@
+ 
+ 	rproc->has_iommu = of_property_present(pdev->dev.of_node, "iommus");
+ 	rproc->auto_boot = desc->auto_boot;
++	/*
++	 * berlna P8-1T-ADSP: the ADSP starts only by an explicit sysfs "start"
++	 * and a crash is never recovered. Set before rproc_add(), so no
++	 * firmware request or boot work is ever queued at probe.
++	 */
++	if (of_device_is_compatible(pdev->dev.of_node, "qcom,sc7280-adsp-pas")) {
++		rproc->auto_boot = false;
++		rproc->recovery_disabled = true;
++		dev_info(&pdev->dev, "BERLNA-ADSP manual start only: auto_boot=0 recovery=disabled\n");
++	}
+ 	rproc_coredump_set_elf_info(rproc, ELFCLASS32, EM_NONE);
+ 
+ 	pas = rproc->priv;

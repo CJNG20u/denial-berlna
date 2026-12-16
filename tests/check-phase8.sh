@@ -292,6 +292,12 @@ if ((diag)); then
 	if ((adsp)); then
 		echo "286cf64c77792e31135073ef72bff8ded9fcabee348b682e59d427e7f5e646d5  $d/berlna-adc-diag.h" | sha256sum -c -
 		patch -s --batch --fuzz=0 -d "$src/drivers/iio/adc" -p1 <"$d/0004-berlna-gpio2-watch.patch"
+		# r2, after the r1 independent review: manual start only. The pinned PAS driver
+		# auto-boots the ADSP and recovers crashes; this patch clears both for
+		# the berlna ADSP before rproc_add(), so nothing is queued at probe.
+		echo "69572506aacdd14372128184f06cdef5fa2a958c6c7f83e600ad650214d84295  $src/drivers/remoteproc/qcom_q6v5_pas.c" |
+			sha256sum --quiet -c - || die "PAS driver base differs from the pinned Perpetua"
+		patch -s --batch --fuzz=0 -d "$src" -p1 <"$d/0005-berlna-adsp-manual-start.patch" || die "ADSP manual-start patch"
 	fi
 fi
 # The panel driver in tree, with its commands generated from the stock streams.
@@ -425,6 +431,11 @@ if ((adsp)); then
 		grep -qE " [tTdDbBrR] $sym$" "$map" || die "missing built-in $sym"
 	done
 	grep -qaF "disallowed SPMI write" "$obj/arch/arm64/boot/Image" || die "SPMI ownership check missing"
+fi
+if grep -qaF "BERLNA-ADSP manual start only: auto_boot=0 recovery=disabled" "$obj/arch/arm64/boot/Image"; then
+	((adsp)) || die "ADSP manual-start patch leaked into another variant"
+else
+	((!adsp)) || die "ADSP manual-start patch missing"
 fi
 if grep -qaF "BERLNA-ADC gpio2 verified" "$obj/arch/arm64/boot/Image"; then
 	((gpio)) || die "GPIO correction leaked into another variant"

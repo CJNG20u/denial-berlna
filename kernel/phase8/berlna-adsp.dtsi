@@ -7,9 +7,11 @@
  *
  * - kodiak.dtsi node, memory-region adsp@86700000 (equal to the stock map),
  *   SMP2P, IPCC GLINK edge, AOSS QMP, LCX/LMX: all unchanged.
- * - The split image is loaded by the MDT loader from this path. The initramfs
- *   does not hold it at boot, so the probe-time auto-boot finds nothing and
- *   the remote processor stays offline until a separate, owner-started step.
+ * - The split image is loaded by the MDT loader from this path. r2: the
+ *   kernel never auto-boots this processor (0005-berlna-adsp-manual-start:
+ *   auto_boot off, recovery disabled before rproc_add), and the initramfs
+ *   holds nothing at this path; tools/adsp/berlna-adsp-start publishes the
+ *   image and writes "start" once, when the owner runs it.
  * - No pmic-glink node: no UCSI, altmode or battery client on the AP, so the
  *   USB role and the ACM console stay under the existing DWC3 configuration.
  */

@@ -1,63 +1,150 @@
 #!/bin/sh
-# P8-1T-ADSP only. NEVER started by init. One owner-started ADSP boot on the
+# P8-1T-ADSP r2 only. NEVER started by init. One owner-started ADSP boot on the
 # stage-1 RAM image, after the console, ACM shell and thermal watch are up.
 #
-# - Checks the staged split image against its manifest before anything else.
-# - Accepts exactly one remoteproc named 3700000.remoteproc, offline.
-# - Copies the image to the tmpfs firmware path named by the DTB and writes
-#   "start" once, after disabling automatic recovery so that a crash stays
-#   visible. No retry, no stop, no PMIC access.
-# - Waits at most 30 s for "running" and prints the result. The kernel log
-#   and the read-only GPIO2 watch record the outcome for the saved log.
-# ROOT is empty on the phone; host tests point it at a fixture tree.
+# The kernel (0005-berlna-adsp-manual-start.patch) registers the ADSP with
+# auto_boot off and recovery disabled, so nothing starts it but this helper.
+#
+#  1. Read-only checks. A refusal here writes nothing ("REFUSED", exit 1):
+#     - the staged split image against its manifest;
+#     - nothing at the DTB firmware path;
+#     - exactly one remoteproc that is the ADSP, by name or by parent. Its
+#       name must be "adsp" (sysmon_name), its parent the platform device
+#       3700000.remoteproc, bound to qcom_q6v5_pas, compatible
+#       qcom,sc7280-adsp-pas; state offline; the DTB firmware name; recovery
+#       already "disabled" (the kernel patch).
+#  2. Atomic claim: mkdir /run/berlna-adsp-attempt. A second or concurrent
+#     call fails here. From now on every failure is TERMINAL for this boot:
+#     the claim stays, there is no retry, stop or PMIC access.
+#  3. Write "disabled" to recovery and read it back, before any firmware is
+#     visible to the kernel.
+#  4. Publish the firmware: segments in a private directory, verified, then
+#     renamed into place; adsp.mdt last, by rename.
+#  5. Write "start" once, from a background writer, so that the deadline
+#     below also bounds a blocked sysfs write. Wait at most DEADLINE seconds
+#     for "running", reported only if the write returned success.
+# Exit: 0 running; 1 refused, nothing written; 2 terminal before "start" was
+# written; 3 terminal after: start failed, crashed or not running; 4 the start
+# write had not returned at the deadline. Any terminal result: no retry; the
+# ACM shell stays as it is; follow the operation plan (external timer and
+# recovery path). A failed start cannot establish a safe PMIC state.
+#
+# ROOT is empty on the phone. Host tests point it at a fixture tree and may
+# then (and only then) supply BERLNA_TEST_KERNEL, a fake sysfs writer, and a
+# shorter BERLNA_TEST_DEADLINE.
 set -u
 ROOT=${BERLNA_ROOT:-}
 STAGE=$ROOT/usr/lib/berlna/adsp
-FW=$ROOT/lib/firmware/qcom/sm7325/motorola/berlna
+FWDIR=$ROOT/lib/firmware/qcom/sm7325/motorola
+FW=$FWDIR/berlna
+CLAIM=$ROOT/run/berlna-adsp-attempt
+DEADLINE=30
+KERNEL=
+if [ -n "$ROOT" ]; then
+	DEADLINE=${BERLNA_TEST_DEADLINE:-30}
+	KERNEL=${BERLNA_TEST_KERNEL:-}
+fi
 say() { echo "BERLNA-ADSP: $*"; }
-fail() { say "REFUSED: $*"; exit 1; }
+refuse() { say "REFUSED: $*"; exit 1; }
+terminal() { # CODE WHY
+	say "TERMINAL: $2. No retry in this boot; do not run this helper again. Follow the operation plan."
+	exit "$1"
+}
+up() { cut -d' ' -f1 "$ROOT/proc/uptime"; }
+# Last component of a symlink's existing directory target, else empty.
+resolve() {
+	[ -L "$1" ] || return 0
+	t=$(readlink -f "$1" 2>/dev/null) && [ -d "$t" ] && echo "${t##*/}"
+	return 0
+}
+sysfs_write() { # FILE VALUE
+	if [ -n "$KERNEL" ]; then "$KERNEL" "$1" "$2"; else echo "$2" >"$1"; fi
+}
 
-[ -e "$ROOT/run/berlna-adsp-started" ] && fail "already attempted in this boot"
-[ -f "$STAGE/MANIFEST" ] || fail "no staged manifest"
+# ---- 1. read-only checks -------------------------------------------------
+[ -e "$CLAIM" ] && refuse "already attempted in this boot"
+[ -f "$STAGE/MANIFEST" ] || refuse "no staged manifest"
 # The manifest is the pinned release file: adsp.mdt and adsp.bNN names only.
 n=$(wc -l <"$STAGE/MANIFEST")
-[ "$n" -ge 3 ] && [ "$n" -le 99 ] || fail "manifest must list 3-99 files"
-grep -qvE '^[0-9a-f]{64}  adsp\.(mdt|b[0-9][0-9])$' "$STAGE/MANIFEST" && fail "malformed manifest"
-grep -qE '  adsp\.mdt$' "$STAGE/MANIFEST" || fail "manifest lacks adsp.mdt"
-(cd "$STAGE" && sha256sum -c MANIFEST >/dev/null 2>&1) || fail "staged image does not match its manifest"
-[ -e "$FW/adsp.mdt" ] && fail "firmware already present at the DTB path"
+[ "$n" -ge 3 ] && [ "$n" -le 99 ] || refuse "manifest must list 3-99 files"
+grep -qvE '^[0-9a-f]{64}  adsp\.(mdt|b[0-9][0-9])$' "$STAGE/MANIFEST" && refuse "malformed manifest"
+[ "$(grep -cE '  adsp\.mdt$' "$STAGE/MANIFEST")" = 1 ] || refuse "manifest must list adsp.mdt once"
+[ "$(cut -d' ' -f3 "$STAGE/MANIFEST" | sort -u | wc -l)" = "$n" ] || refuse "manifest repeats a name"
+(cd "$STAGE" && sha256sum -c MANIFEST >/dev/null 2>&1) || refuse "staged image does not match its manifest"
+tmp=$FWDIR/.berlna-adsp.partial
+for x in "$FW" "$tmp"; do
+	[ -e "$x" ] || [ -L "$x" ] && refuse "something already exists at ${x#"$ROOT"}"
+done
 
 found=
 for r in "$ROOT"/sys/class/remoteproc/remoteproc*; do
-	[ -f "$r/name" ] || continue
-	[ "$(cat "$r/name")" = 3700000.remoteproc ] || continue
-	[ -z "$found" ] || fail "more than one ADSP remoteproc"
+	[ -e "$r" ] || continue
+	name=$(cat "$r/name" 2>/dev/null) || name=
+	parent=$(resolve "$r/device")
+	[ "$name" = adsp ] || [ "$parent" = 3700000.remoteproc ] || continue
+	[ -z "$found" ] || refuse "more than one remoteproc claims to be the ADSP"
+	[ "$name" = adsp ] || refuse "3700000.remoteproc is registered as '$name', not adsp"
+	[ "$parent" = 3700000.remoteproc ] || refuse "remoteproc adsp has parent '$parent', not 3700000.remoteproc"
 	found=$r
 done
-[ -n "$found" ] || fail "no 3700000.remoteproc"
-[ "$(cat "$found/state")" = offline ] || fail "ADSP state is $(cat "$found/state"), not offline"
-[ "$(cat "$found/firmware")" = qcom/sm7325/motorola/berlna/adsp.mdt ] || fail "unexpected firmware name"
-[ -f "$found/recovery" ] || fail "no recovery control"
+[ -n "$found" ] || refuse "no remoteproc named adsp"
+r=$found
+[ "$(resolve "$r/device/driver")" = qcom_q6v5_pas ] || refuse "3700000.remoteproc is not bound to qcom_q6v5_pas"
+[ "$(tr -d '\000' <"$r/device/of_node/compatible" 2>/dev/null)" = qcom,sc7280-adsp-pas ] ||
+	refuse "3700000.remoteproc is not compatible qcom,sc7280-adsp-pas"
+[ "$(cat "$r/state" 2>/dev/null)" = offline ] || refuse "ADSP state is '$(cat "$r/state" 2>/dev/null)', not offline"
+[ "$(cat "$r/firmware" 2>/dev/null)" = qcom/sm7325/motorola/berlna/adsp.mdt ] || refuse "unexpected firmware name"
+[ -f "$r/recovery" ] || refuse "no recovery control"
+[ "$(cat "$r/recovery")" = disabled ] ||
+	refuse "recovery is not disabled at probe: kernel without the manual-start patch"
 
-: >"$ROOT/run/berlna-adsp-started" || fail "cannot record the attempt"
-mkdir -p "$FW" || fail "firmware directory"
+# ---- 2. atomic single-attempt claim ---------------------------------------
+mkdir "$CLAIM" 2>/dev/null || refuse "already attempted in this boot (concurrent call)"
+say "attempt claimed at $(up) s: adsp on 3700000.remoteproc"
+[ "$(cat "$r/state" 2>/dev/null)" = offline ] || terminal 2 "state changed to '$(cat "$r/state" 2>/dev/null)' before start; firmware not published"
+
+# ---- 3. recovery stays disabled, verified before firmware is visible ------
+sysfs_write "$r/recovery" disabled 2>/dev/null || terminal 2 "could not write recovery; firmware not published, not started"
+[ "$(cat "$r/recovery" 2>/dev/null)" = disabled ] ||
+	terminal 2 "recovery reads '$(cat "$r/recovery" 2>/dev/null)', not disabled; firmware not published, not started"
+
+# ---- 4. publish: segments first, adsp.mdt last, each step by rename -------
+mkdir -p "$FWDIR" && mkdir "$tmp" || terminal 2 "cannot create the firmware staging directory"
 while read -r _ name; do
-	cp "$STAGE/$name" "$FW/$name" || fail "copy $name"
+	[ "$name" = adsp.mdt ] && continue
+	cp "$STAGE/$name" "$tmp/$name" || terminal 2 "copy $name failed; not started"
 done <"$STAGE/MANIFEST"
-# A crash must stay visible: no silent restart of the charger firmware.
-echo disabled >"$found/recovery" && [ "$(cat "$found/recovery")" = disabled ] ||
-	{ say "could not disable recovery; not started"; exit 2; }
-say "start $(basename "$found") at $(cut -d' ' -f1 "$ROOT/proc/uptime") s"
-echo start >"$found/state" || { say "start write failed, state $(cat "$found/state")"; exit 2; }
+grep -v '  adsp\.mdt$' "$STAGE/MANIFEST" >"$CLAIM/segments" &&
+	(cd "$tmp" && sha256sum -c "$CLAIM/segments" >/dev/null 2>&1) || terminal 2 "segment copy differs; not started"
+[ ! -e "$FW" ] && mv "$tmp" "$FW" || terminal 2 "cannot publish segments; not started"
+cp "$STAGE/adsp.mdt" "$FW/.adsp.mdt.partial" && mv "$FW/.adsp.mdt.partial" "$FW/adsp.mdt" ||
+	terminal 2 "cannot publish adsp.mdt; not started"
+(cd "$FW" && sha256sum -c "$STAGE/MANIFEST" >/dev/null 2>&1) || terminal 2 "published image differs; not started"
+[ "$(cat "$r/state" 2>/dev/null)" = offline ] && [ "$(cat "$r/recovery" 2>/dev/null)" = disabled ] ||
+	terminal 2 "state or recovery changed during publication; not started"
+
+# ---- 5. one start, bounded by an independent deadline ---------------------
+say "start adsp at $(up) s (deadline ${DEADLINE} s)"
+(
+	sysfs_write "$r/state" start 2>"$CLAIM/write.err"
+	echo $? >"$CLAIM/write.rc.partial" && mv "$CLAIM/write.rc.partial" "$CLAIM/write.rc"
+) &
 i=0
-while [ $i -lt 30 ]; do
-	s=$(cat "$found/state")
-	if [ "$s" = running ]; then
-		say "running at $(cut -d' ' -f1 "$ROOT/proc/uptime") s"
+while :; do
+	s=$(cat "$r/state" 2>/dev/null)
+	case $s in
+	crashed) terminal 3 "ADSP crashed at $(up) s" ;;
+	offline | running) ;;
+	*) terminal 3 "unexpected ADSP state '$s' at $(up) s" ;;
+	esac
+	if [ -f "$CLAIM/write.rc" ]; then
+		rc=$(cat "$CLAIM/write.rc")
+		[ "$rc" = 0 ] || terminal 3 "start write failed (rc=$rc: $(cat "$CLAIM/write.err")), state '$s'"
+		[ "$s" = running ] || terminal 3 "start write returned but state is '$s'"
+		say "running at $(up) s. Do not stop, restart or rerun it in this boot."
 		exit 0
 	fi
+	[ "$i" -lt "$DEADLINE" ] || terminal 4 "start write still blocked after ${DEADLINE} s, state '$s'"
 	sleep 1
 	i=$((i + 1))
 done
-say "not running after 30 s, state $s"
-exit 3
