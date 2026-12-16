@@ -347,7 +347,7 @@ modules, so `msm_dsi` could never probe and MSM never bound. Full evidence:
 
 ### 10. Refgen lifecycle correction
 
-**Pending independent re-review.** The [NO-GO](phase-8-p8-1t-independent-review.md)
+**Re-reviewed: [PASS](phase-8-p8-1t-refgen-rereview.md) at cbdc312 (host only).** The [NO-GO](phase-8-p8-1t-independent-review.md)
 applies to the unconstrained DTB. Earlier hashes in §9 and the sixth-boot
 report are historical. Use `kernel/phase8/p8-1t.inputs` for this revision.
 

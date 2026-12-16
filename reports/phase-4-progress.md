@@ -498,3 +498,16 @@ pins as expected. After repinning, the §11 variant test passed, P8-1 stayed
 byte-identical and the old thermal run failed the DTB pin. All eleven new
 draft hashes matched. Independent re-review and owner signing remain open.
 No package or device operation. CI skip requested.
+
+### P8-1T refgen hold re-review at cbdc312
+
+**Verified** [re-review](phase-8-p8-1t-refgen-rereview.md) PASS for host
+packaging. The pinned regulator paths keep an always-on refgen enabled
+through registration, DSI unwind and late cleanup. The Image and config were
+reused byte-for-byte. Both DTBs differ from the 60a2584 run only by the flag
+and rebuild byte-identically from the committed sources. Results: thermal
+test, supplier gate, `validate` and the variant test passed; the old run
+fails its DTB pin. An unsigned record with decision `approved` is in
+`$OUT_DIR/p8-1t-refgen-review`. Still open: owner signature, `package`,
+recovery decision and written approval. No package, key use or device
+operation. The owner accepted the split review on 2026-12-15.

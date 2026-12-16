@@ -13,8 +13,8 @@ The trial itself is P8-1 of [the trial plan](phase-8-first-graphical-boot.md)
 | 1 | Kernel and DTBs | **Done.** Run `20261216T023300Z-60a2584eac9d-refgen` uses the verified 60a2584 Image and rebuilt DTBs with the refgen hold |
 | 2 | Pins | **Done.** `kernel/phase8/p8-1t.inputs`. `validate` rc 0, deterministic |
 | 3 | `package` can read the P8-1T pins | **Done (host), needs review.** `P8_VARIANT=p8-1t`. It writes to its own directory and never touches the sixth-boot P8-1 package. Tested by `tests/check-phase8-package-variant.sh` |
-| 4 | Review record | **Draft only:** `$OUT_DIR/p8-1t-refgen-review-DRAFT`, unsigned, decision `pending`, which the verifier refuses as written |
-| 5 | Independent review of packet [§9, §10 and §11](../reports/phase-8-review-packet.md) | **Open.** Fresh independent review of the refgen hold and revised pins required |
+| 4 | Review record | **Prepared, unsigned:** `$OUT_DIR/p8-1t-refgen-review` (decision `approved`, signer `owner`, the 11 draft digests unchanged). Without the owner's `.sig`, the verifier refuses it |
+| 5 | Independent review of packet [§9, §10 and §11](../reports/phase-8-review-packet.md) | **Done (host).** Codex reviewed §9 and §11 at 0c140a6. Claude Code re-reviewed Codex's §10 refgen hold and the revised pins at cbdc312: [PASS](../reports/phase-8-p8-1t-refgen-rereview.md). The owner accepted this split on 2026-12-15 |
 | 6 | Owner signature of the reviewed record | **Open.** Owner only |
 | 7 | `package` | **Open.** Possible only after 5 and 6 |
 | 8 | Owner recovery decision (RAM-only return path) and fresh read-only Android baseline | **Open.** Owner, at the time |
@@ -31,7 +31,7 @@ the repository:
 The owner signs it with a key that is **not** usable from the agent's shell:
 
 ```sh
-cp "$OUT_DIR/p8-1t-refgen-review-DRAFT" "$OUT_DIR/p8-1t-refgen-review"   # then edit the three lines
+# $OUT_DIR/p8-1t-refgen-review is prepared; check its three header lines first
 ssh-keygen -Y sign -f OWNER_KEY -n denial-berlna-p8-1-review "$OUT_DIR/p8-1t-refgen-review"
 P8_VARIANT=p8-1t P8_ALLOWED_SIGNERS=/path/owner-allowed-signers \
   scripts/host/phase8-package.sh package 20261216T023300Z-60a2584eac9d-refgen "$OUT_DIR/p8-1t-refgen-review"
