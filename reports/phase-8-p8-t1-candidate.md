@@ -1,10 +1,16 @@
 # P8-T1 · Touch firmware-download diagnostics · Independent review packet
 
-**Status 2026-12-16: r2, pending the focused Codex re-review.** r1 was
-reviewed NO-GO ([review](phase-8-p8-t1-independent-review.md)). r2 answers
-every finding (§4–§7); the pins in `p8-t1.inputs` are the r2 build's.
-Packaging and the physical boot stay NO-GO until the re-review approves, the
-owner signs the record and the owner approves the boot in writing.
+**Status 2026-12-16: r2 reviewed GO** for host packaging and one temporary
+diagnostic boot ([r2 re-review](phase-8-p8-t1-r2-independent-review.md);
+r1 NO-GO: [review](phase-8-p8-t1-independent-review.md)).
+
+- Nonblocking notes, deferred to the next revision so the reviewed Image
+  stays unchanged:
+  - **N1:** a readback cancelled mid-attempt returns without a result line.
+  - **N2:** the 0006 comment calls SRAM corruption a fact, not the
+    hypothesis it is.
+- Packaging needs the owner-signed record. The boot needs the owner's
+  written approval.
 
 ## 1. The question
 
