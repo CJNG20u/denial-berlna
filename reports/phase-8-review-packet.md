@@ -16,12 +16,14 @@ One RAM-only `fastboot boot`. Nothing is written to the phone.
 | U-Boot → Linux | FIT with kernel, payload DTB, initramfs | **Yes**: all three |
 | Kernel | 5H config + 18 options: MSM DPU/DSI/7 nm PHY, Tianma panel, NT36675/GENI SPI (inert: SPI13 disabled in this DTB) | **Yes** |
 | DTB | 5H board + `kernel/phase6d/berlna-display.dtsi` + bootargs | **Yes** |
-| Initramfs | 5H cpio + `berlna-kms-test` + `fetch-rootfs` + `rootfs-step` (inert without `berlna.rootfs=1`) | **Yes**, additions only |
+| Initramfs | 5H cpio + `berlna-kms-test` + `fetch-rootfs` + `rootfs-step` (inert without `berlna.rootfs=1`) + the `/dev/console` character node (c 5 1, mode 0600) that `tools/rootfs-transfer/mkcpio.py:35` writes into every archive it builds | **Yes**, additions only (three files, one device node, one `/init` hook line) |
 | Command line | 5H diagnostic line + `msm.separate_gpu_kms=1` (`kernel/phase8/p8-1.cmdline`) | **Yes**, one token |
 
 Exact inputs: `kernel/phase8/p8-1.inputs`. The digests the packaged payload must
-have come from `scripts/host/phase8-package.sh validate`
-(payload DTB `1b3c4e97…ecbf3`, kernel.gz `86b2751c…68d83`, FIT `59625e61…8614a`).
+have are pinned there as `derived` lines and enforced by
+`scripts/host/phase8-package.sh validate` (payload DTB `1b3c4e97…ecbf3`,
+kernel.gz `10a671c7…c47f4a`, FIT `aa6fd12e…7ac81d0`). Superseded after the
+NO-GO review: kernel.gz `86b2751c…68d83`, FIT `59625e61…8614a`.
 
 ## 2. Reading order
 
@@ -42,12 +44,12 @@ have come from `scripts/host/phase8-package.sh validate`
 | # | Risk | Severity | Basis | Mitigation in P8-1 | What would show it |
 |---|---|---|---|---|---|
 | H1 | **Takeover of ABL's running DSC video stream (audit M3)** relies on Perpetua code never run on SC7280: the identity-domain splash mapping carried into msm's paging domain, and `dpu_kms_take_over()`'s running-state decision | High | Source reading; no SC7280 user | The USB console does not depend on the panel. A failed takeover falls back to an MDSS reset and a cold DSI start with the bias left on. An SMMU fault storm or hang is recovered by a forced restart | dmesg (`arm-smmu`, `dpu`, `msm_dsi`), KMS failure codes 2–4, dark or frozen panel |
-| H2 | **Refresh rate and timing.** The panel driver offers one 144 Hz mode (`tianma.h:18`). If ABL runs another rate, msm's state and the hardware may disagree after takeover | Medium | 6C matched 48 stock packets and the PPS; the actual ABL rate on this unit is **Inaccessible** | The KMS test keeps the running mode and never modesets (re-submitting the identical mode leaves `mode_changed` false, `drm_atomic_uapi.c:76`, `drm_atomic_helper.c:669`). It measures the flip rate | `KMS-FLIP-OK measured=` far from `expected=` |
+| H2 | **Refresh rate and timing.** The panel driver offers one 144 Hz mode (`tianma.h:18`). If ABL runs another rate, msm's state and the hardware may disagree after takeover | Medium | 6C matched 48 stock packets and the PPS; the actual ABL rate on this unit is **Inaccessible** | The KMS test chooses no timing: it submits SETCRTC with the CRTC's current mode (`berlna-kms-test.c`, scanout step) and measures the flip rate. **Corrected (review M2):** this does not make P8-1 free of display changes. Exit releases the active framebuffer before the last-close fbdev restore, and removal may retry with the CRTC disabled; restart reaches DPU shutdown (see H4) | `KMS-FLIP-OK measured=` far from `expected=` |
 | H3 | **Cold-start fallback** reprograms the 7 nm PHY with computed timing (audit L7). Computed timing passes every D-PHY minimum, but stock T_LPX margin is larger | Medium | `phase6e.py phy`, audit L7 | Only reached if takeover fails | `msm_dsi` errors, panel stays dark after `KMS-SCANOUT` |
-| H4 | **Shared rails (audit M4).** L10C feeds the USB HS PHY (the console) and the DSI PHY; L6B feeds DSI and the (disabled) UFS/PCIe/QMP PHYs | Medium | 6D DT checks: L10C pinned at 880 mV, no `allow-set-load`; refcounted | P8-1 has no display-off path: kernel `blankinterval` defaults to 0 (`vt.c:181`), the KMS test never disables the CRTC, and the fbdev client restores the same mode | USB disconnect at the moment of a display change |
-| H5 | **Panel "lit" detection** uses only GPIO 44's direction and level (audit L8); **VDDI is deliberately leaked on unbind** (L6) | Low | Source | No unbind in P8-1 | A reset pulse on a lit panel (blink) in dmesg/visual |
+| H4 | **Shared rails (audit M4).** L10C feeds the USB HS PHY (the console) and the DSI PHY; L6B feeds DSI and the (disabled) UFS/PCIe/QMP PHYs | Medium | 6D DT checks: L10C pinned at 880 mV, no `allow-set-load`; refcounted | **Corrected (review M2): P8-1 has display-off paths.** (a) KMS-test exit: `drm_fb_release` runs before `drm_lastclose` (P `drm_file.c:253,438–441`); removing the in-use FB may disable the CRTC (`drm_framebuffer.c:790–823,1043–1098`), so panel unprepare (off table; VDDI and bias kept) and DSI link/PHY power-down can happen, then the fbdev restore re-enables through the panel restart path. (b) `reboot -f`: `msm_kms_shutdown()` → `drm_atomic_helper_shutdown()` (`msm_kms.c:420–433`, `dpu_kms.c:1604`). The DSI PHY drops only its own L10C reference; USB keeps its own (6D sim). Console blanking stays off (`vt.c:181`). Runbook §3 step 6 confirms restoration separately from `KMS-DONE` | USB disconnect at the KMS-test exit or display restore; console not restored on the panel |
+| H5 | **Panel "lit" detection** uses only GPIO 44's direction and level (audit L8). **Corrected (review H2):** a lit panel's enabled rails are now parked, never dropped, on any probe failure (GPIO direction, DSI attach, `-EPROBE_DEFER`) and on remove; the next probe adopts them, so one VDDI enable is held across reprobes | Low | Source; `tests/phase6d-panel.c` (real driver against an API shim) | No unbind in P8-1; failure paths keep VDDI under inherited bias. **Inaccessible:** actual rail response | A reset pulse on a lit panel (blink) in dmesg/visual |
 | H6 | **Breadcrumb writes during the simpledrm→msm handoff.** `kernel/patches/0003` stops drawing once a framebuffer is registered; while none is (`num_registered_fb == 0`) it may still paint the splash region | Low | msm never frees the splash region (only `msm_mdss.c:694` reads `memory-region`), and the region stays no-map | Pixels in a reserved buffer at worst | Coloured blocks over the pattern early in boot |
-| H7 | **Heat** without TSENS | Low for P8-1 | One CPU-light program for ~20 s; MDSS load equals the splash ABL already runs | Owner's hand; read-only `cat /sys/class/thermal/thermal_zone*/temp` before and after; time bound | See §5 |
+| H7 | **Heat** without TSENS or ADC5 | Low for P8-1 | One CPU-light program: 300 flips take ~2.1 s, 20 s is the ceiling; MDSS load equals the splash ABL already runs | Owner's hand and the owner's elapsed-time abort (runbook §3 step 4, §4). The PM7325 alarm zones are stage indicators, not readings (§5) | See §5 |
 | H8 | **Storage** | Very low | Storage gate passes with no exception; UFS node disabled in the payload DTB (checked by the packager); no block driver built | — | Any `/dev/sd*`, `/dev/mmcblk*`: abort |
 | H9 | **New initramfs code** | Low | `rootfs-step` returns immediately without `berlna.rootfs=1` (first line); fetcher and KMS test only run when typed | Files added only; init differs by one checked line | — |
 
@@ -66,9 +68,18 @@ have come from `scripts/host/phase8-package.sh validate`
 
 ## 5. Thermal position
 
-- **P8-1** needs no new sensor. The load is the splash scanout ABL already
-  runs plus one short single-threaded test. The owner reads the PMIC
-  temperature zones before and after (runbook) and aborts on noticeable heat.
+- **What Linux can see.** No TSENS and no ADC5. The PM7325 temperature
+  alarm without an ADC reports the default 37000 m°C below the first
+  over-temperature stage and a stage-derived value above it (P
+  `qcom-spmi-temp-alarm.c:121,251–299,746`). **Verified** by source. Its
+  zones therefore cannot show warming below a stage, and the alarm does not
+  limit display-on time. Any value other than 37000 is an abort, not a margin.
+- **P8-1** adds no sensor. The load is the splash scanout ABL already runs
+  plus one short single-threaded test. Limits come from the operator: an
+  independent elapsed-time bound (45 s from `KMS-START`) and an immediate
+  abort on heat felt at the back of the phone. Firmware LMh/TSENS
+  protection stays an **Assumption**. Thermal acceptance for P8-1 is an owner
+  decision, not something this packet can close.
 - **Before P8-3** (llvmpipe on 4 threads for up to 15 minutes), real
   temperatures are required. **Option T1 (recommended, no eFuse):** the PMK8350
   ADC7 (`adc@3100`, in the 5H DT with no channels) and ADC-TM5 gen2
@@ -85,12 +96,61 @@ have come from `scripts/host/phase8-package.sh validate`
 
 1. Is the takeover path (H1) acceptable to try, given that the console and the
    return path do not depend on the panel?
-2. Are the rail findings (H4, H5) closed for a boot with no display-off path?
+2. Are the rail findings (H4, H5) acceptable given the display-off paths now
+   documented in H4 (KMS-test exit, restart) and the parked-rail fix in H5?
 3. Do the inputs in `kernel/phase8/p8-1.inputs` and the command line match the
    reviewed source? Rebuild with `tests/check-phase8.sh`:
    - the DTBs must match byte for byte;
    - the Image must match by `scripts/host/image-buildid-digest.py`
-     (`cc16cca2…a17f`). Only the kernel's build-ID varies between builds.
-4. Record the decision with the exact digests (§1) in a review record outside
-   the repository. Only then may `phase8-package.sh package` run, and only the
-   owner may then approve one `fastboot boot`.
+     (`56f712ec…d9d50b`). Only the kernel's build-ID varies between builds.
+4. Record the decision with the exact digests (§1) in a signed review record
+   outside the repository (runbook §6). Only then may `phase8-package.sh
+   package` run, and only the owner may then approve one `fastboot boot`.
+
+## 7. Targeted re-review after the NO-GO (corrections at `434ceb1`)
+
+The [independent review](phase-8-p8-1-independent-review.md) of `6f47719`
+returned NO-GO with six findings. Each correction has a regression test that
+fails on the reviewed code and passes now. **Verified locally**, host only.
+
+| Finding | Correction | Regression test (fails on `6f47719`, passes on `434ceb1`) |
+|---|---|---|
+| H1 strict KMS rejected `msm-kms` | `tools/kms-test/berlna-kms-test.c`: strict mode requires exactly `msm-kms` (`STRICT_DRIVER`), logs `KMS-SKIP` per refused card; DSI and 1080×2460 checks kept; GPU stays isolated (node disabled, separate driver) | `tests/kms-stub.c` (LD_PRELOAD KMS-ioctl model) + `tests/test-kms-strict.py` in `tests/check-kms-test.sh`: strict `msm-kms` passes 300 flips with SETCRTC on the unchanged mode; `msm`, `bochs-drm`, near-miss names, a non-DSI connector and a 2400-line mode are refused. Old binary: `KMS-FAIL 2 no msm KMS card` |
+| H2 probe failure dropped VDDI | `kernel/phase6d/panel-motorola-berlna-tianma.c`: enabled rails are parked, never disabled, on probe failure and remove; the next probe of the same device adopts them | `tests/phase6d-panel.c` (the real driver source against a regulator/GPIO/DSI shim that counts like P `core.c`) in `tests/check-phase6d.sh`: GPIO direction failure, 5× `-EPROBE_DEFER`, `-EINVAL` attach, unbind/rebind, cold refusal, owned bias. Old driver: `l12c on=0 use=0 off=1` after the GPIO failure |
+| M1 watchdog and success | Watchdog handler writes only `/dev/kmsg`, then `_exit(9)`; markers reach kmsg before stdout; fewer than `--frames` flips is failure 7. Runbook §3 step 4: `--frames 300`, ~2.1 s at 144 Hz, 20 s ceiling, independent 45 s operator abort | `test-kms-strict.py`: 20 Hz flips → code 7 with no `KMS-FLIP-OK`; stalled flips → code 7; stdout on a full, undrained pipe → exit 9 at ~16 s. Old binary: rc 0 after 40 of 300 flips; still blocked at 25 s |
+| M2 display shutdown reachable | Packet §3 H2/H4 corrected (exit FB release before lastclose, possible CRTC disable, unprepare, DSI link/PHY power-down, restart via `msm_kms_shutdown`). Runbook §3 step 6 confirms restoration separately from `KMS-DONE` | Documentation; source lines re-read at P |
+| L1 clean-checkout runner | `dirty_suffix()` in `scripts/lib.sh`, used by `check-phase8.sh`, `check-phase6e1.sh`, `check-phase6f.sh` | `tests/check-runner-suffix.sh` (also proves the old form fails under `set -e` and lints for it). The full rebuild below ran from a clean tree: run name has no `-dirty` |
+| L2 `/dev/console` | Packet §1 initramfs row lists the c 5 1 node | Documentation |
+| Packaging digest gate | `validate` enforces `derived` pins; `package` needs `scripts/host/review-record.py`: one exact `sha256 KEY HEX` line per input, cmdline and derived output, plus an OpenSSH signature (`-n denial-berlna-p8-1-review`) by a signer in an owner-held allowed-signers file outside the repository | `tests/test-review-record.py`: 13 refusals (tamper, unsigned, wrong key or identity, missing or changed derived digest, digest only in free text, unexpected or repeated key, not approved, two reviewers, writable or in-repo signers file). `validate` refused a wrong derived pin; `package` refused an unsigned record and wrote nothing |
+| Thermal | Runbook §1/§3/§4 and §5 here: the PM7325 alarm reads 37000 m°C below a stage; it limits nothing; any other value is an abort | Documentation; source re-read at P |
+
+**Rebuild** (private run `20261216T003124Z-434ceb1962b2`, clean tree, rc 0):
+config delta still the recorded 18 options, storage gate, schema and mutation
+checks passed; 5H manifest and image checks passed before and after.
+
+```text
+Image          ec3baca0034a32b6a00b11a79b021ace0b6399c74ac95bbe78088fdc848d78fa
+Image masked   56f712ec4fede932118653d53e52b44fcd64a0bb579a4589f4c2357dc1b9d50b
+display DTB    7be63204584285b4cf2c8b610d964ca1b9b5439a49b7fa4240d3ad1c3d7c0a42  (unchanged)
+second DTB     7afb680be33531f7073ac45005214453cdf1b67f9d061736f8ae0e285a92f938  (unchanged)
+initramfs      e11d6972173ae4f8ed128f22c0ee0c64d3bc18ad42f2fd13f77642ea8ae82daf  (built twice, identical)
+cmdline        2e578f2cbb356eb859e967da96137636408d7bcbfd5276bd8606ab53af217f10  (unchanged)
+payload DTB    1b3c4e97b133c0e720e08a04f56dc87504978823c90876f8ee31791a625ecbf3  (unchanged)
+kernel.gz      10a671c7acc200e547a7effbf1a6187a8020c74855fbb8003773787004c47f4a
+payload FIT    aa6fd12e2186337a9a2edccc913f076ad104ac137bfdef4ec4bb45cfd7ac81d0
+```
+
+Only one rebuild was run here. The independent rebuild comparison by masked
+digest is left to the reviewer. The initramfs differs from the reviewed one
+only in `/usr/bin/berlna-kms-test`: its static checks passed. The emulated
+RAM-root runs were not repeated because `rootfs-step`, `fetch-rootfs` and
+`/init` are unchanged.
+
+**Asked of the re-reviewer:** the six corrections and the gate above; that
+the panel-driver parking cannot strand an owned-bias panel (berlna's DT has
+no avdd/avee, so P8-1 never takes that path; a failed partial owned-bias
+enable in `tianma_power_on(cold=false)` still rolls back its own VDDI enable,
+an **Open** edge outside P8-1); and the rebuild by masked digest.
+Unchanged and still open: recovery readiness NO-GO, owner recovery and thermal
+decisions, fresh Android baseline, exact-operation approval. No review record,
+no package, no device operation.

@@ -2,8 +2,10 @@
 
 **Status: NOT AUTHORIZED.** This is a host-prepared plan. No step below may
 run without the prerequisites in §1 and fresh, written owner approval for that
-exact step and artifact (AGENTS.md §1). Nothing here has been independently
-reviewed. The [Phase 8 report](../reports/phase-8-progress.md) has the evidence.
+exact step and artifact (AGENTS.md §1). The first independent review returned
+**NO-GO** ([P8-1 review](../reports/phase-8-p8-1-independent-review.md)); its
+corrections await targeted re-review ([packet §7](../reports/phase-8-review-packet.md)).
+The [Phase 8 report](../reports/phase-8-progress.md) has the evidence.
 
 ## 1. Prerequisites (all required before trial P8-1)
 
@@ -12,18 +14,27 @@ reviewed. The [Phase 8 report](../reports/phase-8-progress.md) has the evidence.
 | 1 | Independent review of 6D, 6E/6E.1 and the Phase 8 integration (`kernel/phase8`, `tools/kms-test`, `tools/rootfs-transfer/rootfs-step`, `scripts/host/phase8-initramfs.sh`, the display-only overlay) by a human or a separate reviewer | **Open.** Only author self-audits exist |
 | 2 | Owner decision on the recovery gate: the RAM-only return path in §5 (Android returned after boots 1–4), against the unresolved full-restore gaps in [recovery readiness](recovery-readiness.md) | **Open.** An owner decision, not an agent GO |
 | 3 | Fifth boot's return to Android | **Owner-reported** 2026-12-15 (returned, functioning normally). Slot and vbmeta are not recorded; the pre-P8-1 read-only check covers them |
-| 4 | Package with `scripts/host/phase8-package.sh package RUN REVIEW_RECORD` (5H diagnostic U-Boot, `kernel/phase8/p8-1.inputs`, `kernel/phase8/p8-1.cmdline`). `validate` mode passes and writes nothing | **Workflow ready; not run.** `package` refuses without a review record naming every digest |
+| 4 | Package with `scripts/host/phase8-package.sh package RUN REVIEW_RECORD` (5H diagnostic U-Boot, `kernel/phase8/p8-1.inputs`, `kernel/phase8/p8-1.cmdline`). `validate` mode passes, enforces the pinned derived digests and writes nothing | **Workflow ready; not run.** `package` refuses without a signed review record that has one exact line per input, command-line and derived digest (§6) |
 | 5 | Pre-boot checklist of [first-boot-runbook.md](first-boot-runbook.md) §1–§5 (battery, cable, logger, read-only Android baseline) | Owner, at the time |
 | 6 | For P8-2: a private touch firmware archive from `scripts/host/touch-firmware-pack.py`, verified against the pinned digest | Owner/host, private |
 | 7 | For P8-3: the display-only root image (`$OUT_DIR/phase8-rootfs/image`) and a host NCM address of 172.16.42.2 | Built privately; see the report |
 
 **Thermal limitation (accepted only by owner decision).** The display-only
 kernel has no TSENS driver (TSENS needs the QFPROM driver, which the eFuse
-gate excludes). Linux sees only PMIC temperature alarms. P8-1 and P8-2 run one
-CPU-light program for under a minute. P8-3 runs llvmpipe and is bounded by the
-session guard (CPU cap, 4 render threads, 15 minutes, memory floor) and by
-the owner's hand on the phone. Hardware LMh/TSENS protection in firmware is an
-**Assumption**, not verified.
+gate excludes) and no ADC5 driver. Linux sees only the PM7325 temperature
+alarm, which **does not measure temperature**. Without an ADC it reports a
+fixed 37000 m°C until the PMIC crosses an over-temperature stage, and then a
+value derived from the stage threshold (P
+`drivers/thermal/qcom/qcom-spmi-temp-alarm.c:121,251–299,746`). A steady
+`37000` is the default value, not a reading. A changed value means the PMIC
+itself has crossed a stage and is a reason to abort, not a margin. **Verified**
+by source reading. Neither the alarm nor the KMS test limits total display-on
+time: the trial does that with the owner's elapsed-time bound and an
+immediate heat abort (§3, §4). P8-1 and P8-2 run one CPU-light program for
+under a minute. P8-3 runs llvmpipe and is bounded by the session guard (CPU
+cap, 4 render threads, 15 minutes, memory floor) and by the owner's hand on
+the phone. Hardware LMh/TSENS protection in firmware is an **Assumption**, not
+verified. Thermal acceptance for P8-1 stays an owner decision (packet §5).
 
 ## 2. Artifacts (host outputs, UNREVIEWED)
 
@@ -51,21 +62,54 @@ Command line: 5H diagnostic line + `msm.separate_gpu_kms=1`. No `berlna.usbnet`.
    go dark when MSM takes over; the USB console does not depend on it.
 3. From the ACM shell, read only:
    `dmesg | grep -iE 'msm|dpu|dsi|tianma|panel|simpledrm|drm|smmu' ; ls -l /dev/dri ; cat /sys/class/drm/card*-DSI-1/status`
-   and the PMIC temperatures:
+   and the PMIC alarm zones (stage indicators only, see §1; `37000` is the
+   default, not a temperature):
    `for z in /sys/class/thermal/thermal_zone*; do echo "$(cat $z/type) $(cat $z/temp)"; done`
-4. Run `berlna-kms-test --seconds 20`. Expected markers:
-   `KMS-OPEN … driver=msm`, `KMS-CONNECTOR … type=16 status=1`,
+4. Note the time on the host logger, then run
+   `berlna-kms-test --seconds 20 --frames 300`. Expected markers:
+   `KMS-OPEN … driver=msm-kms` (the KMS-only driver that
+   `msm.separate_gpu_kms=1` selects; P `msm_drv.c:914–927,1087–1099`),
+   `KMS-CONNECTOR … type=16 status=1`,
    `KMS-MODE … 1080x2460 … (kept, not changed)`, `KMS-SCANOUT`,
-   `KMS-FLIP-OK frames=300 measured=…Hz`, `KMS-DONE`.
-5. Owner confirms on the panel: white 8-pixel border on all four edges; red
-   top-left, green top-right, blue bottom-left, yellow bottom-right; eight
-   vertical colour bars; a black band moving downwards. Repeat the
-   temperature read, save `dmesg` through the logger, then return (§5).
+   `KMS-FLIP-OK frames=300 measured=…Hz`, `KMS-DONE`. Success needs all 300
+   flips: fewer within 20 s is failure 7 and prints no `KMS-FLIP-OK`. At
+   144 Hz the 300 flips take about 2.1 s, so the pattern is on screen only
+   that long; 20 s is a ceiling, not the expected duration.
+   **Independent abort.** The test's own watchdog (`--seconds` + 15 s = 35 s)
+   writes only to the kernel log and cannot end an uninterruptible ioctl or
+   kernel cleanup. The owner therefore keeps an independent elapsed-time
+   bound: no `KMS-DONE` or `KMS-FAIL` on the ACM logger within **45 s** of
+   `KMS-START`, or the ACM console lost at any point during the test, means
+   hold Power (§5) without further commands.
+5. Owner confirms on the panel during those ~2 s (a recording by a separate
+   camera helps): white 8-pixel border on all four edges; red top-left, green
+   top-right, blue bottom-left, yellow bottom-right; eight vertical colour
+   bars; a black band moving downwards.
+6. **Exit is a display change; confirm restoration separately.** `KMS-DONE`
+   is printed before the program closes the card. On close the kernel
+   releases the test's active framebuffer before the last-close fbdev restore
+   (P `drm_file.c:253,438–441`). Removing an in-use framebuffer may retry
+   with the CRTC disabled (P `drm_framebuffer.c:790–823,1043–1098`), which
+   reaches panel unprepare (display off, sleep in; VDDI and inherited bias
+   kept) and DSI link and PHY power-down, before fbdev enables the pipe again
+   through the panel restart path (reset high/low/high, 46 ON packets, PPS, on
+   inherited bias). After the shell prompt returns: the owner checks the text
+   console is visible on the panel, and the ACM shell reads
+   `dmesg | tail -60` for `tianma`, `msm_dsi`, `dpu` or `arm-smmu` errors.
+   A running CRTC alone cannot tell retained ABL state from a successful
+   restart; the dmesg lines and the visual check together can.
+7. Repeat the alarm-zone read, save `dmesg` through the logger, then return
+   (§5). `reboot -f` also reaches the display shutdown path
+   (`msm_kms_shutdown()` → `drm_atomic_helper_shutdown()`, P
+   `msm_kms.c:420–433`, `dpu_kms.c:1604`); ACM loss at that point is expected.
 
-**Success:** all markers plus the visual check. **Failure codes:** 2 no msm card
-(MSM did not bind: read dmesg), 3 no connected DSI connector, 4 no running
-CRTC or wrong mode (takeover did not happen: audit M3), 5 buffers, 6 scanout
-refused, 7 no flip completion within 1 s (vblank/DSI stall), 9 watchdog.
+**Success:** all markers, the visual check, and console restoration after
+exit (step 6). **Failure codes:** 2 no `msm-kms` card (MSM did not bind, or
+bound as the combined `msm` driver: read the `KMS-SKIP` line and dmesg), 3 no
+connected DSI connector, 4 no running CRTC or wrong mode (takeover did not
+happen: audit M3), 5 buffers, 6 scanout refused, 7 no flip completion within
+1 s (vblank/DSI stall) or fewer than 300 flips within 20 s, 9 watchdog (in the
+kernel log only: `dmesg | grep KMS-`).
 
 ### P8-2 · Touch on the native display (display-touch DTB + firmware)
 
@@ -94,9 +138,11 @@ The guard stops the session after 15 minutes at the latest.
 
 ## 4. Abort immediately and return (§5) on
 
-No ACM within 60 s of `fastboot boot`; any block device under `/dev`;
+No ACM within 60 s of `fastboot boot`; no `KMS-DONE`/`KMS-FAIL` within 45 s
+of `KMS-START`, or ACM lost during the KMS test; any block device under `/dev`;
 repeated resets; a panel that stays white, shows noise or flickers
-abnormally after `KMS-SCANOUT`; noticeable heat at the back of the phone; any
+abnormally after `KMS-SCANOUT`; noticeable heat at the back of the phone, or
+any PMIC alarm zone other than `37000`; any
 `BERLNA-GUARD: STOP`; a kernel oops (the line carries `panic_on_oops=1` and
 `panic=45`, so the phone resets to Android by itself).
 
@@ -123,12 +169,25 @@ would still need the unresolved full-restore path in
    - rebuild with `tests/check-phase8.sh` and compare the DTB digests and the
      build-ID-masked Image digest with `kernel/phase8/p8-1.inputs`;
    - run `scripts/host/phase8-package.sh validate RUN`;
-   - write a review record outside the repository: reviewer, every digest,
-     the command-line digest, `independent-review: approved`.
+   - write a review record outside the repository with one line
+     `independent-review: approved`, one `reviewer: NAME`, one
+     `signer: IDENTITY` and exactly one `sha256 KEY HEX` line for each of
+     `image dtb initrd uboot ubootcf control ablfdt cmdline payload.dtb
+     kernel.gz payload.itb` (the last three are the `derived` pins);
+   - the owner signs it:
+     `ssh-keygen -Y sign -f OWNER_KEY -n denial-berlna-p8-1-review RECORD`
+     with a key listed for IDENTITY in an allowed-signers file outside the
+     repository (owner-only writable), named by `P8_ALLOWED_SIGNERS`.
+     `scripts/host/review-record.py` checks both. The signature binds the
+     record to the owner's registered key; it cannot prove who typed it if
+     that key is usable from the agent's shell, so keep it off this host or
+     passphrase-protected.
 2. **Owner**: decide the recovery question for RAM-only trials (8A) and
    accept or refuse the P8-1 thermal position (packet §5).
-3. **Host**: `scripts/host/phase8-package.sh package RUN REVIEW_RECORD`. This
-   creates `$OUT_DIR/UNSAFE-chainload-phase8-p8-1/`; check that its payload
-   digests equal the validated ones.
+3. **Host**: `P8_ALLOWED_SIGNERS=… scripts/host/phase8-package.sh package RUN REVIEW_RECORD`.
+   It refuses unless the derived digests equal their pins and the signed
+   record names exactly those values. This creates
+   `$OUT_DIR/UNSAFE-chainload-phase8-p8-1/`; recompare its SHA256SUMS
+   independently.
 4. **Owner**: read-only Android baseline ([first-boot-runbook.md §8](first-boot-runbook.md)), then written approval
    of one `fastboot boot` of that exact image digest, then P8-1 as in §3.

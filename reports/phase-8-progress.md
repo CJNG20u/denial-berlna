@@ -252,3 +252,36 @@ baseline (32,196 files, image `f41bdd3a…7ae1`, unchanged).
 **Stop point.** Independent review ([packet](phase-8-review-packet.md)) and
 the owner's written authorization. Shortest path:
 [runbook §6](../docs/phase-8-first-graphical-boot.md).
+
+## P8-1 NO-GO corrections (host only)
+
+**Verified locally** at `434ceb1` (code) plus the pin and documentation
+commit. All six findings of the [independent review](phase-8-p8-1-independent-review.md)
+and its packaging and thermal notes are addressed. Each has a regression test
+that fails on `6f47719` and passes now. The table is in
+[packet §7](phase-8-review-packet.md#7-targeted-re-review-after-the-no-go-corrections-at-434ceb1).
+
+- **H1**: strict KMS discovery requires `msm-kms`, exercised end to end
+  against an LD_PRELOAD KMS-ioctl model (`tests/kms-stub.c`).
+- **H2**: the panel driver parks a lit panel's enabled rails on every
+  probe failure and on remove. The next probe adopts them. The real driver
+  source runs against a regulator/GPIO/DSI shim (`tests/phase6d-panel.c`).
+- **M1**: the watchdog no longer writes to stdout, and an incomplete run is
+  code 7. The runbook adds an independent 45 s abort.
+- **M2**: display-off paths documented in the packet (H2/H4) and runbook §3
+  step 6.
+- **L1**: `dirty_suffix()`. The rebuild ran from a clean tree.
+- **L2**: `/dev/console` (c 5 1) listed.
+- **Packaging**: derived digests are pinned and enforced. The record needs
+  exact per-key lines and an owner-registered OpenSSH signature.
+- **Thermal**: the alarm reads 37000 m°C below a stage. Documented.
+
+Rebuild `20261216T003124Z-434ceb1962b2`: both DTBs, the cmdline and the
+payload DTB are unchanged. The new Image is `ec3baca0…`, masked `56f712ec…`.
+The initramfs `e11d6972…` changes only the KMS test binary. `validate`
+passed with the derived pins. Checks run: `check-phase6d.sh`,
+`check-kms-test.sh` (host strict and QEMU), static initramfs checks,
+`check-runner-suffix.sh`, `test-review-record.py` and `check-phase8.sh`. The
+5H baseline passed before and after. Not repeated: Phase 7 tests and the
+RAM-root emulation (unchanged code). No review record, package or device
+operation. CI skip requested.

@@ -3,14 +3,19 @@
 # input whose SHA-256 differs. Changing a line here invalidates any review.
 # Kernel and payload source DTB: tests/check-phase8.sh. A rebuild differs only
 # in the kernel GNU build-ID; compare with scripts/host/image-buildid-digest.py:
-# masked digest cc16cca22800e39b502f8c44afb4e4b49ee5ae8246e53b1665d6f92d624aa17f
-image   phase8-runs/RUN/UNREVIEWED-Image              07dc3d20ca5f272af91838764f3f89e7b728b0a787955113f3ffb9489951433a
+# masked digest 56f712ec4fede932118653d53e52b44fcd64a0bb579a4589f4c2357dc1b9d50b
+image   phase8-runs/RUN/UNREVIEWED-Image              ec3baca0034a32b6a00b11a79b021ace0b6399c74ac95bbe78088fdc848d78fa
 dtb     phase8-runs/RUN/UNREVIEWED-display.dtb        7be63204584285b4cf2c8b610d964ca1b9b5439a49b7fa4240d3ad1c3d7c0a42
 # scripts/host/phase8-initramfs.sh OUTDIR (no touch firmware)
-initrd  phase8-initramfs/display/initramfs-berlna-phase8.cpio.gz  2480f7b7f7526a9cb4bfc2c450937c215ee9698681c571738ba3104e86cb9d66
+initrd  phase8-initramfs/display-r2/initramfs-berlna-phase8.cpio.gz  e11d6972173ae4f8ed128f22c0ee0c64d3bc18ad42f2fd13f77642ea8ae82daf
 # Unchanged from the fifth (5H) boot: diagnostic U-Boot, its config and control DTB.
 uboot   preserved-phase5h/artifacts/u-boot-berlna-diag.bin       0f403ed2de8b83d6adf1be7326aaf87013fa856df230abe8feba242ff9ae2620
 ubootcf preserved-phase5h/artifacts/config-u-boot-berlna-diag   cd47e17189a4f63961bf268543a3090346f9a6ed5ab5b4501460f7bb467e41fc
 control preserved-phase5h/artifacts/sm7325-motorola-berlna.dtb  7e63884287bac7f844252ec694c16ee94f22e2b4fc2160ef681ee6b30d615ac8
 # Private live ABL FDT (Phase 3.6 capture), for the placement contract only.
 ablfdt  device-backup/images/live-abl-fdt.dtb                  e7a1b57422e68b2cea6ee42980e2f565ed7ac8e52b85d4168c44e0a912db9f18
+# Derived outputs of `phase8-package.sh validate RUN`, enforced there and by the
+# signed review record in `package` (P8-1 review: derived digests were not enforced).
+derived payload.dtb  1b3c4e97b133c0e720e08a04f56dc87504978823c90876f8ee31791a625ecbf3
+derived kernel.gz    10a671c7acc200e547a7effbf1a6187a8020c74855fbb8003773787004c47f4a
+derived payload.itb  aa6fd12e2186337a9a2edccc913f076ad104ac137bfdef4ec4bb45cfd7ac81d0

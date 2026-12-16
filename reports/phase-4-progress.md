@@ -374,3 +374,14 @@ Strict KMS discovery rejects the selected driver. Probe failure can release
 VDDI under inherited bias. Watchdog output can block. Recovery and thermal
 gates remain open. No approval record, packaging or device access.
 Local validation only. CI skip requested, no CI result claimed.
+
+## P8-1 NO-GO corrections · ready for targeted re-review
+
+**Verified locally** at `434ceb1` and the following pin commit. H1 (`msm-kms`),
+H2 (VDDI parked, not dropped, across probe failures), M1, M2, L1 and L2 are
+corrected with regression tests. Packaging now enforces pinned derived
+digests and a signed, exact review record. Thermal limits are clarified. New
+pins are in `kernel/phase8/p8-1.inputs`; the DTBs are unchanged. See
+[packet §7](phase-8-review-packet.md). Recovery readiness stays NO-GO. No
+approval record, package or device operation. Host only. CI skip requested,
+no CI result claimed.
