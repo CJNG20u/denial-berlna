@@ -10,9 +10,7 @@ map, 63 KiB writes, no HW reset, no cascade (image byte 0x20 = 0).
 
 This patch only adds evidence and one bounded retry schedule:
 
-- spi-geni-qcom logs the transfer mode the SE firmware left
-  ("BERLNA-SPI mode=gpi-dma|se-dma|fifo"; fifo covers FIFO and SE DMA,
-  which the driver switches between per transfer).
+- (0007 logs the GENI SPI transfer mode.)
 - Before boot-ready, every partition is read back from SRAM in 4 KiB reads
   and compared with the image. BERLNA-TOUCH lines give the per-partition
   bad-byte count, the first bad offset and 8 bytes wanted/got.
@@ -21,6 +19,8 @@ This patch only adds evidence and one bounded retry schedule:
   that the controller accepts stays in effect. Each attempt still runs the
   unchanged bootloader reset, hardware-CRC banks, CRC enable, boot-ready and
   reset-state check; failure still leaves the IRQ off.
+  The DT rate is re-read from the node on each attempt, so nothing carries
+  over between devices or binds. The readback reuses ts->fwbuf.
 
 Chip-select timing is not varied. spi-geni-qcom has no set_cs (the SE
 asserts CS itself, so spi_device cs_setup would delay only before CS), and
@@ -28,9 +28,9 @@ the GPI config's CS-to-clock delay is 0 here as in the stock berlna node.
 
 No register is written that the stock or 6E.1 path does not write; reads are
 SRAM reads in bootloader state, like the stock NVT_DUMP_PARTITION.
---- a/drivers/input/touchscreen/nt36536/nt36xxx_fw_update.c	2026-12-16 14:54:56.223630804 -0500
-+++ b/drivers/input/touchscreen/nt36536/nt36xxx_fw_update.c	2026-12-16 15:00:03.287494284 -0500
-@@ -419,6 +419,44 @@
+--- a/drivers/input/touchscreen/nt36536/nt36xxx_fw_update.c
++++ b/drivers/input/touchscreen/nt36536/nt36xxx_fw_update.c
+@@ -419,6 +419,47 @@
  return:
  	Executive outcomes. 0---succeed. else---fail.
  *******************************************************/
@@ -58,16 +58,19 @@ SRAM reads in bootloader state, like the stock NVT_DUMP_PARTITION.
 +#define NVT_BERLNA_ATTEMPTS ARRAY_SIZE(nvt_berlna_attempts)
 +#define NVT_BERLNA_RB_LEN 4096
 +static uint32_t nvt_berlna_chunk = NVT_TRANSFER_LEN;
-+static uint32_t nvt_berlna_dt_speed;
 +
 +static void nvt_berlna_apply_attempt(unsigned int i)
 +{
 +	const struct nvt_berlna_attempt *a = &nvt_berlna_attempts[i];
++	u32 dt_hz;
 +
-+	if (!nvt_berlna_dt_speed)
-+		nvt_berlna_dt_speed = ts->client->max_speed_hz;
 +	nvt_berlna_chunk = a->chunk;
-+	ts->client->max_speed_hz = a->speed_hz ? a->speed_hz : nvt_berlna_dt_speed;
++	/* The node's own rate, so a rebind or an earlier attempt cannot leak in. */
++	if (!a->speed_hz && !of_property_read_u32(ts->client->dev.of_node,
++						  "spi-max-frequency", &dt_hz))
++		ts->client->max_speed_hz = dt_hz;
++	else if (a->speed_hz)
++		ts->client->max_speed_hz = a->speed_hz;
 +	pr_info("BERLNA-TOUCH attempt=%u chunk=%u speed=%u mode=%u\n",
 +		i + 1, a->chunk, ts->client->max_speed_hz, ts->client->mode);
 +}
@@ -75,7 +78,7 @@ SRAM reads in bootloader state, like the stock NVT_DUMP_PARTITION.
  static int32_t nvt_write_sram(const u8 *fwdata,
  		uint32_t SRAM_addr, uint32_t size, uint32_t BIN_addr)
  {
-@@ -427,15 +465,15 @@
+@@ -427,15 +468,15 @@
  	uint16_t len = 0;
  	int32_t count = 0;
  
@@ -95,7 +98,7 @@ SRAM reads in bootloader state, like the stock NVT_DUMP_PARTITION.
  
  		//---set xdata index to start address of SRAM---
  		ret = nvt_set_page(SRAM_addr);
-@@ -724,6 +762,69 @@
+@@ -724,6 +765,69 @@
  	CTP_SPI_WRITE(ts->client, buf, 2);
  }
  
@@ -165,7 +168,7 @@ SRAM reads in bootloader state, like the stock NVT_DUMP_PARTITION.
  static int32_t nvt_download_firmware_hw_crc(void)
  {
  	uint8_t retry = 0;
-@@ -735,6 +836,8 @@
+@@ -735,6 +839,8 @@
  		if (!nvt_download_allowed())
  			return -ECANCELED;
  
@@ -174,7 +177,7 @@ SRAM reads in bootloader state, like the stock NVT_DUMP_PARTITION.
  		/* bootloader reset to reset MCU */
  		nvt_bootloader_reset();
  
-@@ -766,6 +869,11 @@
+@@ -766,6 +872,11 @@
  			}
  		}
  
@@ -186,7 +189,7 @@ SRAM reads in bootloader state, like the stock NVT_DUMP_PARTITION.
  		if (ts->mmap->BLD_CRC_EN_ADDR) {
  			/* set ilm & dlm reg bank, then have the bootloader check them */
  			nvt_set_bld_hw_crc();
-@@ -783,16 +891,18 @@
+@@ -783,16 +894,18 @@
  		ret = nvt_check_fw_reset_state(RESET_STATE_INIT);
  		if (ret) {
  			NVT_ERR("nvt_check_fw_reset_state failed. (%d)\n", ret);
@@ -207,16 +210,3 @@ SRAM reads in bootloader state, like the stock NVT_DUMP_PARTITION.
  			break;
  		}
  	}
---- a/drivers/spi/spi-geni-qcom.c	2026-12-12 11:57:00.000000000 -0500
-+++ b/drivers/spi/spi-geni-qcom.c	2026-12-16 14:58:16.605621581 -0500
-@@ -1149,6 +1149,10 @@
- 	 */
- 	if (mas->cur_xfer_mode == GENI_GPI_DMA)
- 		spi->flags = SPI_CONTROLLER_MUST_TX;
-+	/* berlna P8-T1: which transfer mode the SE firmware left us (touch diagnosis). */
-+	dev_info(dev, "BERLNA-SPI mode=%s\n",
-+		 mas->cur_xfer_mode == GENI_GPI_DMA ? "gpi-dma" :
-+		 mas->cur_xfer_mode == GENI_SE_DMA ? "se-dma" : "fifo");
- 
- 	ret = devm_request_irq(dev, mas->irq, geni_spi_isr, 0, dev_name(dev), spi);
- 	if (ret)

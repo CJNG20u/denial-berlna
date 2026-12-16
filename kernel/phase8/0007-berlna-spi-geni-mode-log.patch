@@ -1,0 +1,21 @@
+berlna P8-T1: log the GENI SPI transfer mode (touch diagnosis; host only)
+
+One dev_info at probe per GENI SPI controller: "BERLNA-SPI mode=gpi-dma",
+"se-dma" or "fifo". FIFO and SE DMA are both the non-GPI path, which the
+driver picks per transfer by length; gpi-dma means the SE firmware set
+FIFO_IF_DISABLE and every transfer goes through the GPI DMA engine. No
+behaviour change.
+
+--- a/drivers/spi/spi-geni-qcom.c
++++ b/drivers/spi/spi-geni-qcom.c
+@@ -1149,6 +1149,10 @@
+ 	 */
+ 	if (mas->cur_xfer_mode == GENI_GPI_DMA)
+ 		spi->flags = SPI_CONTROLLER_MUST_TX;
++	/* berlna P8-T1: which transfer mode the SE firmware left us (touch diagnosis). */
++	dev_info(dev, "BERLNA-SPI mode=%s\n",
++		 mas->cur_xfer_mode == GENI_GPI_DMA ? "gpi-dma" :
++		 mas->cur_xfer_mode == GENI_SE_DMA ? "se-dma" : "fifo");
+ 
+ 	ret = devm_request_irq(dev, mas->irq, geni_spi_isr, 0, dev_name(dev), spi);
+ 	if (ret)

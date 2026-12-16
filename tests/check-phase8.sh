@@ -300,7 +300,9 @@ for p in "$d6d"/0001-*.patch "$d6e"/0001-*.patch "$d6e1"/0002-*.patch; do
 	patch -s --batch --fuzz=0 -d "$src" -p1 <"$p" || die "$p does not apply"
 done
 if ((touchdiag)); then
-	patch -s --batch --fuzz=0 -d "$src" -p1 <"$d/0006-berlna-nt36675-touch-diag.patch" || die "touch diagnostics patch"
+	for p in "$d/0006-berlna-nt36675-touch-diag.patch" "$d/0007-berlna-spi-geni-mode-log.patch"; do
+		patch -s --batch --fuzz=0 -d "$src" -p1 <"$p" || die "$p does not apply"
+	done
 fi
 # Thermal variant only: ADC7 conversions that time out fail instead of
 # returning stale data (seventh-boot finding; tests/check-phase8-thermal.sh ADC7).
