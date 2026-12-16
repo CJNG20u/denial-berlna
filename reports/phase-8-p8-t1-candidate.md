@@ -1,0 +1,212 @@
+# P8-T1 · Touch firmware-download diagnostics · Independent review packet
+
+**Pending independent review (Codex). Packaging and the physical boot are
+NO-GO until the review approves, the owner signs the record and the owner
+approves the boot in writing.**
+
+P8-T1 is P8-G1 r2 (boot #14: Denial Mobile home screen) with one change:
+the kernel Image carries
+[0006](../kernel/phase8/0006-berlna-nt36675-touch-diag.patch) and
+[0007](../kernel/phase8/0007-berlna-spi-geni-mode-log.patch). The DTB, the
+initramfs, the command line, U-Boot and the rootfs stay G1 r2's. Display,
+thermal, ADSP, battery, the session guard and the rootfs path are therefore
+the boot #14 configuration.
+
+## 1. The question
+
+Boot #14 (2026-12-16) showed the following (**Verified**, private ACM log):
+
+- The NT36675 identified.
+- The image's ILM/DLM CRCs equal the golden values (`0x1A2721EB` /
+  `0x4D877119`). The hardware computed `0xC7D7FA8D` / `0x30F08290`, with
+  `crc_done=1`.
+- `nvt_check_fw_reset_state` read `0x00` through retry 11, three times.
+- Bring-up ended "failed (-1), IRQ off". The input device registered but
+  delivered no events.
+
+SPI reads work (identification, the CRC registers), so the image reaches
+SRAM corrupted or is never written. Which of the two, where, and does a
+smaller write or a slower clock fix it?
+
+## 2. Static comparison with stock (done, no hardware)
+
+Against Motorola's `nova_0flash_mmi` (lineage-kernel-sm7325 `78ec2cb07`) and
+the stock effective berlna DT (private dump), these are equal:
+
+- the software-reset address `0x3F0FE`;
+- the fast-read address `0x3F310` (cleared before the download);
+- 9.6 MHz, SPI mode 0, 8-bit words;
+- the NT36675 memory map for every download/CRC field;
+- 63 KiB writes, with a page set per chunk;
+- no hardware reset (`reset_asis`, stock `NVT_TOUCH_SUPPORT_HW_RST 0`);
+- no cascade (image byte `0x20 = 0`);
+- the bootloader-reset sequence.
+
+The image is the stock vendor file (`139264` bytes).
+
+Remaining differences, **Assumption: not the cause**, recorded for the
+reviewer:
+
+- `nvt_fw_crc_enable` writes 7 and 3 bytes where stock writes 2 and 2. The
+  extra bytes are zeros after the same registers.
+- `nvt_boot_ready` tests `hw_crc == HWCRC_NOSUPPORT` where stock tests
+  `!hw_crc`. Both take the hardware-CRC branch on NT36675.
+- The transport: mainline `spi-geni-qcom` (GPI DMA, SE DMA or FIFO, chosen
+  by the SE firmware) against the downstream driver.
+
+## 3. Chip-select timing
+
+**Verified in source:** CS timing is not testable from Linux on this
+controller.
+
+- `spi-geni-qcom` has no `set_cs`, and the SE drives CS itself, so the core's
+  `cs_setup` (`spi-cs-setup-delay-ns`) only delays before the SE asserts CS.
+  It cannot add time between CS and the first clock.
+- The GPI config TRE has no CS-to-clock field. The FIFO path has
+  `SE_SPI_PRE_POST_CMD_DLY`, which upstream leaves 0.
+- Stock berlna sets no `qcom,cs-clk-delay` either.
+
+The Perpetua NT36532 comment ("misses a command whose clock starts right
+after the select") is a MediaTek controller, where `cs_setup` is honoured.
+P8-T1 therefore varies chunk size and clock, not CS. If neither helps, a
+GENI register-level CS delay would be a separate, reviewed change.
+
+## 4. What P8-T1 does
+
+0006, in `nvt_download_firmware_hw_crc` only:
+
+1. Each attempt logs `BERLNA-TOUCH attempt=N chunk=… speed=… mode=…`.
+2. After `nvt_write_firmware` and before boot-ready, every partition
+   (`size + 1` bytes, as written) is read back in 4 KiB reads and compared
+   byte for byte. This happens in bootloader state with the MCU held, like
+   stock `NVT_DUMP_PARTITION`.
+   - Output per partition: `BERLNA-TOUCH verify part=… sram=… size=… bad=…
+     first=…`.
+   - At the first mismatch: offset, SRAM address, and 8 bytes wanted/got.
+   - The total: `attempt=N readback bad=…`.
+3. Four attempts replace the three identical retries:
+
+   | # | write chunk | SPI clock | isolates |
+   |---|---|---|---|
+   | 1 | 63 KiB | DT 9.6 MHz | boot #14 path (baseline) |
+   | 2 | 4 KiB | DT 9.6 MHz | transfer length |
+   | 3 | 63 KiB | 4.8 MHz | clock |
+   | 4 | 256 B | 4.8 MHz | both |
+
+   Each attempt runs the unchanged sequence: bootloader reset, CRC banks, CRC
+   enable, boot-ready, reset-state check. It ends with `result=OK|FAIL`. A
+   failure also reads the hardware CRCs back.
+   - The first OK attempt stays in effect.
+   - The DT rate is re-read from the node for every attempt, so nothing
+     leaks across devices or binds.
+   - If all four fail, the result is the boot #14 one: IRQ off, nothing
+     else changes.
+   - The readback reuses the devres `fwbuf`, so there is no new allocation.
+
+0007 logs one line per GENI SPI controller at probe:
+`BERLNA-SPI mode=gpi-dma|se-dma|fifo`. `fifo` and `se-dma` are the same
+non-GPI path, chosen per transfer by length.
+
+Not written by P8-T1: any register the stock or 6E.1 path does not already
+write; flash (there is no flash path); the touch power rails; CS; the DTB.
+
+## 5. Reading the result
+
+| Log | Meaning | Next |
+|---|---|---|
+| attempt 1 `bad=0`, `result=FAIL` | SRAM correct, boot fails anyway | sequence after the write: CRC-enable lengths, boot-ready, the bank values |
+| attempt 1 `bad>0`, a later attempt `bad=0` and `OK` | the transfer parameter that fixed it | keep that parameter as the fix (normal review) |
+| `bad>0` with the same offsets on every attempt | deterministic: page/addressing, not the link | address arithmetic per chunk |
+| `bad>0` scattered, all attempts | link integrity (GPI/DMA, signal) | GENI mode, register-level CS delay, DMA alignment |
+| readback all `0x00` or `0xFF` | writes not landing at all (page or mode) | `nvt_set_page`, write opcode |
+| `BERLNA-SPI mode=gpi-dma` | GPI path is active, as stock | — |
+
+## 6. Host evidence
+
+- **Kernel build:** `PHASE8_THERMAL=1 PHASE8_ADC_DIAG=1 PHASE8_ADSP=1
+  PHASE8_GLINK=1 PHASE8_TOUCHDIAG=1 tests/check-phase8.sh`. See §7.
+  - The diagnostic strings are required in this variant and refused in
+    every other.
+  - DTBs, config and initramfs are not touched by the flag.
+- **KUnit:** `PHASE6E1_TOUCHDIAG=1 tests/check-phase6e1.sh`. The 6E.1 FIXED
+  driver carries 0006, under KASAN, lockdep and fault injection.
+  - The unchanged 22-case lifecycle suite must pass (0006 does not regress
+    the lifecycle).
+  - The new `nt36675_touchdiag` suite
+    ([0008](../kernel/phase8/0008-nt36536-kunit-touchdiag-tests.patch))
+    runs in a second QEMU boot. Its emulator corrupts SRAM writes above a
+    length or rate, and boot-ready then fails, as the hardware CRC would.
+  - Cases:
+    - clean: one attempt, all partitions read back, DT rate;
+    - long writes: boots on attempt 4 (256 B, 4.8 MHz);
+    - fast clock: boots on attempt 3;
+    - always corrupt: four attempts, IRQ off, then a clean re-prepare
+      starts at the DT rate.
+- **Packaging:** `P8_VARIANT=p8-t1` names `p8-g1.cmdline` (same cmdline);
+  pins in [p8-t1.inputs](../kernel/phase8/p8-t1.inputs).
+
+## 7. Results and frozen inputs
+
+**Kernel build (Verified):** run
+`20261216T200216Z-aed6aa403894-thermal-glink-touchdiag`, built from a clean
+tree at `aed6aa4`, `verdict=PASS`, 407 s.
+
+- `config-phase8` is byte-identical to G1 r2's.
+- All six DTBs are byte-identical to G1 r2's. The combined `sha256sum`
+  digest is `ab1a762a…` for both, and the G1 DTB is `056ce90f…`.
+- `System.map` differs from G1 r2's only by:
+  - `nvt_berlna_attempts` and `nvt_berlna_chunk`;
+  - the line suffix of the spi-geni initcall;
+  - one dynamic-debug ID.
+
+**Packaging validate (Verified):** `P8_VARIANT=p8-t1` passes every contract.
+`payload.dtb` equals G1 r2's (`d37fd4ec…`). `P8_VARIANT=p8-g1` still
+validates unchanged. `check-phase8-package-variant.sh` (3 runs) and
+`check-phase8-package-cmdline.sh` pass.
+
+**KUnit (Verified, private runs under `phase6e1-runs/`):**
+
+- **`nt36675_touchdiag`:** 4/4 pass on the 0006 KUnit kernel, with no
+  KASAN, UBSAN or WARNING output. The readback reported the emulator's
+  corrupted byte exactly (`part=2 first_bad=0xeff sram=0x18eff want=54
+  got=0e`, where `0x54 ^ 0x5A = 0x0e`).
+  - Long writes: attempts 1–3 `bad=1 FAIL`, attempt 4 `bad=0 OK`.
+  - Fast clock: OK at attempt 3.
+  - Always corrupt: four attempts, then IRQ off.
+- **Lifecycle suite with 0006:** 21/22 pass. `nvt_test_alloc_faults` fails
+  the "every probe allocation failed once" check (`0x17`, FWBUF missed;
+  three runs).
+- **The same failure without 0006 code (Verified):**
+  - Run alone on the same kernel, the test executes no 0006 code (zero
+    `BERLNA-TOUCH` lines; probe does no download). It still fails, missing a
+    different bit (`0x1b`, RBUF).
+  - The per-site counts differ between runs already in `nvt_parse_dt`, which
+    precedes all changed code.
+  - The baseline 6E.1 harness at `7ccf228` (no 0006) passes.
+- **Assumption:** the fault sweep is position-unstable. It depends on code
+  layout and allocator state, a latent 6E.1 test fragility exposed by a
+  different Image layout rather than a 0006 probe change. **Open for the
+  reviewer.** The harness gate is left strict, so `PHASE6E1_TOUCHDIAG=1`
+  currently exits non-zero at this case.
+
+**Pins:** [p8-t1.inputs](../kernel/phase8/p8-t1.inputs).
+
+| Input | SHA-256 |
+|---|---|
+| Image | `360ce631f6c47de65d6c1adedad9ca40f2e51e23185fe3c8fdf162fe29515d21` (masked `370fa343…`) |
+| DTB, initramfs, cmdline, U-Boot, config, control, ABL FDT | G1 r2: `056ce90f…`, `19827fbe…`, `f9d8d8db…`, `0f403ed2…`, `cd47e171…`, `7e638842…`, `e7a1b574…` |
+| derived `payload.dtb` | `d37fd4ec33edd1d3774c5012f874f0267955d4bd0bf9fc582e98bb0114f81d29` (= G1 r2) |
+| derived `kernel.gz` | `2d2c42b3d2a071eadb67c1db4d71ab1bdd748d025cd433912a5cde59f0942420` |
+| derived `payload.itb` | `23eec9e79c47dbcf58426bc819e3122645bf99688213f4694e54b15ce4335cdd` |
+
+## 8. Boot plan (needs the owner's written approval)
+
+- The same harness and gates as boot #14:
+  - the cool-board gate in Android;
+  - `fastboot boot` of the RAM-only image, with no flash and no slot
+    change;
+  - KMS-ONCE after the admission;
+  - the rootfs `6cea4766` served over NCM.
+- The only new observation is the `BERLNA-TOUCH` / `BERLNA-SPI` lines on the
+  ACM console, then a touch test on the home screen if an attempt succeeds.
+- The test window and the thermal protections are unchanged.
