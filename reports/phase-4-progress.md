@@ -431,3 +431,35 @@ closed from the host. Remaining work: independent review, owner thermal and
 recovery decisions, a signed record and exact-operation approval
 ([readiness](phase-8-p8-1-readiness.md)). No approval record, packaging or
 device operation. CI skip requested, no CI result claimed.
+
+## Original P8-1 independent review of packet §8
+
+**Verified by Codex CLI at a6710d8.** GO for host packaging subject to
+owner gates. Carried forward the [independent rebuild and prior findings](phase-8-p8-1-independent-rereview.md).
+Reviewed 196e1b8..f9d3021. The parser and verifier share one buffer,
+late completions fail before counting, and EXIT cleanup handles empty PIDs.
+The review-record, runner-trap and KMS suites passed locally including
+the late 300th flip (exit 7), watchdog and QEMU. No CI run.
+Run 20261216T003124Z-434ceb1962b2 passed SHA256SUMS and RESULT.
+No kernel rebuild. A scratch phase8-initramfs.sh reproduction matched r3.
+Only the KMS binary changed across 397 r2 entries. Original
+phase8-package.sh validate passed all pins. The external record
+p8-1-review-f9892f8 passed parsing with 11 digests. Owner recovery decision
+and signature pending. No package or device operation. Hardware remains NO-GO.
+
+## Sixth physical boot (P8-1) · refgen finding · P8-1T repinned (host only)
+
+**Owner-reported, log-verified.** The packaged P8-1 image ran: the FIT
+hashes equal the P8-1 pins. It reached `KERNEL-OK`, `USB-CONFIGURED` and
+`SHELL-READY` with `errors=0`, which counts only init's own steps. The owner
+returned to Android after ~4 min 28 s. No command or `KMS-*` marker was
+logged, and native takeover was **not demonstrated**. **Verified on the
+host:** the SC7280 DSI requires `refgen-supply` (`regulator@88e7000`, the
+same block as stock), and `CONFIG_REGULATOR_QCOM_REFGEN=m` with a module-free
+initramfs means `msm_dsi` can never probe. simpledrm kept the console. Fixed
+in P8-1T only, at `60a2584`, with a new display supplier gate. P8-1 still
+reproduces its pinned masked digest. The new P8-1T pins pass `validate`.
+See the [sixth-boot report](phase-8-sixth-boot.md) and
+[packet §10](phase-8-review-packet.md). No device operation, packaging or
+approval. Independent review is required. CI skip requested, no CI result
+claimed.
