@@ -969,3 +969,33 @@ it verifies the served manifest.
   `novatek_ts-NT36675-21061805-603a-berlna.bin`.
 
 Rootfs repacked with the fix: `rootfs.tar.gz` **`6cea47662c27d42aebc5ae5f55af7039aacae7267b4b4586a6a668892a806e97`** (`dbee64e6` preserved). Next: touch (host-side investigation).
+
+### 2026-12-16 · Milestone and P8-T1 touch diagnostics (host only)
+
+- **Milestone.** `8bc7cf8` merged into `main`, tagged
+  `milestone-boot14-denial-home` and pushed. Image `fce832d2…`
+  (payload.itb `d7307d3b…`) and rootfs `6cea4766` are preserved read-only in
+  a private milestone directory.
+- **Branch `touch-spi-diag`.**
+  - Static comparison with the stock driver and DT finds no input
+    difference: addresses, rate, mode, memory map, chunking, reset.
+  - CS timing cannot be varied from the client on `spi-geni-qcom`
+    (**Verified** in source).
+  - P8-T1 adds:
+    - [0006](../kernel/phase8/0006-berlna-nt36675-touch-diag.patch): SRAM
+      readback before boot-ready; four attempts, 63K / 4K / 63K at 4.8 MHz /
+      256 B at 4.8 MHz;
+    - [0007](../kernel/phase8/0007-berlna-spi-geni-mode-log.patch): GENI
+      transfer-mode log;
+    - [0008](../kernel/phase8/0008-nt36536-kunit-touchdiag-tests.patch):
+      KUnit tests.
+- **Build.** Clean run `…aed6aa403894-thermal-glink-touchdiag`, PASS, Image
+  `360ce631…`. Config and all DTBs are byte-identical to G1 r2. The
+  `p8-t1` pins validate (payload.itb `23eec9e7…`).
+- **KUnit.**
+  - The touchdiag suite passes 4/4.
+  - The lifecycle suite passes 21/22. `nvt_test_alloc_faults` is
+    layout-sensitive and fails even when run alone with no 0006 code
+    executing. It is open for the reviewer.
+- **Packet:** [phase-8-p8-t1-candidate.md](phase-8-p8-t1-candidate.md).
+- **Next:** independent review, then owner signature and boot approval.
