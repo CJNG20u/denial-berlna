@@ -22,8 +22,12 @@ search the fault ordinal per probe resource and check unwind and rebind.
 
 The lifecycle sweep (nvt_test_alloc_faults) gets a second ordinal pass only
 when the first leaves a resource unfailed; the complete bitmap stays
-required. Probe's allocation sequence is not position-stable across
-attempts (P8-T1 review, finding 7).
+required. Probe's ordinal sequence is not position-stable across attempts
+(P8-T1 review, finding 7): the large buffers (order 4 and 2) can enter the
+page allocator's slow path, whose reclaim/compaction allocations consume
+fail_nth ordinals in the same task. Both sweeps now free a few blocks of
+those orders just before each attempt (nvt_prime_pages, injection idle), and
+nvt_test_alloc_sites logs the ordinal count of eight clean primed probes.
 
 --- a/drivers/input/touchscreen/nt36536/nt36xxx_kunit.c
 +++ b/drivers/input/touchscreen/nt36536/nt36xxx_kunit.c
@@ -130,7 +134,35 @@ attempts (P8-T1 review, finding 7).
  		emu_one(e, t);
  		msg->actual_length += t->len;
  	}
-@@ -1017,7 +1077,7 @@
+@@ -1011,13 +1071,35 @@
+ }
+ 
+ /*
++ * P8-T1 (0008): probe's three large buffers (devres + 64514 bytes: order 4;
++ * devres + 8192: order 2) come from the page allocator. When no free block
++ * of that order is at hand the allocator's slow path runs reclaim and
++ * compaction in this task, and their own allocations consume fail_nth
++ * ordinals, so the ordinal meant for the buffer lands elsewhere. Freeing a
++ * few blocks of those orders just before each attempt (injection idle)
++ * keeps the buffers on the fast path.
++ */
++static void nvt_prime_pages(void)
++{
++	static const unsigned int orders[] = { 4, 4, 4, 2, 2, 2 };
++	struct page *pg[ARRAY_SIZE(orders)];
++	unsigned int i;
++
++	for (i = 0; i < ARRAY_SIZE(orders); i++)
++		pg[i] = alloc_pages(GFP_KERNEL, orders[i]);
++	for (i = 0; i < ARRAY_SIZE(orders); i++)
++		if (pg[i])
++			__free_pages(pg[i], orders[i]);
++}
++
++/*
+  * Fails the n-th allocation of a probe, for every n until a probe runs
+  * through untouched: every unwind path, under KASAN and lockdep.
+  */
  static void nvt_test_alloc_faults(struct kunit *test)
  {
  	struct nvt_kctx *c = nvt_fixture(test);
@@ -139,7 +171,7 @@ attempts (P8-T1 review, finding 7).
  	bool clean = false;
  
  	nvt_host_add(c, "/nvt-kunit-spi-b");		/* pen and wake resources */
-@@ -1025,6 +1085,17 @@
+@@ -1025,9 +1107,21 @@
  	nvt_panel_add(c);
  	nvt_kunit_alloc_failed = 0;
  	nvt_failslab(test, true);
@@ -157,7 +189,11 @@ attempts (P8-T1 review, finding 7).
  	for (n = 1; n <= 500 && !clean; n++) {
  		unsigned int left;
  
-@@ -1057,6 +1128,7 @@
++		nvt_prime_pages();
+ 		current->fail_nth = n;
+ 		if (device_attach(&c->spi->dev) < 0)
+ 			;	/* judged by the binding below */
+@@ -1057,6 +1151,7 @@
  		KUNIT_EXPECT_FALSE(test, device_can_wakeup(&c->spi->dev));
  		KUNIT_EXPECT_EQ(test, nvt_xfers(c), 0);
  	}
@@ -165,7 +201,7 @@ attempts (P8-T1 review, finding 7).
  	nvt_failslab(test, false);
  	kunit_info(test, "%u allocation faults injected into probe\n", injected);
  	KUNIT_EXPECT_EQ(test, nvt_kunit_alloc_failed, BIT(NVT_RESOURCES) - 1);
-@@ -1290,5 +1362,229 @@
+@@ -1290,5 +1385,244 @@
  };
  kunit_test_suite(nvt_suite);
  
@@ -324,15 +360,30 @@ attempts (P8-T1 review, finding 7).
 +static void nvt_test_alloc_sites(struct kunit *test)
 +{
 +	struct nvt_kctx *c = nvt_fixture(test);
-+	unsigned int r, n;
++	unsigned int r, n, i, lo = UINT_MAX, hi = 0;
 +
 +	nvt_host_add(c, "/nvt-kunit-spi-b");
 +	KUNIT_ASSERT_FALSE(test, nvt_bound(c));
 +	nvt_panel_add(c);
++	/* Fault-able calls in a clean, primed probe: the ordinal space. */
++	for (i = 0; i < 8; i++) {
++		nvt_prime_pages();
++		nvt_failslab(test, true);
++		current->fail_nth = 100000;
++		KUNIT_EXPECT_EQ(test, device_attach(&c->spi->dev), 1);
++		n = 100000 - current->fail_nth;
++		current->fail_nth = 0;
++		nvt_failslab(test, false);
++		lo = min(lo, n);
++		hi = max(hi, n);
++		device_release_driver(&c->spi->dev);
++	}
++	kunit_info(test, "fault-able calls per primed probe: %u..%u\n", lo, hi);
 +	for (r = 0; r < NVT_RESOURCES; r++) {
 +		bool hit = false;
 +
 +		for (n = 1; n <= 500 && !hit; n++) {
++			nvt_prime_pages();
 +			nvt_failslab(test, true);
 +			nvt_kunit_alloc_failed = 0;
 +			current->fail_nth = n;
