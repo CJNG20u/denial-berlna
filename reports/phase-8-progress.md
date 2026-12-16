@@ -387,3 +387,21 @@ None of these RAM-root changes affect the stage-1 image.
   with real thermistors remains unverified. The old default root is
   stale and should fail the overlay comparison. Use the updated overlay
   for the next independently reviewed transfer.
+
+## Android charging sample and register replay
+
+**Verified** [PM7325B routing and acquisition review](phase-8-charging-path.md)
+at 2b2a6c1 plus the focused host test. The owner reported 36280 on
+Android at full battery and 7 W. Linux reported 59450 while XO differed
+by only 23 table units. No wrong selector or calibration write was
+demonstrated in 768 modeled cases. Live GPIO bias and power remain open.
+The [matched comparison](../docs/phase-8-thermal-comparison.md) precedes
+further hardware decisions. No thermal or display changes.
+
+## Stock Android A/B/A2 · owner evidence
+
+**Verified** [capture analysis and next action](phase-8-charging-path.md).
+Charging skin 30529 → 31356 → 30388 with 3.265 W USB input at B.
+The first Linux sample exceeded B by 26.44 °C. GPIO identity and live
+bias are unresolved. No evidence supports adding GPIO or GLINK drivers
+yet. Preserve r2 and hold KMS pending thermal and recovery clearance.

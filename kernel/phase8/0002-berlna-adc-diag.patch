@@ -1,0 +1,18 @@
+--- a/drivers/iio/adc/qcom-spmi-adc5.c
++++ b/drivers/iio/adc/qcom-spmi-adc5.c
+@@ -16,0 +17,2 @@
++#include <linux/of.h>
++#include <linux/spmi.h>
+@@ -149,0 +152,2 @@
++	bool berlna_diag;
++	u8 berlna_count[4];
+@@ -166,0 +171,2 @@
++#include "berlna-adc-diag.h"
++
+@@ -365 +371 @@
+-	u8 status;
++	u8 status = 0;
+@@ -405,0 +412 @@
++	berlna_adc_sample(adc, prop, ret, status, data_volt);
+@@ -945,0 +953 @@
++	berlna_adc_probe_snapshot(adc);

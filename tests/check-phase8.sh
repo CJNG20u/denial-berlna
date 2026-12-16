@@ -37,12 +37,20 @@ assert_no_device_ops
 unset KCONFIG_CONFIG KBUILD_OUTPUT KCONFIG_ALLCONFIG
 export PATH="$TOOLS_PREFIX/usr/bin:${DTSCHEMA_VENV:-$SRC_DIR/.venv}/bin:$PATH"
 need python3 git cpp dtc dt-validate make clang ld.lld nm patch sha256sum fdtget
+# PHASE8_ADC_DIAG=1 requires the thermal variant. Keep r2 reproducible.
+diag=${PHASE8_ADC_DIAG:-0}
+[[ $diag == 0 || $diag == 1 ]] || die "PHASE8_ADC_DIAG must be 0 or 1"
 thermal=${PHASE8_THERMAL:-0}
 [[ $thermal == 0 || $thermal == 1 ]] || die "PHASE8_THERMAL must be 0 or 1"
+(( !diag || thermal )) || die "ADC diagnostics require PHASE8_THERMAL=1"
 variant= thermal_syms= thermal_note=
 if ((thermal)); then
 	variant=-thermal thermal_syms="adc5_driver adc_tm5_driver qcom_refgen_driver"
 	thermal_note=", PMK8350 ADC7 and ADC-TM5, refgen regulator"
+fi
+if ((diag)); then
+	variant=-thermal-adc
+	thermal_note+=", early GPIO2 and ADC snapshots"
 fi
 work=$(mktemp -d "${TMPDIR:-/tmp}/phase8.XXXXXXXX")
 work=$(realpath "$work")
@@ -206,6 +214,13 @@ if ((thermal)); then
 		patch -s --batch --fuzz=0 -d "$src" -p1 <"$p" || die "$p does not apply"
 	done
 fi
+if ((diag)); then
+	# Require the exact r2 driver for the zero-context instrumentation patch.
+	[[ $(sha256sum "$src/drivers/iio/adc/qcom-spmi-adc5.c" | cut -d' ' -f1) == e2e48b517578d58dbb6c42f65e45f81a5435cba1a4612619e95f6cb82578df85 ]] ||
+		die "ADC7 diagnostic base differs from r2"
+	patch -s --batch --fuzz=0 -d "$src" -p1 <"$d/0002-berlna-adc-diag.patch" || die "ADC diagnostics patch"
+	cp "$d/berlna-adc-diag.h" "$src/drivers/iio/adc/"
+fi
 # The panel driver in tree, with its commands generated from the stock streams.
 mkdir "$work/gen"
 dtc -I dts -O dtb kernel/phase6c/fixture.dts -o "$work/gen/fixture.dtb"
@@ -324,6 +339,13 @@ if ((thermal)); then
 else
 	grep -qaF "$adcmsg" "$obj/arch/arm64/boot/Image" && die "the ADC7 timeout patch reached the P8-1 Image"
 fi
+for msg in "BERLNA-ADC gpio2 type=" "BERLNA-ADC channel=" "BERLNA-ADC %s sid="; do
+	if grep -qaF "$msg" "$obj/arch/arm64/boot/Image"; then
+		((diag)) || die "ADC diagnostics leaked into another variant"
+	else
+		((!diag)) || die "missing diagnostic: $msg"
+	fi
+done
 cp "$obj/arch/arm64/boot/Image" "$logs/UNREVIEWED-Image"
 (cd "$logs" && sha256sum UNREVIEWED-Image $(for dtb in $dtbs; do echo "UNREVIEWED-$dtb.dtb"; done)) >"$logs/outputs.sha256"
 # The kernel's own GNU build-ID varies between builds (it hashes non-loaded

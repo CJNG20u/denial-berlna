@@ -35,6 +35,10 @@ possible. No evidence attributes the offset to USB. Review the
 [read-only comparison](../docs/phase-8-thermal-comparison.md) separately.
 All 101 recorded charging samples fail admission.
 
+**Follow-up** The [Android result and register replay](phase-8-charging-path.md)
+confirm a shared channel. The unmatched 7 W observation cannot establish
+USB causality. The physical hold remains in force.
+
 ## Required decisions before execution
 
 - Reconcile all twelve items of [recovery plan §7](../docs/recovery-plan.md)

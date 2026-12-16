@@ -592,3 +592,41 @@ rechecked. [Independent operation packet](phase-8-kms-operation-review.md)
 prepared for review. Physical NO-GO remains due to heat and recovery.
 USB contribution **Inaccessible** without matched measurements. No
 physical commands, kernel rebuild, threshold increases or CI run.
+
+## Charging signal path · 2b2a6c1 plus focused host replay
+
+**Verified** [charging signal-path investigation](phase-8-charging-path.md).
+Owner Android chg_therm 36280 versus eighth-boot 59450 implies a 22.63 °C
+difference in the established units. The archived Android FDT, effective
+DT and Linux payload select SID 3 GPIO2 through monitor slots 4, 2 and 3
+respectively. `python3 -I -B tests/check-phase8-charging.py` passed all
+three routes and 768 register fixture cases. Shell syntax passed for the
+updated read-only comparison draft. Actual bias, heating and USB causality
+remain **Inaccessible**. No code change to the image, kernel rebuild, CI
+or device access. Physical NO-GO continues.
+
+## Phase 8 owner evidence collection · follow-up to 2b2a6c1
+
+**Verified** Fish syntax and both embedded shell snippets for the
+[owner-only thermal and GPIO observations](../docs/phase-8-thermal-comparison.md).
+[Charger policy and pinctrl evidence](phase-8-charging-path.md) support
+further measurement. Actual GPIO bias and charging behavior remain
+**Inaccessible**. No device access, replay, rebuild or CI. Physical NO-GO.
+
+## Owner thermal captures · follow-up to 2b2a6c1
+
+**Verified** [A/B/A2 evidence](phase-8-charging-path.md). B showed
+charging and only +0.81 °C versus A. Original GPIO discovery was
+inconclusive. Revised read-only identity checks passed Fish and shell
+syntax and seven host filesystem cases. Live bias, Linux input power
+and local temperature remain **Inaccessible**. No ADC replay, rebuild,
+device commands or CI. No change to the signed image or physical NO-GO.
+
+## P8-1T early ADC evidence build · preparation at 2b2a6c1
+
+**Verified** by owner report the stock controller is PM7325B SID 3,
+pinctrl@8800. pinconf-groups is inaccessible. Android discovery stops.
+Prepared an opt-in host kernel patch for a bounded GPIO2 snapshot before
+IIO registration and logging the first two existing ADC7 requests per
+thermistor. No hardware fix or policy change. Build evidence and review
+pending. Physical NO-GO remains.
