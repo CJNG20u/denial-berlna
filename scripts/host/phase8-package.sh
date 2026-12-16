@@ -20,7 +20,7 @@
 #       another pin file, in validate mode only: the gate's own tests, and
 #       kernel/phase8/p8-1t.inputs (P8-1T, thermal layer; packet §9).
 #
-#   P8_VARIANT=p8-1 (default) or p8-1t selects the pin file for both modes:
+#   P8_VARIANT=p8-1 (default), p8-1t or p8-1t-adc selects the pin file for both modes:
 #       kernel/phase8/p8-1.inputs or kernel/phase8/p8-1t.inputs (thermal layer
 #       and DSI refgen; packet sections 9 and 10). The package directory and image
 #       name carry the variant, so packaging P8-1T never touches the P8-1
@@ -45,10 +45,10 @@ mode=${1:-} run=${2:-}
 	die "usage: $0 validate RUN | package RUN REVIEW_RECORD"
 d="$REPO_ROOT/kernel/phase8"
 variant=${P8_VARIANT:-p8-1}
-[[ $variant == p8-1 || $variant == p8-1t ]] || die "P8_VARIANT must be p8-1 or p8-1t"
+[[ $variant == p8-1 || $variant == p8-1t || $variant == p8-1t-adc ]] || die "P8_VARIANT must be p8-1 or p8-1t or p8-1t-adc"
 inputs="$d/$variant.inputs"
 if [[ -n ${P8_INPUTS:-} ]]; then
-	[[ $mode == validate ]] || die "P8_INPUTS is for validate only; package uses P8_VARIANT (p8-1 or p8-1t)"
+	[[ $mode == validate ]] || die "P8_INPUTS is for validate only; package uses P8_VARIANT (p8-1 or p8-1t or p8-1t-adc)"
 	[[ -z ${P8_VARIANT:-} ]] || die "P8_INPUTS and P8_VARIANT are exclusive"
 	inputs=$P8_INPUTS
 fi

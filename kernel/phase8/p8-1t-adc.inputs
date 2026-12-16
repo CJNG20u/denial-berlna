@@ -1,0 +1,19 @@
+# P8-1T-ADC r1 host candidate. Independent review pending.
+# PHASE8_THERMAL=1 PHASE8_ADC_DIAG=1 tests/check-phase8.sh at 9242142
+# 20261216T042925Z-9242142f6242-thermal-adc
+# masked digest 1a23b1246928783d7568cafeea20456e8670d398ea09cd23ccaa733e0c7e5b40
+# Preserved r4 + scripts/host/phase8-adc-initramfs.sh, display only.
+image   phase8-runs/RUN/UNREVIEWED-Image              660b7f3f1b3c736fbce37b5af0b94e73e2cf05799ee369de2047ef9812adabca
+dtb     phase8-runs/RUN/UNREVIEWED-display-thermal.dtb daf2c522500bdf55ca864ba936b8ac84147dafca975e7df074a862b917a144ab
+initrd  phase8-initramfs/display-adc-r1/initramfs-berlna-phase8.cpio.gz  271d7340ee9f14ec1a3104aaa793f767e9dcfec963ffb74de4cac3769a7770e2
+# Unchanged from the fifth (5H) boot: diagnostic U-Boot, its config and control DTB.
+uboot   preserved-phase5h/artifacts/u-boot-berlna-diag.bin       0f403ed2de8b83d6adf1be7326aaf87013fa856df230abe8feba242ff9ae2620
+ubootcf preserved-phase5h/artifacts/config-u-boot-berlna-diag   cd47e17189a4f63961bf268543a3090346f9a6ed5ab5b4501460f7bb467e41fc
+control preserved-phase5h/artifacts/sm7325-motorola-berlna.dtb  7e63884287bac7f844252ec694c16ee94f22e2b4fc2160ef681ee6b30d615ac8
+# Private live ABL FDT (Phase 3.6 capture), for the placement contract only.
+ablfdt  device-backup/images/live-abl-fdt.dtb                  e7a1b57422e68b2cea6ee42980e2f565ed7ac8e52b85d4168c44e0a912db9f18
+# Derived outputs of `phase8-package.sh validate RUN`, enforced there and by the
+# signed review record in `package` (P8-1 review: derived digests were not enforced).
+derived payload.dtb  f2e26acee3f6beb49e32963ffec46a61c17bb873bc5cceb67772be13f732a048
+derived kernel.gz    de648446b9babb984ff505f22f4cb52ae68812bf1de65432176f212d16328c85
+derived payload.itb  2e5a37affd2a09f4a87695ece3da20d890597660d3cef854ce5a4823fb34457c

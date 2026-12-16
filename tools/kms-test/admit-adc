@@ -1,0 +1,102 @@
+#!/bin/sh
+# P8-1T-ADC only, never started by init. Procedural owner interlock on
+# the trusted ACM root shell. A prompt cannot grant or authenticate approval.
+PATH=/bin:/sbin:/usr/bin:/usr/sbin
+export PATH
+child=
+stop() {
+	if [ -n "$child" ]; then
+		kill -TERM "$child" 2>/dev/null
+		wait "$child" 2>/dev/null
+	fi
+	echo "KMS-REFUSED $*" >&2
+	exit 1
+}
+trap 'stop interrupted' HUP INT TERM
+
+thermal() {
+	seen=" "
+	count=0
+	for z in /sys/class/thermal/thermal_zone*; do
+		name=$(cat "$z/type") || return 1
+		[ "$(cat "$z/mode")" = enabled ] || return 1
+		value=$(cat "$z/temp") || return 1
+		case "$seen" in *" $name "*) return 1 ;; esac
+		case "$name" in
+			pm7325-thermal) [ "$value" = 37000 ] || return 1 ;;
+			xo-thermal|quiet-thermal|sdm-skin-thermal|chg-skin-thermal)
+				case "$value" in [1-9][0-9][0-9][0-9][0-9]) ;; *) return 1 ;; esac
+				[ "$value" -ge 10240 ] && [ "$value" -le "$1" ] || return 1 ;;
+			*) return 1 ;;
+		esac
+		seen="$seen$name "
+		count=$((count+1))
+	done
+	[ "$count" -eq 5 ]
+}
+
+history() {
+	# Reject even a transient unsafe boot sample. Missing history is a failure.
+	read -r now rest </proc/uptime || return 1
+	awk -v now="$now" -v limit="${1:-40960}" '
+	/^BERLNA-DIAG: THERM up=/ {
+		rows++
+		if ($3 !~ /^up=[0-9]+[.][0-9]+$/) bad=1
+		last=substr($3,4)+0
+		if (NF != 9 || $9 !~ /^cdev=/) bad=1
+		for (i=4;i<=8;i++) {
+			if (split($i,a,"=")!=2 || seen[a[1]]==rows) bad=1
+			seen[a[1]]=rows
+			if (a[1]=="pm7325-thermal") {
+				if (a[2]!="37000") bad=1
+			} else if (a[1] !~ /^(xo|quiet|sdm-skin|chg-skin)-thermal$/ ||
+			           a[2] !~ /^[1-9][0-9][0-9][0-9][0-9]$/ ||
+			           a[2]+0<10240 || a[2]+0>limit) bad=1
+		}
+	}
+	/POWEROFF-REQUEST/ {bad=1}
+	END {exit (rows<2 || now-last>15 || now-last<0 || bad)}' /run/markers || return 1
+	awk '
+	/BERLNA-ADC .*unavailable|BERLNA-ADC .*unknown|BERLNA-ADC .* rc=|Temperature check failed|Unable to get temperature|Disabled thermal zone|conversion timed out|EOC not set|Unexpected conversion fault/ {bad=1}
+	/BERLNA-ADC gpio2 type=10 subtype=.* mode=.* pull=.* enable=/ {gpio=1}
+	/BERLNA-ADC inherited sid=/ {initial=1}
+	/BERLNA-ADC post-charge sid=.3 dig=[19][89ab] avg=.[08] mux=4b settle=.2/ {config++}
+	/BERLNA-ADC channel=(044|144|146|34b) attempt=[12] status=.. raw=[1-9][0-9]*$/ {
+		if (seen[$(NF-3),$(NF-2)]++) bad=1
+		samples++
+	}
+	END {exit (bad || !initial || !gpio || config!=2 || samples!=8)}' /run/kwatch
+}
+
+display() {
+	[ -c /dev/dri/card1 ] && [ "$(cat /sys/class/drm/card1-DSI-1/status)" = connected ] &&
+		grep -qx '0 msm-kmsdrmfb' /proc/fb || return 1
+	[ -d /sys/bus/platform/drivers/msm_dsi/ae94000.dsi ] || return 1
+	[ -d /sys/bus/platform/drivers/qcom-refgen-regulator/88e7000.regulator ] || return 1
+	for r in /sys/class/regulator/regulator.*; do
+		[ "$(cat "$r/name")" = refgen ] || continue
+		[ "$(cat "$r/state")" = enabled ] && [ "$(cat "$r/num_users")" = 2 ]
+		return $?
+	done
+	return 1
+}
+
+[ "$#" -eq 0 ] && [ "$(tty)" = /dev/ttyGS0 ] && [ -e /run/usb-ready ] || stop "manual ACM only, no options"
+mkdir /run/kms-attempt || stop "one attempt per boot"
+history && display && thermal 40960 || stop "evidence, display or thermal admission"
+echo "Separate written owner approval for this exact image and one KMS run required."
+echo "Owner only: confirm existing approval with KMS-ONCE or press Enter to cancel."
+IFS= read -r -t 30 answer && [ "$answer" = KMS-ONCE ] || stop "no confirmation"
+history && display && thermal 40960 || stop "admission expired"
+/usr/lib/berlna/kms-render --card /dev/dri/card1 --seconds 20 --frames 300 &
+child=$!
+while kill -0 "$child" 2>/dev/null; do
+	sleep 1 || stop "poll interrupted"
+	[ -e /run/usb-ready ] && history 44999 && thermal 44999 || stop "thermal fault during test"
+done
+wait "$child"
+rc=$?
+child=
+[ "$rc" = 0 ] || stop "renderer exit $rc"
+history 44999 && thermal 40960 && display || stop "post-check"
+echo "KMS-EXIT verify visible console return and ACM"

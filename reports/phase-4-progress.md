@@ -630,3 +630,12 @@ Prepared an opt-in host kernel patch for a bounded GPIO2 snapshot before
 IIO registration and logging the first two existing ADC7 requests per
 thermistor. No hardware fix or policy change. Build evidence and review
 pending. Physical NO-GO remains.
+
+## P8-1T-ADC r1 · host candidate
+
+**Verified** [run and review packet](phase-8-p8-1t-adc-candidate.md).
+Owner confirmed SID 3 pinctrl@8800. Bias remains inaccessible and
+Android discovery ends. Kernel at `9242142`, guest launcher checks and
+two FIT validations passed. The original r2 archive verified. No CI or
+device access. Independent review pending. Recovery, thermal clearance
+and separate owner approvals remain open. Physical NO-GO.

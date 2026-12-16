@@ -1,5 +1,9 @@
 # Eighth boot follow-up · Android thermal comparison
 
+> **Closed.** The owner confirmed SID 3 pinctrl@8800. Bias remains inaccessible.
+> Retain these steps as history. Stop Android discovery. See the
+> [Linux candidate](../reports/phase-8-p8-1t-adc-candidate.md).
+
 **Review draft only. NO-GO pending independent review and separate written
 owner approval of each read-only observation.** No Android data was
 collected by the agent. An owner sample is recorded below. Use the installed berlna Android build,

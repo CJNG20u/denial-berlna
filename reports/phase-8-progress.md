@@ -405,3 +405,12 @@ Charging skin 30529 → 31356 → 30388 with 3.265 W USB input at B.
 The first Linux sample exceeded B by 26.44 °C. GPIO identity and live
 bias are unresolved. No evidence supports adding GPIO or GLINK drivers
 yet. Preserve r2 and hold KMS pending thermal and recovery clearance.
+
+## P8-1T-ADC r1 · host candidate
+
+**Verified** [run and review packet](phase-8-p8-1t-adc-candidate.md).
+Owner confirmed SID 3 pinctrl@8800. Bias remains inaccessible and
+Android discovery ends. Kernel at `9242142`, guest launcher checks and
+two FIT validations passed. The original r2 archive verified. No CI or
+device access. Independent review pending. Recovery, thermal clearance
+and separate owner approvals remain open. Physical NO-GO.
