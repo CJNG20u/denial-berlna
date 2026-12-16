@@ -1,28 +1,10 @@
 # P8-T1 · Touch firmware-download diagnostics · Independent review packet
 
-**Status 2026-12-16: r1 reviewed NO-GO
-([review](phase-8-p8-t1-independent-review.md)). r2 (`4961b73`) answers it
-and is NOT re-reviewed (Codex usage limit). The r2 kernel Image is not built
-and not pinned: §7 and `p8-t1.inputs` still describe r1. Packaging and the
-physical boot are NO-GO until the r2 build, fresh pins, an approving
-re-review, the owner's signature and the owner's written boot approval.**
-
-**r2 host evidence (Verified, dirty-tree run `20261216T203537Z-1ce39574f09e`,
-same content as `4961b73`):** `PHASE6E1_TOUCHDIAG=1 tests/check-phase6e1.sh`
-passes. The lifecycle suite passes 22/22, and `nt36675_touchdiag` passes 7/7
-on the larger synthetic image, including site-targeted allocation failures.
-An earlier r2 run needed the second sweep pass (pass 1 missed `0x1b`), which
-confirms the sweep instability. Not yet run at `4961b73`: the r2 kernel
-build, the clean-tree KUnit rerun, and the baseline 6E.1 harness with the
-new fixture generator.
-
-P8-T1 is P8-G1 r2 (boot #14: Denial Mobile home screen) with one change:
-the kernel Image carries
-[0006](../kernel/phase8/0006-berlna-nt36675-touch-diag.patch) and
-[0007](../kernel/phase8/0007-berlna-spi-geni-mode-log.patch). The DTB, the
-initramfs, the command line, U-Boot and the rootfs stay G1 r2's. Display,
-thermal, ADSP, battery, the session guard and the rootfs path are therefore
-the boot #14 configuration.
+**Status 2026-12-16: r2, pending the focused Codex re-review.** r1 was
+reviewed NO-GO ([review](phase-8-p8-t1-independent-review.md)). r2 answers
+every finding (§4–§7); the pins in `p8-t1.inputs` are the r2 build's.
+Packaging and the physical boot stay NO-GO until the re-review approves, the
+owner signs the record and the owner approves the boot in writing.
 
 ## 1. The question
 
@@ -167,83 +149,82 @@ experiment, not a diagnosis.
 | `readback unverified` | no SRAM evidence for that attempt | read path |
 | `BERLNA-SPI mode=gpi-dma` | the GPI path, as stock | — |
 
-## 6. Host evidence
+## 6. Host evidence (how it is produced)
 
 - **Kernel build:** `PHASE8_THERMAL=1 PHASE8_ADC_DIAG=1 PHASE8_ADSP=1
-  PHASE8_GLINK=1 PHASE8_TOUCHDIAG=1 tests/check-phase8.sh`. See §7.
+  PHASE8_GLINK=1 PHASE8_TOUCHDIAG=1 tests/check-phase8.sh`.
   - The diagnostic strings are required in this variant and refused in
     every other.
   - DTBs, config and initramfs are not touched by the flag.
 - **KUnit:** `PHASE6E1_TOUCHDIAG=1 tests/check-phase6e1.sh`. The 6E.1 FIXED
   driver carries 0006, under KASAN, lockdep and fault injection.
-  - The unchanged 22-case lifecycle suite must pass (0006 does not regress
-    the lifecycle).
-  - The new `nt36675_touchdiag` suite
-    ([0008](../kernel/phase8/0008-nt36536-kunit-touchdiag-tests.patch))
-    runs in a second QEMU boot. Its emulator corrupts SRAM writes above a
-    length or rate, and boot-ready then fails, as the hardware CRC would.
-  - Cases:
-    - clean: one attempt, all partitions read back, DT rate;
-    - long writes: boots on attempt 4 (256 B, 4.8 MHz);
-    - fast clock: boots on attempt 3;
-    - always corrupt: four attempts, IRQ off, then a clean re-prepare
-      starts at the DT rate.
+  - The unchanged 22-case lifecycle suite must pass.
+  - The `nt36675_touchdiag` suite
+    ([0008](../kernel/phase8/0008-nt36536-kunit-touchdiag-tests.patch), 7
+    cases) runs in a second QEMU boot.
+  - The emulator corrupts SRAM writes above a length or rate (boot-ready
+    then fails, as the hardware CRC would) and can fail SRAM reads. The
+    tests assert the driver's `nvt_berlna_diag` record.
+- **Baseline:** `tests/check-phase6e1.sh` without the flag (6E.1 unchanged,
+  including the LEGACY negative control).
 - **Packaging:** `P8_VARIANT=p8-t1` names `p8-g1.cmdline` (same cmdline);
   pins in [p8-t1.inputs](../kernel/phase8/p8-t1.inputs).
 
-## 7. Results and frozen inputs
+## 7. Results and frozen inputs (r2)
 
 **Kernel build (Verified):** run
-`20261216T200216Z-aed6aa403894-thermal-glink-touchdiag`, built from a clean
-tree at `aed6aa4`, `verdict=PASS`, 407 s.
+`20261216T204205Z-a9dd239b97da-thermal-glink-touchdiag`, built from a clean
+tree at `a9dd239` (0006 and 0007 as reviewed here), `verdict=PASS`.
 
 - `config-phase8` is byte-identical to G1 r2's.
-- All six DTBs are byte-identical to G1 r2's. The combined `sha256sum`
-  digest is `ab1a762a…` for both, and the G1 DTB is `056ce90f…`.
+- All six DTBs are byte-identical to G1 r2's (combined digest `ab1a762a…`).
 - `System.map` differs from G1 r2's only by:
-  - `nvt_berlna_attempts` and `nvt_berlna_chunk`;
+  - `nvt_berlna_attempts`, `nvt_berlna_chunk` and `nvt_berlna_diag`;
   - the line suffix of the spi-geni initcall;
-  - one dynamic-debug ID.
+  - one dynamic-debug ID;
+  - one Cortex-A53 erratum veneer.
+- The Image contains the r2 strings (`result=FAIL stage=`, `BERLNA-SPI
+  mode=`, readback lines).
+- **Reproducibility:** a rebuild at `e52827e`
+  (`20261216T233414Z-e52827ed2223-thermal-glink-touchdiag`, PASS) gives the
+  same masked digest `b9b800d7…`. The raw Image differs only in the GNU
+  build-ID, as for every earlier G1 rebuild.
 
-**Packaging validate (Verified):** `P8_VARIANT=p8-t1` passes every contract.
-`payload.dtb` equals G1 r2's (`d37fd4ec…`). `P8_VARIANT=p8-g1` still
-validates unchanged. `check-phase8-package-variant.sh` (3 runs) and
-`check-phase8-package-cmdline.sh` pass.
+**Packaging validate (Verified):** `P8_VARIANT=p8-t1` passes every contract
+against the r2 pins. `payload.dtb` equals G1 r2's (`d37fd4ec…`).
+`P8_VARIANT=p8-g1` still validates unchanged.
 
 **KUnit (Verified, private runs under `phase6e1-runs/`):**
 
-- **`nt36675_touchdiag`:** 4/4 pass on the 0006 KUnit kernel, with no
-  KASAN, UBSAN or WARNING output. The readback reported the emulator's
-  corrupted byte exactly (`part=2 first_bad=0xeff sram=0x18eff want=54
-  got=0e`, where `0x54 ^ 0x5A = 0x0e`).
-  - Long writes: attempts 1–3 `bad=1 FAIL`, attempt 4 `bad=0 OK`.
-  - Fast clock: OK at attempt 3.
-  - Always corrupt: four attempts, then IRQ off.
-- **Lifecycle suite with 0006:** 21/22 pass. `nvt_test_alloc_faults` fails
-  the "every probe allocation failed once" check (`0x17`, FWBUF missed;
-  three runs).
-- **The same failure without 0006 code (Verified):**
-  - Run alone on the same kernel, the test executes no 0006 code (zero
-    `BERLNA-TOUCH` lines; probe does no download). It still fails, missing a
-    different bit (`0x1b`, RBUF).
-  - The per-site counts differ between runs already in `nvt_parse_dt`, which
-    precedes all changed code.
-  - The baseline 6E.1 harness at `7ccf228` (no 0006) passes.
-- **Assumption:** the fault sweep is position-unstable. It depends on code
-  layout and allocator state, a latent 6E.1 test fragility exposed by a
-  different Image layout rather than a 0006 probe change. **Open for the
-  reviewer.** The harness gate is left strict, so `PHASE6E1_TOUCHDIAG=1`
-  currently exits non-zero at this case.
-
-**Pins:** [p8-t1.inputs](../kernel/phase8/p8-t1.inputs).
+- **Baseline** `20261216T204922Z-a9dd239b97da`: PASS (FIXED 22/22, LEGACY as
+  expected).
+- **Touchdiag clean tree** `20261216T210853Z-3d52b2d4eade`: PASS. Lifecycle
+  22/22, touchdiag 7/7, no kernel splats; 91 readback lines.
+- **Second touchdiag run** `20261216T234133Z-e52827ed2223`: PASS (22/22,
+  7/7). The repository was dirty only by this packet; no patch or test
+  changed. The lifecycle sweep needed its retry pass this time: pass 1 left
+  `0x1b` (RBUF missed), and the retries completed the bitmap. Clean probes
+  consumed 227–229 fault-able calls.
+- **Finding 7, resolved by evidence.**
+  - An experiment kernel's ordinal map showed STATE/XBUF/RBUF/FWBUF failing
+    at ordinals 5–8. Some ordinals are consumed by tolerated allocations,
+    and eight identical clean probes consumed 226–231 fault-able calls.
+  - The probe sequence therefore shifts between attempts, and a single
+    attempt per ordinal can step over a site. Page priming did not help and
+    was removed.
+  - The sweep's later passes and the site search retry each ordinal (3× and
+    4×). The complete bitmap stays required.
+  - `nvt_test_alloc_sites` checks unwind and rebind per resource.
+  - An earlier clean run, before the retries, missed RBUF/FWBUF in the site
+    test. That is the failure the retries address.
 
 | Input | SHA-256 |
 |---|---|
-| Image | `360ce631f6c47de65d6c1adedad9ca40f2e51e23185fe3c8fdf162fe29515d21` (masked `370fa343…`) |
+| Image | `c8587743672ea5ebc1fecf3d0b31261c533cc6b4d711e83b3d2dde3744b217cd` (masked `b9b800d7…`) |
 | DTB, initramfs, cmdline, U-Boot, config, control, ABL FDT | G1 r2: `056ce90f…`, `19827fbe…`, `f9d8d8db…`, `0f403ed2…`, `cd47e171…`, `7e638842…`, `e7a1b574…` |
 | derived `payload.dtb` | `d37fd4ec33edd1d3774c5012f874f0267955d4bd0bf9fc582e98bb0114f81d29` (= G1 r2) |
-| derived `kernel.gz` | `2d2c42b3d2a071eadb67c1db4d71ab1bdd748d025cd433912a5cde59f0942420` |
-| derived `payload.itb` | `23eec9e79c47dbcf58426bc819e3122645bf99688213f4694e54b15ce4335cdd` |
+| derived `kernel.gz` | `8c419f09a61b2ec0a6895bb8a8eb13667c1e2863ec2ec71c5d0b7febb68258ca` |
+| derived `payload.itb` | `aba2930793c269346eeb0cc20e5df202fd91ff2defd59e5d57f958f058884119` |
 
 ## 8. Boot plan (needs the owner's written approval)
 
