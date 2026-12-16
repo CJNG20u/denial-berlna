@@ -20,8 +20,14 @@
 #       another pin file, in validate mode only: the gate's own tests, and
 #       kernel/phase8/p8-1t.inputs (P8-1T, thermal layer; packet §9).
 #
+#   P8_VARIANT=p8-1 (default) or p8-1t selects the pin file for both modes:
+#       kernel/phase8/p8-1.inputs or kernel/phase8/p8-1t.inputs (thermal layer
+#       and DSI refgen; packet sections 9 and 10). The package directory and image
+#       name carry the variant, so packaging P8-1T never touches the P8-1
+#       package of the sixth boot. Any other value is refused.
+#
 #   phase8-package.sh package RUN REVIEW_RECORD
-#       The same, then the v3 boot image in $OUT_DIR/UNSAFE-chainload-phase8-p8-1.
+#       The same, then the v3 boot image in $OUT_DIR/UNSAFE-chainload-phase8-VARIANT.
 #       Refused unless scripts/host/review-record.py accepts REVIEW_RECORD
 #       (outside the repository): exactly one "sha256 KEY HEX" line per input,
 #       the cmdline and the three derived outputs, each equal to what was just
@@ -38,11 +44,15 @@ mode=${1:-} run=${2:-}
 [[ $mode == validate || $mode == package ]] && [[ -n $run && $run != */* ]] ||
 	die "usage: $0 validate RUN | package RUN REVIEW_RECORD"
 d="$REPO_ROOT/kernel/phase8"
-inputs="$d/p8-1.inputs"
+variant=${P8_VARIANT:-p8-1}
+[[ $variant == p8-1 || $variant == p8-1t ]] || die "P8_VARIANT must be p8-1 or p8-1t"
+inputs="$d/$variant.inputs"
 if [[ -n ${P8_INPUTS:-} ]]; then
-	[[ $mode == validate ]] || die "P8_INPUTS is for validate only; package uses kernel/phase8/p8-1.inputs"
+	[[ $mode == validate ]] || die "P8_INPUTS is for validate only; package uses P8_VARIANT (p8-1 or p8-1t)"
+	[[ -z ${P8_VARIANT:-} ]] || die "P8_INPUTS and P8_VARIANT are exclusive"
 	inputs=$P8_INPUTS
 fi
+echo "variant $variant: pins $(basename "$inputs")"
 cmdline=$(cat "$d/p8-1.cmdline")
 [[ $cmdline == *msm.separate_gpu_kms=1* && $cmdline == *panic_on_oops=1* && $cmdline == *panic=45* ]] ||
 	die "the P8-1 command line lost a required token"
@@ -199,26 +209,28 @@ python3 -I -B "$REPO_ROOT/scripts/host/review-record.py" "$rec" --allowed-signer
 # ---- package (only after the review record above) -----------------------
 source "$REPO_ROOT/scripts/mkbootimg-toolchain.sh"
 check_bootimg_tools
-pkg="$OUT_DIR/UNSAFE-chainload-phase8-p8-1"
-[[ ! -e $pkg ]] || die "$pkg exists; move it aside first"
+pkg="$OUT_DIR/UNSAFE-chainload-phase8-$variant"
+img="chainload-phase8-$variant-UNSAFE.img"
+[[ ! -e $pkg && ! -e $pkg.partial ]] || die "$pkg or $pkg.partial exists; move it aside first"
 mkdir -m 700 "$pkg.partial"
 cp "$w/payload.dtb" "$w/payload.itb" "$w/payload.its" "$pkg.partial/"
 run_bootimg_tool mkbootimg --header_version 3 --pagesize 4096 --base 0x00000000 \
 	--kernel "${path[uboot]}" --ramdisk "$w/payload.itb" --cmdline "" \
-	--os_version 13.0.0 --os_patch_level 2024-05 -o "$pkg.partial/chainload-phase8-p8-1-UNSAFE.img"
-python3 -I -S "$REPO_ROOT/tests/check-bootimg-v3.py" boot "$pkg.partial/chainload-phase8-p8-1-UNSAFE.img" \
+	--os_version 13.0.0 --os_patch_level 2024-05 -o "$pkg.partial/$img"
+python3 -I -S "$REPO_ROOT/tests/check-bootimg-v3.py" boot "$pkg.partial/$img" \
 	"${path[uboot]}" "$w/payload.itb"
-run_bootimg_tool unpack_bootimg --boot_img "$pkg.partial/chainload-phase8-p8-1-UNSAFE.img" --out "$w/unpack" >"$w/unpack.txt"
+run_bootimg_tool unpack_bootimg --boot_img "$pkg.partial/$img" --out "$w/unpack" >"$w/unpack.txt"
 grep -q 'boot image header version: 3' "$w/unpack.txt" || die "not a v3 header"
 cmp -s "$w/unpack/kernel" "${path[uboot]}" && cmp -s "$w/unpack/ramdisk" "$w/payload.itb" || die "round trip"
 cp "$rec" "$pkg.partial/REVIEW-RECORD"
 cat >"$pkg.partial/DO-NOT-FLASH.txt" <<EOF
-Phase 8 P8-1 RAM-only diagnostic image (native display, no touch, no RAM root).
+Phase 8 $variant RAM-only diagnostic image (native display, no touch, no RAM root;
+pins kernel/phase8/$variant.inputs).
 Never flash it. fastboot boot needs the owner's written approval of that one
 operation, after the review recorded in REVIEW-RECORD. See
 docs/phase-8-first-graphical-boot.md.
 EOF
-(cd "$pkg.partial" && sha256sum chainload-phase8-p8-1-UNSAFE.img payload.itb payload.dtb >SHA256SUMS)
+(cd "$pkg.partial" && sha256sum "$img" payload.itb payload.dtb >SHA256SUMS)
 mv "$pkg.partial" "$pkg"
 chmod -R go-rwx "$pkg"
 cat "$pkg/SHA256SUMS"

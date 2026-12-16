@@ -463,3 +463,18 @@ See the [sixth-boot report](phase-8-sixth-boot.md) and
 [packet §10](phase-8-review-packet.md). No device operation, packaging or
 approval. Independent review is required. CI skip requested, no CI result
 claimed.
+
+## P8-1T packaging prerequisites for the seventh boot (host only)
+
+**Verified locally.** `phase8-package.sh` gains `P8_VARIANT`: only `p8-1` (the
+default) or `p8-1t`. P8-1T has its own package directory, so the sixth-boot
+P8-1 package is preserved. `tests/check-phase8-package-variant.sh` passes:
+every refusal case passes, nothing is written, and the P8-1 package is
+unchanged. An unsigned draft record (decision `pending`) with the P8-1T
+digests is outside the repository. The kernel build and pins from `60a2584`
+were reused, with no rebuild and no emulator tests.
+The [seventh-boot procedure](../docs/phase-8-p8-1t-seventh-boot.md) lists the
+commands and expected U-Boot hashes. Still open: independent review
+(packet §9–§11), the owner's signature, `package`, the owner's recovery
+decision and written approval. No image was produced, no key was used and
+there was no device operation. CI skip requested.

@@ -56,10 +56,10 @@ same table). Two kernel safeguards act without any userspace:
 P8-1T also builds in the DSI refgen regulator (`kernel/phase8/refgen.config`,
 sixth-boot finding), without which MSM cannot bind. P8-1T is pinned in
 `kernel/phase8/p8-1t.inputs`. It uses the same
-initramfs, U-Boot, control DTB and command line as P8-1. Only `validate`
-accepts that pin file (through `P8_INPUTS`). `package` still reads only
-`p8-1.inputs`. Which of P8-1 and P8-1T is reviewed and packaged is a
-reviewer and owner decision (§6).
+initramfs, U-Boot, control DTB and command line as P8-1. `P8_VARIANT=p8-1t`
+selects those pins in `validate` and `package`, and P8-1T is packaged into
+its own directory (packet §11, under review). **P8-1T is the candidate for
+the seventh boot:** see [the seventh-boot procedure](phase-8-p8-1t-seventh-boot.md).
 
 ## 2. Artifacts (host outputs, UNREVIEWED)
 
@@ -230,8 +230,8 @@ would still need the unresolved full-restore path in
 2. **Owner**: decide the recovery question for RAM-only trials (8A) and
    choose the thermal position: P8-1 without a sensor (packet §5) or
    P8-1T with board thermistors and kernel trips (packet §9). Choosing P8-1T
-   means review and package its pins. `package` reads only `p8-1.inputs`,
-   so a reviewed change must point it at `p8-1t.inputs`.
+   means review and package its pins with `P8_VARIANT=p8-1t` (packet §11;
+   [seventh-boot procedure](phase-8-p8-1t-seventh-boot.md)).
 3. **Host**: `P8_ALLOWED_SIGNERS=… scripts/host/phase8-package.sh package RUN REVIEW_RECORD`.
    It refuses unless the derived digests equal their pins and the signed
    record names exactly those values. This creates

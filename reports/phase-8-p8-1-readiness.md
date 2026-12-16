@@ -11,8 +11,9 @@ review record.
 > demonstrate native display. **P8-1T (repinned at `60a2584`, refgen built in)
 > is the next candidate.** It needs independent review of
 > [packet §9 and §10](phase-8-review-packet.md), a signed record for its
-> digests, a reviewed change that points `package` at `p8-1t.inputs`, and
-> fresh written owner approval. The P8-1T artifact row below refers to the
+> digests, review of the `P8_VARIANT=p8-1t` packaging change (§11), and
+> fresh written owner approval. Procedure:
+> [seventh-boot procedure](../docs/phase-8-p8-1t-seventh-boot.md). The P8-1T artifact row below refers to the
 > earlier `cebdcaf` pins.
 
 ## Closed in this step
@@ -32,8 +33,8 @@ review record.
    with a rebuild) if P8-1T is chosen. The
    [author re-check](phase-8-p8-1-author-recheck.md) is not a review.
 2. **Owner thermal choice:** P8-1 without a sensor (operator time bound
-   and hand on the phone) or P8-1T. If P8-1T, a reviewed change points
-   `package` at `p8-1t.inputs`. `package` reads only `p8-1.inputs` today.
+   and hand on the phone) or P8-1T. Since the sixth boot, P8-1T is the
+   candidate. `P8_VARIANT=p8-1t` (packet §11) still needs review.
 3. **Owner recovery decision** for RAM-only trials. Full restore stays
    NO-GO: the installed 17-8-2 `super`, the device-unique partitions and a
    trusted blankflash are missing. The partitions can only be read on the

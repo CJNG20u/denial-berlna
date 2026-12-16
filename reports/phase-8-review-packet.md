@@ -312,8 +312,8 @@ payload FIT    99532af2e461386022af97a2cf9378b7c2a029b1697c56c43f285c5f8445572b
 - **Inaccessible** until a trial: the ADC probe on this unit, real
   readings, ADC-TM interrupts, and PSCI power-off from Linux.
 
-**Packaging.** `package` still reads only `p8-1.inputs`. If the owner
-chooses P8-1T, a reviewed change must point `package` at `p8-1t.inputs`.
+**Packaging.** Superseded by §11: `P8_VARIANT=p8-1t` selects
+`p8-1t.inputs` in `package` (under review).
 The review record then names the P8-1T digests above. No record, package
 or device operation exists.
 
@@ -357,3 +357,42 @@ evidence only for the simpledrm/stage-1 path.
 `922fb67f…` and the thermal DTB `55791c77…`. Run `validate` with
 `P8_INPUTS=kernel/phase8/p8-1t.inputs`. Confirm that a plain
 `tests/check-phase8.sh` still reproduces P8-1's masked digest `56f712ec…`.
+
+## 11. Packaging P8-1T (`P8_VARIANT`), the last host prerequisite
+
+**Not independently reviewed.** This is the "reviewed change that points
+`package` at `p8-1t.inputs`" that §9 asks for.
+
+**Change (`scripts/host/phase8-package.sh`)**
+- `P8_VARIANT` accepts only `p8-1` (the default, unchanged behaviour) or
+  `p8-1t`, and selects `kernel/phase8/$P8_VARIANT.inputs` for both modes.
+  Any other value is refused.
+- `P8_INPUTS` stays validate-only and cannot be combined with `P8_VARIANT`.
+- Package directory and image:
+  `$OUT_DIR/UNSAFE-chainload-phase8-$P8_VARIANT/chainload-phase8-$P8_VARIANT-UNSAFE.img`.
+  P8-1T never overwrites the sixth-boot P8-1 package. An existing
+  directory or `.partial` is refused.
+- The review record is verified exactly as before. It must name every
+  P8-1T digest, so a P8-1 record cannot authorize P8-1T.
+
+**Test:** `tests/check-phase8-package-variant.sh 20261216T003124Z-434ceb1962b2
+20261216T020458Z-60a2584eac9d-thermal`, rc 0.
+- The default and `p8-1` validate against `p8-1.inputs`, and `p8-1t` against
+  `p8-1t.inputs`.
+- Refused: an unknown variant, `P8_INPUTS` in package mode, `P8_INPUTS`
+  combined with `P8_VARIANT`, P8-1T pins on the P8-1 run, and a validly
+  signed P8-1 record (throwaway key) offered for P8-1T.
+- Nothing is written, and the P8-1 package's files are byte-identical before
+  and after.
+- No image was produced and no owner key was used.
+
+**Draft record** (outside the repository, unsigned, decision `pending`):
+`$OUT_DIR/p8-1t-review-DRAFT` carries the eleven P8-1T digests: the inputs as in
+`p8-1t.inputs`, cmdline `2e578f2c…` and the derived digests of report §5.
+
+**Review asked:**
+- Read `git diff bf3d85b HEAD -- scripts/host/phase8-package.sh tests/check-phase8-package-variant.sh`.
+- Run the test above.
+- Check the draft's digests against your own rebuild (§10).
+
+Then follow [the seventh-boot procedure](../docs/phase-8-p8-1t-seventh-boot.md).
