@@ -20,14 +20,13 @@ unverified); always corrupt (four reset-state failures, IRQ off, clean
 re-prepare at the DT rate); and site-targeted allocation failures, which
 search the fault ordinal per probe resource and check unwind and rebind.
 
-The lifecycle sweep (nvt_test_alloc_faults) gets a second ordinal pass only
-when the first leaves a resource unfailed; the complete bitmap stays
-required. Probe's ordinal sequence is not position-stable across attempts
-(P8-T1 review, finding 7): the large buffers (order 4 and 2) can enter the
-page allocator's slow path, whose reclaim/compaction allocations consume
-fail_nth ordinals in the same task. Both sweeps now free a few blocks of
-those orders just before each attempt (nvt_prime_pages, injection idle), and
-nvt_test_alloc_sites logs the ordinal count of eight clean primed probes.
+The lifecycle sweep (nvt_test_alloc_faults) is not position-stable (P8-T1
+review, finding 7; Verified: eight identical clean probes consumed 226..230
+fault-able calls, and an ordinal map showed a site shifting by one between
+attempts). Up to two more passes run only while a resource is still
+unfailed, each trying every ordinal three times; the complete bitmap stays
+required. nvt_test_alloc_sites tries each ordinal up to four times per
+resource and logs the ordinal count of eight clean probes.
 
 --- a/drivers/input/touchscreen/nt36536/nt36xxx_kunit.c
 +++ b/drivers/input/touchscreen/nt36536/nt36xxx_kunit.c
@@ -134,66 +133,39 @@ nvt_test_alloc_sites logs the ordinal count of eight clean primed probes.
  		emu_one(e, t);
  		msg->actual_length += t->len;
  	}
-@@ -1011,13 +1071,35 @@
- }
- 
- /*
-+ * P8-T1 (0008): probe's three large buffers (devres + 64514 bytes: order 4;
-+ * devres + 8192: order 2) come from the page allocator. When no free block
-+ * of that order is at hand the allocator's slow path runs reclaim and
-+ * compaction in this task, and their own allocations consume fail_nth
-+ * ordinals, so the ordinal meant for the buffer lands elsewhere. Freeing a
-+ * few blocks of those orders just before each attempt (injection idle)
-+ * keeps the buffers on the fast path.
-+ */
-+static void nvt_prime_pages(void)
-+{
-+	static const unsigned int orders[] = { 4, 4, 4, 2, 2, 2 };
-+	struct page *pg[ARRAY_SIZE(orders)];
-+	unsigned int i;
-+
-+	for (i = 0; i < ARRAY_SIZE(orders); i++)
-+		pg[i] = alloc_pages(GFP_KERNEL, orders[i]);
-+	for (i = 0; i < ARRAY_SIZE(orders); i++)
-+		if (pg[i])
-+			__free_pages(pg[i], orders[i]);
-+}
-+
-+/*
-  * Fails the n-th allocation of a probe, for every n until a probe runs
-  * through untouched: every unwind path, under KASAN and lockdep.
-  */
+@@ -1017,7 +1077,7 @@
  static void nvt_test_alloc_faults(struct kunit *test)
  {
  	struct nvt_kctx *c = nvt_fixture(test);
 -	unsigned int n, injected = 0, unbound = 0;
-+	unsigned int n, pass, injected = 0, unbound = 0;
++	unsigned int n, k, pass, injected = 0, unbound = 0;
  	bool clean = false;
  
  	nvt_host_add(c, "/nvt-kunit-spi-b");		/* pen and wake resources */
-@@ -1025,9 +1107,21 @@
+@@ -1025,7 +1085,21 @@
  	nvt_panel_add(c);
  	nvt_kunit_alloc_failed = 0;
  	nvt_failslab(test, true);
+-	for (n = 1; n <= 500 && !clean; n++) {
 +	/*
-+	 * P8-T1 (0008): probe's allocation sequence is not position-stable
-+	 * across attempts (one-time allocations shift later sites), so one
-+	 * ordinal pass can step over a site. A second pass runs only if the
-+	 * first left a resource unfailed; the complete bitmap stays required.
++	 * P8-T1 (0008): probe's ordinal sequence is not stable across attempts
++	 * (226..230 fault-able calls in eight identical clean probes; a
++	 * tolerated allocation present in some attempts shifts later sites by
++	 * one), so a single pass can step over a site. Up to two more passes
++	 * run only while a resource is still unfailed, each trying every
++	 * ordinal three times; the complete bitmap stays required.
 +	 */
-+	for (pass = 0; pass < 2 && nvt_kunit_alloc_failed != BIT(NVT_RESOURCES) - 1; pass++) {
++	for (pass = 0; pass < 3 && nvt_kunit_alloc_failed != BIT(NVT_RESOURCES) - 1; pass++) {
 +	if (pass)
-+		kunit_info(test, "pass 1 failed resources 0x%lx; second pass\n",
++		kunit_info(test, "pass %u: failed resources 0x%lx so far\n", pass + 1,
 +			   nvt_kunit_alloc_failed);
 +	clean = false;
- 	for (n = 1; n <= 500 && !clean; n++) {
++	for (n = 1; n <= 500 && !clean; n++)
++	for (k = 0; k < (pass ? 3 : 1) && !clean; k++) {
  		unsigned int left;
  
-+		nvt_prime_pages();
  		current->fail_nth = n;
- 		if (device_attach(&c->spi->dev) < 0)
- 			;	/* judged by the binding below */
-@@ -1057,6 +1151,7 @@
+@@ -1057,6 +1131,7 @@
  		KUNIT_EXPECT_FALSE(test, device_can_wakeup(&c->spi->dev));
  		KUNIT_EXPECT_EQ(test, nvt_xfers(c), 0);
  	}
@@ -201,7 +173,7 @@ nvt_test_alloc_sites logs the ordinal count of eight clean primed probes.
  	nvt_failslab(test, false);
  	kunit_info(test, "%u allocation faults injected into probe\n", injected);
  	KUNIT_EXPECT_EQ(test, nvt_kunit_alloc_failed, BIT(NVT_RESOURCES) - 1);
-@@ -1290,5 +1385,244 @@
+@@ -1290,5 +1365,245 @@
  };
  kunit_test_suite(nvt_suite);
  
@@ -353,21 +325,21 @@ nvt_test_alloc_sites logs the ordinal count of eight clean primed probes.
 +#ifdef CONFIG_FAULT_INJECTION
 +/*
 + * Site-targeted allocation failures: for each probe resource, search the
-+ * fault ordinal until that resource's allocation is the one that failed,
-+ * then check the unwind and a clean rebind. Unlike the ordinal sweep this
-+ * does not depend on a stable allocation sequence across attempts.
++ * fault ordinal (each ordinal up to four times) until that resource's
++ * allocation is the one that failed, then check the unwind and a clean
++ * rebind. It first logs the ordinal count of eight clean probes, the
++ * evidence that the sequence is not stable.
 + */
 +static void nvt_test_alloc_sites(struct kunit *test)
 +{
 +	struct nvt_kctx *c = nvt_fixture(test);
-+	unsigned int r, n, i, lo = UINT_MAX, hi = 0;
++	unsigned int r, n, k, i, lo = UINT_MAX, hi = 0;
 +
 +	nvt_host_add(c, "/nvt-kunit-spi-b");
 +	KUNIT_ASSERT_FALSE(test, nvt_bound(c));
 +	nvt_panel_add(c);
-+	/* Fault-able calls in a clean, primed probe: the ordinal space. */
++	/* Fault-able calls in a clean probe: the ordinal space. */
 +	for (i = 0; i < 8; i++) {
-+		nvt_prime_pages();
 +		nvt_failslab(test, true);
 +		current->fail_nth = 100000;
 +		KUNIT_EXPECT_EQ(test, device_attach(&c->spi->dev), 1);
@@ -378,12 +350,13 @@ nvt_test_alloc_sites logs the ordinal count of eight clean primed probes.
 +		hi = max(hi, n);
 +		device_release_driver(&c->spi->dev);
 +	}
-+	kunit_info(test, "fault-able calls per primed probe: %u..%u\n", lo, hi);
++	kunit_info(test, "fault-able calls per clean probe: %u..%u\n", lo, hi);
 +	for (r = 0; r < NVT_RESOURCES; r++) {
 +		bool hit = false;
 +
-+		for (n = 1; n <= 500 && !hit; n++) {
-+			nvt_prime_pages();
++		/* Each ordinal up to four times: the sequence shifts by one. */
++		for (n = 1; n <= 500 && !hit; n++)
++		for (k = 0; k < 4 && !hit; k++) {
 +			nvt_failslab(test, true);
 +			nvt_kunit_alloc_failed = 0;
 +			current->fail_nth = n;
