@@ -10,6 +10,9 @@
 #           (scripts/host/phase8-thermal.py); schema adds no diagnostic
 #   SCALE   the pinned qcom-vadc-common.c (ADC7 100K_PU) on the host: monotonic,
 #           25 °C at half scale, ADC-TM5 gen2 thresholds round-trip
+#   ADC7    adc7_do_conversion from the pinned tree, with the Phase 8 timeout
+#           patch, and from the stock Lineage kernel, on one mocked PMIC:
+#           patched equals stock (501 ms, -ETIMEDOUT, EOC, fault) in 6 cases
 #   SOURCE  the pinned paths the safeguards rely on: critical trip -> hardware
 #           protection power-off with the forced delay; cpufreq cooling on the
 #           policy CPU; ADC7 and ADC-TM5 gen2 compatibles; the stage-1 init
@@ -80,6 +83,36 @@ done
 cc -std=gnu11 -O1 -Wall -Werror -Wno-unused-function -fsanitize=undefined,address \
 	-I "$work/scale" -o "$work/scale-test" tests/phase8-thermal-scale.c || die "scale test build"
 "$work/scale-test" || die "scale test"
+
+# 2b. ADC7 conversion (seventh-boot finding): the pinned, patched and stock
+# adc7_do_conversion, extracted unedited, against one mocked PMIC
+# (tests/phase8-adc7-conversion.c). The patch must apply exactly.
+lineage=$SRC_DIR/lineage-kernel-sm7325
+lineage_pinned=78ec2cb07da62f0828ee33b28d98ed8a7d40d43c
+adcpatch=$(echo "$d"/0001-iio-adc-qcom-spmi-adc5-*.patch)
+mkdir -p "$work/adc7/a/drivers/iio/adc"
+src drivers/iio/adc/qcom-spmi-adc5.c >"$work/adc7/a/drivers/iio/adc/qcom-spmi-adc5.c"
+cp -r "$work/adc7/a" "$work/adc7/b"
+patch -s --batch --fuzz=0 -d "$work/adc7/b" -p1 <"$adcpatch" || die "ADC7 patch does not apply to the pinned driver"
+git -C "$lineage" show "$lineage_pinned:drivers/iio/adc/qcom-spmi-adc5.c" >"$work/adc7/stock.c"
+python3 -I - "$work/adc7/a/drivers/iio/adc/qcom-spmi-adc5.c" "$work/adc7/b/drivers/iio/adc/qcom-spmi-adc5.c" \
+	"$work/adc7/stock.c" >"$work/adc7/adc7-extracted.c" <<'PY' || die "ADC7 extraction"
+import re, sys
+for name, path in zip(("pinned", "patched", "stock"), sys.argv[1:]):
+    s = open(path).read()
+    defs = re.findall(r"^#define (ADC7_CONV_TIMEOUT(?:_MS)?)\s+(.+)$", s, re.M)
+    assert defs, path
+    start = s.index("static int adc7_do_conversion(")
+    body = s[start:s.index("\n}\n", start) + 3]
+    for k, v in defs:
+        print(f"#define {k} {v}")
+    print(body.replace("adc7_do_conversion(", f"{name}_adc7_do_conversion(", 1))
+    for k, _ in defs:
+        print(f"#undef {k}")
+PY
+cc -std=gnu11 -O1 -Wall -Werror -Wno-unused-function -Wno-unused-but-set-variable -fsanitize=undefined,address \
+	-I "$work/adc7" -o "$work/adc7-test" tests/phase8-adc7-conversion.c || die "ADC7 test build"
+"$work/adc7-test" || die "ADC7 conversion test"
 
 # 3. SOURCE: the safeguards' paths in the pinned tree.
 src drivers/thermal/thermal_core.c >"$work/thermal_core.c"

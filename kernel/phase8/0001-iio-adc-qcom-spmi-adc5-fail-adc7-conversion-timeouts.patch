@@ -1,8 +1,8 @@
 From: denial-berlna Phase 8 <noreply@invalid>
 Subject: [PATCH] iio: adc: qcom-spmi-adc5: fail PMIC7 conversions that time out
 
-PROPOSED, NOT APPLIED. No build script uses this file. It needs review and
-a justified rebuild before it can change any pinned kernel.
+Applied by tests/check-phase8.sh to the thermal variant (P8-1T) only, after
+the seventh-boot reset (reports/phase-8-seventh-boot.md). P8-1 is unchanged.
 
 adc7_do_conversion() ignores the result of wait_for_completion_timeout()
 with a 10 ms limit and checks only the fault bit. A conversion that is late
@@ -18,7 +18,10 @@ adc7_do_conversion): wait up to 501 ms, return -ETIMEDOUT on timeout and
 temperature and logs the failed read; valid readings trip exactly as before.
 
 Base: denialwm/linux-perpetua 0c4e7e76fc3d54fdea38b6994f89443a24aa73b8.
-Checked: git apply --check. Not compiled, not run.
+Checked: tests/check-phase8-thermal.sh ADC7 compiles the pinned, patched and
+stock adc7_do_conversion on the host against one mocked PMIC and requires the
+patched result to equal stock in every case (timeout, late conversion,
+stale data, fault, missing EOC, configure error).
 
 --- a/drivers/iio/adc/qcom-spmi-adc5.c
 +++ b/drivers/iio/adc/qcom-spmi-adc5.c

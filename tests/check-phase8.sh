@@ -21,7 +21,8 @@
 #           phase8-thermal.py), kernel/phase8/thermal.config in the merge, the
 #           recorded delta config-delta-thermal.expected, and ADC7/ADC-TM5
 #           built in. It also applies kernel/phase8/refgen.config (the DSI
-#           refgen regulator built in; sixth-boot finding). The run directory
+#           refgen regulator built in; sixth-boot finding) and the ADC7
+#           conversion-timeout patch (seventh-boot finding). The run directory
 #           gets a "-thermal" suffix. Without it, the run is exactly the
 #           display-only P8-1 build that was booted the sixth time.
 #   SUPPLY  scripts/host/phase8-supplier-gate.py: every supplier of an enabled
@@ -198,6 +199,13 @@ cp bootloader/include/berlna_diag.h bootloader/include/berlna_fb.h "$src/include
 for p in "$d6d"/0001-*.patch "$d6e"/0001-*.patch "$d6e1"/0002-*.patch; do
 	patch -s --batch --fuzz=0 -d "$src" -p1 <"$p" || die "$p does not apply"
 done
+# Thermal variant only: ADC7 conversions that time out fail instead of
+# returning stale data (seventh-boot finding; tests/check-phase8-thermal.sh ADC7).
+if ((thermal)); then
+	for p in "$d"/0001-iio-adc-qcom-spmi-adc5-*.patch; do
+		patch -s --batch --fuzz=0 -d "$src" -p1 <"$p" || die "$p does not apply"
+	done
+fi
 # The panel driver in tree, with its commands generated from the stock streams.
 mkdir "$work/gen"
 dtc -I dts -O dtb kernel/phase6c/fixture.dts -o "$work/gen/fixture.dtb"
@@ -310,6 +318,12 @@ if grep -iE ' [tTdD] [a-z0-9_]*kunit' "$map" | grep -vE ' __kunit_(init_)?suites
 fi
 grep -q '^CONFIG_KUNIT=y' "$obj/.config" && die "CONFIG_KUNIT enabled"
 if grep -qE ' [tTdD] (qfprom_driver|tsens_driver|ufshcd_init)$' "$map"; then die "eFuse, TSENS or UFS built in"; fi
+adcmsg='channel %#x conversion timed out'
+if ((thermal)); then
+	grep -qaF "$adcmsg" "$obj/arch/arm64/boot/Image" || die "the ADC7 timeout patch is not in the Image"
+else
+	grep -qaF "$adcmsg" "$obj/arch/arm64/boot/Image" && die "the ADC7 timeout patch reached the P8-1 Image"
+fi
 cp "$obj/arch/arm64/boot/Image" "$logs/UNREVIEWED-Image"
 (cd "$logs" && sha256sum UNREVIEWED-Image $(for dtb in $dtbs; do echo "UNREVIEWED-$dtb.dtb"; done)) >"$logs/outputs.sha256"
 # The kernel's own GNU build-ID varies between builds (it hashes non-loaded
