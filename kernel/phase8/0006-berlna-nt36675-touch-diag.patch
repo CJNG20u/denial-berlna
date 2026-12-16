@@ -28,57 +28,80 @@ the GPI config's CS-to-clock delay is 0 here as in the stock berlna node.
 
 No register is written that the stock or 6E.1 path does not write; reads are
 SRAM reads in bootloader state, like the stock NVT_DUMP_PARTITION.
+--- a/drivers/input/touchscreen/nt36536/nt36xxx.h
++++ b/drivers/input/touchscreen/nt36536/nt36xxx.h
+@@ -281,6 +281,19 @@
+ 
+ //---extern functions---
+ bool nvt_download_allowed(void);
++
++/* berlna P8-T1: download attempts and SRAM readback (0006). */
++#define NVT_BERLNA_ATTEMPTS 4
++struct nvt_berlna_diag {
++	unsigned int attempts;			/* attempts started */
++	unsigned int ok;			/* the attempt that booted, 0: none */
++	u32 hz[NVT_BERLNA_ATTEMPTS];		/* requested SPI limit */
++	int verify[NVT_BERLNA_ATTEMPTS];	/* bad bytes, or -errno: unverified */
++	int fail[NVT_BERLNA_ATTEMPTS];		/* -errno of the failed stage */
++	int first_part[NVT_BERLNA_ATTEMPTS];	/* first mismatch, -1: none */
++	s64 first_off[NVT_BERLNA_ATTEMPTS];
++};
++extern struct nvt_berlna_diag nvt_berlna_diag;
+ int32_t CTP_SPI_READ(struct spi_device *client, uint8_t *buf, uint16_t len);
+ int32_t CTP_SPI_WRITE(struct spi_device *client, uint8_t *buf, uint16_t len);
+ void nvt_bootloader_reset(void);
 --- a/drivers/input/touchscreen/nt36536/nt36xxx_fw_update.c
 +++ b/drivers/input/touchscreen/nt36536/nt36xxx_fw_update.c
-@@ -419,6 +419,47 @@
+@@ -419,6 +419,48 @@
  return:
  	Executive outcomes. 0---succeed. else---fail.
  *******************************************************/
 +/*
 + * berlna P8-T1 diagnostics. The NT36675 image reached SRAM corrupted on boot
 + * #14 (both hardware CRC results wrong, reads fine). Each download attempt
-+ * changes one variable, reads every partition back before boot-ready and
-+ * logs BERLNA-TOUCH lines, so one boot shows which change, if any, fixes it.
++ * changes one variable, reads every partition back before the CRC banks and
++ * boot-ready, and logs BERLNA-TOUCH lines; nvt_berlna_diag keeps the same
++ * numbers for the KUnit tests.
++ *
++ * Chip-select timing is not a variable: spi-geni-qcom registers no set_cs
++ * (the SE asserts CS with the transfer command), so a client cannot request
++ * a CS-to-first-clock delay through spi_device cs_setup. The clock is a
++ * requested limit: GENI programs the nearest realizable rate below it.
 + */
 +struct nvt_berlna_attempt {
 +	uint32_t chunk;		/* bytes per SPI write (payload) */
-+	uint32_t speed_hz;	/* 0: the DT spi-max-frequency */
++	uint32_t speed_hz;	/* 0: the node's spi-max-frequency */
 +};
-+/*
-+ * Chip-select timing is not a variable here: spi-geni-qcom has no set_cs, the
-+ * SE asserts CS itself, and the GPI config leaves CS-to-clock delay at 0 like
-+ * the stock berlna node (no qcom,cs-clk-delay). Speed is honoured per message.
-+ */
-+static const struct nvt_berlna_attempt nvt_berlna_attempts[] = {
++static const struct nvt_berlna_attempt nvt_berlna_attempts[NVT_BERLNA_ATTEMPTS] = {
 +	{ NVT_TRANSFER_LEN, 0 },	/* baseline: the boot #14 path */
 +	{ 4096, 0 },			/* smaller writes only */
 +	{ NVT_TRANSFER_LEN, 4800000 },	/* half clock only */
 +	{ 256, 4800000 },		/* both */
 +};
-+#define NVT_BERLNA_ATTEMPTS ARRAY_SIZE(nvt_berlna_attempts)
-+#define NVT_BERLNA_RB_LEN 4096
++#define NVT_BERLNA_RB_LEN 1024		/* readback chunk, as stock NVT_DUMP_PARTITION */
++/*
++ * Per download, not per device: 6E.1 admits a single instance and serializes
++ * the download under its lock, so one chunk setting cannot be shared.
++ */
 +static uint32_t nvt_berlna_chunk = NVT_TRANSFER_LEN;
++struct nvt_berlna_diag nvt_berlna_diag;
 +
-+static void nvt_berlna_apply_attempt(unsigned int i)
++static void nvt_berlna_apply_attempt(unsigned int i, u32 dt_hz)
 +{
 +	const struct nvt_berlna_attempt *a = &nvt_berlna_attempts[i];
-+	u32 dt_hz;
 +
 +	nvt_berlna_chunk = a->chunk;
-+	/* The node's own rate, so a rebind or an earlier attempt cannot leak in. */
-+	if (!a->speed_hz && !of_property_read_u32(ts->client->dev.of_node,
-+						  "spi-max-frequency", &dt_hz))
-+		ts->client->max_speed_hz = dt_hz;
-+	else if (a->speed_hz)
-+		ts->client->max_speed_hz = a->speed_hz;
-+	pr_info("BERLNA-TOUCH attempt=%u chunk=%u speed=%u mode=%u\n",
++	ts->client->max_speed_hz = a->speed_hz ? a->speed_hz : dt_hz;
++	nvt_berlna_diag.attempts = i + 1;
++	nvt_berlna_diag.hz[i] = ts->client->max_speed_hz;
++	pr_info("BERLNA-TOUCH attempt=%u chunk=%u speed_limit=%u mode=%u\n",
 +		i + 1, a->chunk, ts->client->max_speed_hz, ts->client->mode);
 +}
 +
  static int32_t nvt_write_sram(const u8 *fwdata,
  		uint32_t SRAM_addr, uint32_t size, uint32_t BIN_addr)
  {
-@@ -427,15 +468,15 @@
+@@ -427,15 +469,15 @@
  	uint16_t len = 0;
  	int32_t count = 0;
  
@@ -98,24 +121,28 @@ SRAM reads in bootloader state, like the stock NVT_DUMP_PARTITION.
  
  		//---set xdata index to start address of SRAM---
  		ret = nvt_set_page(SRAM_addr);
-@@ -724,6 +765,69 @@
+@@ -724,17 +766,96 @@
  	CTP_SPI_WRITE(ts->client, buf, 2);
  }
  
 +/*
 + * Read every partition back from SRAM (MCU still held by the bootloader
 + * reset) and compare it with the image. Returns the number of differing
-+ * bytes, or a negative error. Logs the first mismatch per partition. It
-+ * reuses ts->fwbuf: the writes are done, and this runs in the same
-+ * download context, so no allocation is needed.
++ * bytes, or a negative error (then nothing was verified). Logs the first
++ * mismatch per partition and records the attempt's first one. It reuses
++ * ts->fwbuf: the writes are done, and this runs in the same download
++ * context, so no allocation is needed.
 + */
-+static int32_t nvt_berlna_verify_sram(const u8 *fwdata, size_t fwsize)
++static int32_t nvt_berlna_verify_sram(unsigned int attempt, const u8 *fwdata,
++				      size_t fwsize)
 +{
 +	uint32_t list, SRAM_addr, BIN_addr, size, len, off, j;
 +	int32_t total = 0, ret;
 +	u8 *buf = ts->fwbuf;
 +
 +	BUILD_BUG_ON(NVT_BERLNA_RB_LEN + 1 + DUMMY_BYTES > NVT_READ_LEN);
++	nvt_berlna_diag.first_part[attempt] = -1;
++	nvt_berlna_diag.first_off[attempt] = -1;
 +
 +	for (list = 0; list < partition; list++) {
 +		int32_t bad = 0;
@@ -126,11 +153,10 @@ SRAM reads in bootloader state, like the stock NVT_DUMP_PARTITION.
 +		size = bin_map[list].size;
 +		if (!size)
 +			continue;
-+		size = size + 1;	/* as nvt_write_firmware writes it */
-+		if ((u64)BIN_addr + size > fwsize) {
-+			total = -EINVAL;
-+			break;
-+		}
++		/* The writer's widened check, before the size + 1 it writes. */
++		if ((u64)BIN_addr + size + 1 > fwsize)
++			return -EINVAL;
++		size = size + 1;
 +		for (off = 0; off < size; off += len) {
 +			if (!nvt_download_allowed())
 +				return -ECANCELED;
@@ -151,6 +177,10 @@ SRAM reads in bootloader state, like the stock NVT_DUMP_PARTITION.
 +						list, off + j, SRAM_addr + off + j,
 +						(int)min_t(uint32_t, 8, len - j), &fwdata[BIN_addr + off + j],
 +						(int)min_t(uint32_t, 8, len - j), &buf[1 + j]);
++					if (nvt_berlna_diag.first_part[attempt] < 0) {
++						nvt_berlna_diag.first_part[attempt] = list;
++						nvt_berlna_diag.first_off[attempt] = first;
++					}
 +				}
 +				bad++;
 +			}
@@ -161,47 +191,90 @@ SRAM reads in bootloader state, like the stock NVT_DUMP_PARTITION.
 +	}
 +	return total;
 +io:
-+	pr_info("BERLNA-TOUCH verify io-error=%d\n", ret);
-+	return ret;
++	pr_info("BERLNA-TOUCH verify io-error=%d part=%u off=0x%x\n", ret, list, off);
++	return ret < 0 ? ret : -EIO;
 +}
 +
  static int32_t nvt_download_firmware_hw_crc(void)
  {
  	uint8_t retry = 0;
-@@ -735,6 +839,8 @@
+ 	int32_t ret = 0;
++	const char *stage;
++	u32 dt_hz;
+ 
+ 	start = ktime_get();
+ 
++	/* The node's rate once per download; the current limit if it has none. */
++	if (of_property_read_u32(ts->client->dev.of_node, "spi-max-frequency", &dt_hz))
++		dt_hz = ts->client->max_speed_hz;
++	memset(&nvt_berlna_diag, 0, sizeof(nvt_berlna_diag));
++
+ 	while (1) {
  		if (!nvt_download_allowed())
  			return -ECANCELED;
  
-+		nvt_berlna_apply_attempt(retry);
++		nvt_berlna_apply_attempt(retry, dt_hz);
 +
  		/* bootloader reset to reset MCU */
  		nvt_bootloader_reset();
  
-@@ -766,6 +872,11 @@
+@@ -743,6 +864,7 @@
+ 			nvt_set_bld_hw_crc();
+ 
+ 		/* Start to write firmware process */
++		stage = "write";
+ 		if (cascade_2nd_header_info) {
+ 			/* for cascade */
+ 			nvt_tx_auto_copy_mode();
+@@ -753,6 +875,7 @@
+ 				goto fail;
+ 			}
+ 
++			stage = "auto-copy";
+ 			ret = nvt_wait_auto_copy();
+ 			if (ret) {
+ 				NVT_ERR("wait auto copy failed. (%d)\n", ret);
+@@ -766,6 +889,17 @@
  			}
  		}
  
-+		ret = nvt_berlna_verify_sram(fw_entry->data, fw_entry->size);
-+		pr_info("BERLNA-TOUCH attempt=%u readback bad=%d\n", retry + 1, ret);
++		/* Diagnostic only: a read error leaves the attempt unverified. */
++		ret = nvt_berlna_verify_sram(retry, fw_entry->data, fw_entry->size);
++		nvt_berlna_diag.verify[retry] = ret;
++		if (ret >= 0)
++			pr_info("BERLNA-TOUCH attempt=%u readback bad=%d\n", retry + 1, ret);
++		else
++			pr_info("BERLNA-TOUCH attempt=%u readback unverified err=%d\n",
++				retry + 1, ret);
 +		if (ret == -ECANCELED)
 +			return ret;
 +
  		if (ts->mmap->BLD_CRC_EN_ADDR) {
  			/* set ilm & dlm reg bank, then have the bootloader check them */
  			nvt_set_bld_hw_crc();
-@@ -783,16 +894,18 @@
+@@ -780,19 +914,26 @@
+ 		/* Set Boot Ready Bit */
+ 		nvt_boot_ready();
+ 
++		stage = "reset-state";
  		ret = nvt_check_fw_reset_state(RESET_STATE_INIT);
  		if (ret) {
  			NVT_ERR("nvt_check_fw_reset_state failed. (%d)\n", ret);
 +			nvt_read_bld_hw_crc();
-+			pr_info("BERLNA-TOUCH attempt=%u result=FAIL\n", retry + 1);
  			goto fail;
- 		} else {
-+			pr_info("BERLNA-TOUCH attempt=%u result=OK\n", retry + 1);
- 			break;
+-		} else {
+-			break;
  		}
++		nvt_berlna_diag.ok = retry + 1;
++		pr_info("BERLNA-TOUCH attempt=%u result=OK verified=%s\n", retry + 1,
++			nvt_berlna_diag.verify[retry] == 0 ? "yes" :
++			nvt_berlna_diag.verify[retry] > 0 ? "mismatch" : "no");
++		break;
  
  fail:
++		nvt_berlna_diag.fail[retry] = ret ? ret : -EIO;
++		pr_info("BERLNA-TOUCH attempt=%u result=FAIL stage=%s err=%d\n",
++			retry + 1, stage, ret);
  		retry++;
 -		if(unlikely(retry > 2)) {
 +		if (unlikely(retry >= NVT_BERLNA_ATTEMPTS)) {

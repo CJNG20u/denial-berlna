@@ -40,11 +40,30 @@ def image(edge):
     return bytes(b)
 
 
+def big_image():
+    """P8-T1 (kernel/phase8/0008): an ILM larger than one 63 KiB write.
+
+    ILM 0x11000 bytes (one 64512-byte write and a 5120-byte tail), DLM 0x100,
+    Info-0 0xF00, header 0x50; every SRAM range below the emulator's 0x20000.
+    """
+    size = 0x13000
+    b = bytearray((i * 7 + 3) & 0xFF for i in range(size))
+    b[0:0x50] = bytes(0x50)
+    struct.pack_into("<III", b, 0x00, 0x100, 0x00000, 0x10FFF)
+    struct.pack_into("<III", b, 0x0C, 0x11100, 0x12000, 0xFF)
+    struct.pack_into("<IIII", b, 0x30, 0x18000, 0xEFF, size - 0xF00, 0)
+    struct.pack_into("<IIII", b, 0x40, 0x1A000, 0x4F, 0, 0)
+    b[size - 0x1000] = 0x05                      # firmware version at end - 4 KiB
+    b[size - 0x1000 + 1] = 0xFA                  # and its complement
+    b[size - 3:size] = b"NVT"
+    return bytes(b)
+
+
 def fixtures(out):
     d = os.path.join(out, "novatek")
     os.makedirs(d, exist_ok=True)
-    for name, edge in (("nvt-kunit-a.bin", False), ("nvt-kunit-edge.bin", True)):
-        data = image(edge)
+    for name, data in (("nvt-kunit-a.bin", image(False)), ("nvt-kunit-edge.bin", image(True)),
+                       ("nvt-kunit-big.bin", big_image())):
         digest = hashlib.sha256(data).hexdigest()
         if digest == PINNED:
             sys.exit("synthetic image equals the pinned production image")
@@ -73,13 +92,15 @@ CASES = LEGACY_FAILURES + (
 )
 # P8-T1 (kernel/phase8/0008): the download-diagnostics suite, FIXED tree only.
 DIAG_CASES = (
-    "nvt_test_diag_clean", "nvt_test_diag_long_writes",
-    "nvt_test_diag_slow_clock", "nvt_test_diag_never_clean",
+    "nvt_test_diag_clean", "nvt_test_diag_4k", "nvt_test_diag_long_writes",
+    "nvt_test_diag_slow_clock", "nvt_test_diag_readback_io",
+    "nvt_test_diag_never_clean", "nvt_test_alloc_sites",
 )
 # Deterministic synthetic images: a generator change must be deliberate.
 FIXTURE_SHA256 = {
     "nvt-kunit-a.bin": "5bf636a7a615ac08a0bda6b3eb1859fd765767d8f81efee768924232d0235b35",
     "nvt-kunit-edge.bin": "39c7f897e9ff14c98039263cd0bd5cfcfa6eda5889d85947063685d46ca8b995",
+    "nvt-kunit-big.bin": "931ae28d5950aa703005a0f0fb8c2248e068135fc39defec8fea451099dc6d4f",
 }
 SPLAT = re.compile(
     r"BUG:|WARNING:|possible (circular|recursive) locking|inconsistent lock state|"

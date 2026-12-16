@@ -56,70 +56,104 @@ reviewer:
 
 ## 3. Chip-select timing
 
-**Verified in source:** CS timing is not testable from Linux on this
-controller.
+**Verified in source (narrowed after the r1 review):** this SPI client
+cannot request a native CS-to-first-clock delay through the pinned GENI
+driver's interfaces.
 
-- `spi-geni-qcom` has no `set_cs`, and the SE drives CS itself, so the core's
-  `cs_setup` (`spi-cs-setup-delay-ns`) only delays before the SE asserts CS.
-  It cannot add time between CS and the first clock.
-- The GPI config TRE has no CS-to-clock field. The FIFO path has
-  `SE_SPI_PRE_POST_CMD_DLY`, which upstream leaves 0.
-- Stock berlna sets no `qcom,cs-clk-delay` either.
+- `spi-geni-qcom` registers `prepare_message` and `transfer_one` but no
+  `set_cs`. The SE asserts native CS with its transfer command, so the
+  core's `cs_setup` (`spi-cs-setup-delay-ns`) only delays in software
+  before the transfer. It cannot set the interval between CS and the first
+  clock.
+- The GPI CONFIG0 TRE has no CS-to-clock field (word 1 is zero).
+- The FIFO path has `SE_SPI_PRE_POST_CMD_DLY` and a CS-clock delay mask
+  defined but not programmed by the driver.
+- Stock berlna sets no `qcom,cs-clk-delay`.
+- **Inaccessible:** the physical CS timing and the register state the
+  firmware leaves. The unused definitions do not prove the hardware delay is
+  zero.
 
 The Perpetua NT36532 comment ("misses a command whose clock starts right
-after the select") is a MediaTek controller, where `cs_setup` is honoured.
-P8-T1 therefore varies chunk size and clock, not CS. If neither helps, a
-GENI register-level CS delay would be a separate, reviewed change.
+after the select") concerns a MediaTek controller, which honours
+`cs_setup`. P8-T1 varies chunk size and the clock limit instead. A GENI
+register-level CS delay would be a separate, reviewed change.
 
 ## 4. What P8-T1 does
 
-0006, in `nvt_download_firmware_hw_crc` only:
+0006, in `nvt_download_firmware_hw_crc` and a record in `nt36xxx.h`:
 
-1. Each attempt logs `BERLNA-TOUCH attempt=N chunk=… speed=… mode=…`.
-2. After `nvt_write_firmware` and before boot-ready, every partition
-   (`size + 1` bytes, as written) is read back in 4 KiB reads and compared
-   byte for byte. This happens in bootloader state with the MCU held, like
-   stock `NVT_DUMP_PARTITION`.
+1. The node's `spi-max-frequency` is read once per download, falling back to
+   the current limit if it is absent. Each attempt logs `BERLNA-TOUCH
+   attempt=N chunk=… speed_limit=… mode=…`.
+   - The value is a **requested limit**: GENI programs the nearest
+     realizable rate below it, so the clock on the wire is **Inaccessible**
+     here.
+2. After `nvt_write_firmware`, and before the CRC banks and boot-ready, every
+   partition is read back and compared byte for byte.
+   - It reads `size + 1` bytes, as written, with the writer's widened range
+     check.
+   - It reads in 1 KiB chunks, as in stock `NVT_DUMP_PARTITION` (disabled in
+     stock builds).
    - Output per partition: `BERLNA-TOUCH verify part=… sram=… size=… bad=…
      first=…`.
    - At the first mismatch: offset, SRAM address, and 8 bytes wanted/got.
-   - The total: `attempt=N readback bad=…`.
+   - The total: `attempt=N readback bad=…`. A read error gives `readback
+     unverified err=…` instead.
 3. Four attempts replace the three identical retries:
 
-   | # | write chunk | SPI clock | isolates |
+   | # | write chunk | SPI clock limit | isolates |
    |---|---|---|---|
-   | 1 | 63 KiB | DT 9.6 MHz | boot #14 path (baseline) |
+   | 1 | 63 KiB | DT 9.6 MHz | boot #14 path (baseline, plus readback) |
    | 2 | 4 KiB | DT 9.6 MHz | transfer length |
    | 3 | 63 KiB | 4.8 MHz | clock |
    | 4 | 256 B | 4.8 MHz | both |
 
-   Each attempt runs the unchanged sequence: bootloader reset, CRC banks, CRC
-   enable, boot-ready, reset-state check. It ends with `result=OK|FAIL`. A
-   failure also reads the hardware CRCs back.
-   - The first OK attempt stays in effect.
-   - The DT rate is re-read from the node for every attempt, so nothing
-     leaks across devices or binds.
-   - If all four fail, the result is the boot #14 one: IRQ off, nothing
-     else changes.
+   Each attempt runs the 6E.1 sequence: bootloader reset, CRC banks, CRC
+   enable, boot-ready, reset-state check.
+   - Every exit logs `result=OK verified=yes|mismatch|no`, or `result=FAIL
+     stage=write|auto-copy|reset-state err=…`.
+   - A reset-state failure also reads the hardware CRC registers back
+     (read-only; 6E.1 did this only after the last retry).
+   - The first OK attempt's chunk and clock limit stay in effect for the
+     session (`spi->max_speed_hz`). The next download starts again from the
+     node's rate.
+   - If all four fail, the result is the boot #14 one: IRQ off.
    - The readback reuses the devres `fwbuf`, so there is no new allocation.
+   - `nvt_berlna_diag` keeps the per-attempt numbers for the KUnit tests.
+4. **The readback perturbs the experiment** (review finding 3).
+   - It adds time and SPI traffic between the download and CRC validation,
+     and it changes the controller's current page.
+   - The CRC code sets its own pages and buffers, and no stale-buffer path
+     was found.
+   - **Assumption:** reading SRAM while the bootloader holds the MCU is
+     non-destructive on the physical NT36675. Stock source has the
+     operation but ships it disabled.
 
 0007 logs one line per GENI SPI controller at probe:
-`BERLNA-SPI mode=gpi-dma|se-dma|fifo`. `fifo` and `se-dma` are the same
-non-GPI path, chosen per transfer by length.
+`BERLNA-SPI mode=gpi-dma|se-dma|fifo`. It tells GPI apart from the non-GPI
+path, not the mode of each later FIFO/SE-DMA transfer.
 
-Not written by P8-T1: any register the stock or 6E.1 path does not already
-write; flash (there is no flash path); the touch power rails; CS; the DTB.
+Not written by P8-T1: any register destination or SRAM range the 6E.1 path
+does not already write (the extra page selects use the same `0xFF`
+selector); flash (there is no flash path); the touch power rails; CS; the
+DTB.
 
 ## 5. Reading the result
 
-| Log | Meaning | Next |
+A matching readback shows only that SRAM and the image agree **through the
+same SPI read path**. A link that corrupts reads and writes alike could
+match or mismatch for either reason. The table is a guide to the next
+experiment, not a diagnosis.
+
+| Log | Suggests | Next |
 |---|---|---|
-| attempt 1 `bad=0`, `result=FAIL` | SRAM correct, boot fails anyway | sequence after the write: CRC-enable lengths, boot-ready, the bank values |
-| attempt 1 `bad>0`, a later attempt `bad=0` and `OK` | the transfer parameter that fixed it | keep that parameter as the fix (normal review) |
-| `bad>0` with the same offsets on every attempt | deterministic: page/addressing, not the link | address arithmetic per chunk |
-| `bad>0` scattered, all attempts | link integrity (GPI/DMA, signal) | GENI mode, register-level CS delay, DMA alignment |
-| readback all `0x00` or `0xFF` | writes not landing at all (page or mode) | `nvt_set_page`, write opcode |
-| `BERLNA-SPI mode=gpi-dma` | GPI path is active, as stock | — |
+| attempt 1 `bad=0`, `result=FAIL stage=reset-state` | write path agrees with the read path; boot fails after it | the sequence after the write: CRC-enable lengths, boot-ready, bank values |
+| attempt 1 `bad>0`, a later attempt `bad=0` and `OK` | that attempt's parameter avoids the corruption | keep it as a candidate fix (normal review) |
+| `bad>0` at the same offsets on every attempt | a deterministic cause is more likely (addressing, page or chunk arithmetic) but not established | address arithmetic per chunk; read the same range twice |
+| `bad>0` at varying offsets | signal or transfer integrity is more likely | GENI mode, register-level CS delay, DMA alignment |
+| readback all `0x00` or `0xFF` | writes not landing, or reads not working | `nvt_set_page`, the write opcode, the read path |
+| `readback unverified` | no SRAM evidence for that attempt | read path |
+| `BERLNA-SPI mode=gpi-dma` | the GPI path, as stock | — |
 
 ## 6. Host evidence
 

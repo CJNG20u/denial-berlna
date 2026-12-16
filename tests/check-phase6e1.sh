@@ -132,8 +132,8 @@ tree() { # name patches...
 if ((touchdiag)); then
 	tree fixed "$p1" "$p2" "$p6"
 	tree tested "$p1" "$p2" "$p6" "$p3" "$p8"
-	grep -E '^\+\+\+ ' "$p8" | grep -vE '/nt36xxx_kunit\.c$' && die "0008 touches more than the tests"
-	grep -E '^\+\+\+ ' "$p6" | grep -vE '/nt36xxx_fw_update\.c$' && die "0006 touches more than the download path"
+	grep -E '^\+\+\+ ' "$p8" | grep -vE '/nt36xxx_kunit\.(c|dtso)$' && die "0008 touches more than the tests"
+	grep -E '^\+\+\+ ' "$p6" | grep -vE '/nt36xxx(_fw_update\.c|\.h)$' && die "0006 touches more than the download path"
 else
 	tree fixed "$p1" "$p2"
 	tree tested "$p1" "$p2" "$p3"
@@ -147,9 +147,12 @@ for x in nt36xxx.c nt36xxx.h nt36xxx_fw_update.c nt36xxx_report.h nt36xxx_mem_ma
 	cmp -s "$work/legacy/$drv/$x" "$work/e6/$drv/$x" || die "0003 changed 6E $x"
 done
 if ((touchdiag)); then
-	cp "$work/legacy/$drv/nt36xxx_kunit.c" "$work/kunit-0008.c"
-	patch -s --batch --fuzz=0 "$work/kunit-0008.c" <"$p8" || die "0008 does not apply"
-	cmp -s "$work/tested/$drv/nt36xxx_kunit.c" "$work/kunit-0008.c" || die "test file differs"
+	# The tested test files are the 6E test files plus 0008, nothing else.
+	cp -a "$work/legacy" "$work/legacy-0008"
+	patch -s --batch --fuzz=0 -d "$work/legacy-0008" -p1 <"$p8" || die "0008 does not apply"
+	for x in nt36xxx_kunit.c nt36xxx_kunit.dtso; do
+		cmp -s "$work/tested/$drv/$x" "$work/legacy-0008/$drv/$x" || die "test file $x differs"
+	done
 else
 	cmp -s "$work/tested/$drv/nt36xxx_kunit.c" "$work/legacy/$drv/nt36xxx_kunit.c"
 fi
@@ -405,6 +408,8 @@ else
 		cp -al --update=none "$src/." "$tree/"
 		cp "$d/kunit.config" "$kb/frag.config"
 		printf 'CONFIG_EXTRA_FIRMWARE_DIR="%s"\n' "$fx" >>"$kb/frag.config"
+		# P8-T1: the larger synthetic image for the touchdiag suite.
+		((touchdiag)) && sed -i 's#^CONFIG_EXTRA_FIRMWARE="\(.*\)"$#CONFIG_EXTRA_FIRMWARE="\1 novatek/nvt-kunit-big.bin"#' "$kb/frag.config"
 		echo "Building isolated KUnit kernel ($mode)"
 		build "$tree" "$kb" "config-$mode" KCONFIG_ALLCONFIG="$kb/frag.config" allnoconfig
 		check_config "$kb/.config" "$kb/frag.config"
