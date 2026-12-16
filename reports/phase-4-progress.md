@@ -1056,3 +1056,37 @@ Rootfs repacked with the fix: `rootfs.tar.gz` **`6cea47662c27d42aebc5ae5f55af703
   The package is read-only.
 - **G1 r2 fallback:** image `fce832d2…` still verifies.
 - **Next:** boot #15 (P8-T1 r2), after the owner's written approval.
+
+### 2026-12-16 · Boot #15 (P8-T1 r2): touch still fails; SPI write corruption ruled out
+
+The owner approved one `fastboot boot` (RAM only). The image was
+`c5675f93…`, slot `a` was unchanged, the cool-board gate passed and the
+rootfs was `6cea4766`.
+
+- **Boot:** Linux, the rootfs switch and the `denial` session came up as in
+  boot #14. No KMS test was run; it was not needed for the touch question.
+  The phone returned to Android with `reboot -f`.
+- **Verified:**
+  - **SPI mode:** `BERLNA-SPI mode=fifo` (not GPI DMA).
+  - **Readback:** all four attempts (63K/9.6 MHz, 4K/9.6 MHz, 63K/4.8 MHz,
+    256 B/4.8 MHz) read back with `bad=0` in every partition (ILM 75504 B
+    @0x0, DLM 17792 B @0x27140, part 14 256 B @0x27040).
+  - **Failure point:** every attempt failed at `reset-state` (buf
+    `0x00…`).
+- **Verified — hardware CRCs are deterministic:** ILM `0xC7D7FA8D` against
+  golden `0x1A2721EB`, DLM `0x30F08290` against `0x4D877119`.
+  - The values are identical in all 27 recorded attempts across boots,
+    whatever the chunk size or clock.
+  - Corruption in transit would not give the same wrong CRC at every chunk
+    size and clock.
+- **Assumption:** the bytes sent are the bytes stored in SRAM. Readback uses
+  the same SPI path, so a symmetric address error is not excluded. The
+  remaining fault lies in what the CRC engine checks or what happens after
+  the write:
+  - the CRC range or length registers;
+  - the firmware image or variant for this panel;
+  - the memory map seen by the CRC engine;
+  - the boot/reset sequence.
+- **Next (host only):** compare the stock driver's CRC-register setup and
+  bootloader sequence against ours, and check the firmware file against
+  stock.
