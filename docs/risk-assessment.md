@@ -1,5 +1,13 @@
 # Risk Assessment, Open Questions & Blockers
 
+## Phase 8 · Eighth boot thermal gate
+
+**Verified** native console takeover on card1. Charging skin reached
+59584 against a 60000 critical trip. **Inaccessible** whether local heat,
+USB charging or electrical bias explains it. See the [comparison](phase-8-thermal-comparison.md)
+and [pending operation review](../reports/phase-8-kms-operation-review.md).
+Physical KMS remains NO-GO pending thermal and recovery clearance.
+
 ## Current gate after Phase 5H
 
 **Verified** — the [diagnostic chainload](../reports/phase-5h-physical-boot.md)

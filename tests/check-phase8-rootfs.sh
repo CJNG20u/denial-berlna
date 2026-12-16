@@ -22,13 +22,14 @@ for v in LIBGL_ALWAYS_SOFTWARE=1 MESA_LOADER_DRIVER_OVERRIDE=kms_swrast DENIAL_N
 	env -i bash -c 'set -e; source "$1"; env' sh denial/berlna-display-only/etc/denial/session.conf |
 		grep -qx "$v" || die "session.conf does not export $v"
 done
+tests/check-phase8-guard.sh
 bash -n denial/berlna-display-only/usr/lib/berlna/session-guard
 [[ -x denial/berlna-display-only/usr/lib/berlna/session-guard ]] || die "guard not executable"
 python3 -I -c 'import json,sys; d=json.load(open(sys.argv[1])); assert d["power"]["idleDpmsTimeoutSeconds"] >= 900' \
 	denial/berlna-display-only/usr/share/berlna/display-settings.json
 echo "PASS overlays: no emulation settings; software GBM/EGL exported; guard parses; DPMS held off for the session"
 
-root="$OUT_DIR/phase8-rootfs/root"
+root="${PHASE8_ROOT_DIR:-$OUT_DIR/phase8-rootfs/root}"
 log="$OUT_DIR/phase8-rootfs/log"
 [[ -f $log/installed.txt ]] || { echo "SKIP root checks: build it with scripts/host/build-rootfs.sh"; exit 0; }
 diff <(grep -v '^#' userspace/denial-display-swrast.lock | awk '{print $2, $3}' | sort) \
@@ -38,7 +39,11 @@ echo "PASS root: $(wc -l <"$log/installed.txt") packages equal userspace/denial-
 unshare --map-auto --map-root-user bash -s "$root" <<'EOF' || die "root contents"
 set -e
 r=$1
-for f in usr/bin/cmp usr/bin/pidof usr/bin/awk usr/bin/denial-session usr/bin/deniald \
+for f in usr/lib/berlna/session-guard etc/systemd/system/berlna-session-guard.service \
+	etc/systemd/system/denial.service.d/thermal.conf; do
+	cmp "denial/berlna-display-only/$f" "$r/$f" || { echo "stale guard overlay: $f"; exit 1; }
+done
+for f in usr/bin/systemd-notify usr/bin/cmp usr/bin/pidof usr/bin/awk usr/bin/denial-session usr/bin/deniald \
 	usr/lib/dri/kms_swrast_dri.so usr/lib/berlna/session-guard etc/denial/session.conf \
 	etc/systemd/system/multi-user.target.wants/berlna-session-guard.service \
 	usr/lib/tmpfiles.d/berlna-display-seed.conf usr/lib/udev/rules.d/60-berlna-touch.rules; do
@@ -53,7 +58,7 @@ fi
 EOF
 echo "PASS root: cmp, pidof, kms_swrast, guard and seed present; no emulation file; overlay owned by root"
 if [[ ${PHASE8_IMAGE:-0} == 1 ]]; then
-	img="$OUT_DIR/phase8-rootfs/image"
+	img="${PHASE8_ROOT_IMAGE:-$OUT_DIR/phase8-rootfs/image}"
 	tools/rootfs-transfer/make-image.sh "$root" "$img" >/dev/null
 	python3 -I - "$img/rootfs.manifest" <<'PY'
 import sys

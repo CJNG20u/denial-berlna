@@ -69,6 +69,7 @@ static inline int fixp_linear_interpolate(int x0, int y0, int x1, int y1, int x)
 }
 
 #include "qcom-vadc-common.c"
+#include "motorola-scale.h"
 
 static int failures;
 #define CHECK(cond, ...) do { if (!(cond)) { printf("FAIL " __VA_ARGS__); printf("\n"); failures++; } } while (0)
@@ -90,12 +91,30 @@ int main(void)
 	CHECK(rc >= 0, "pre-scaling <1 1> not in the pinned table (%d)", rc);
 	unity = rc;
 
-	for (code = 1; code < RATIO_MAX_ADC7; code++) {
+	_Static_assert(ARRAY_SIZE(adcmap7_100k) == ARRAY_SIZE(mmi_adcmap7_100k), "table size");
+	for (unsigned i = 0; i < ARRAY_SIZE(adcmap7_100k); i++)
+		CHECK(adcmap7_100k[i].x == mmi_adcmap7_100k[i].x &&
+		      adcmap7_100k[i].y == mmi_adcmap7_100k[i].y, "Motorola table row %u", i);
+
+	/* Invert the eighth-boot charging extrema. Raw codes were not logged. */
+	int matches = 0;
+	for (code = 0; code < RATIO_MAX_ADC7; code++) {
+		int stock = 0;
+		int ret = mmi_qcom_vadc7_scale_hw_calib_therm(NULL, NULL, code, &stock);
 		rc = to_mdec(code, &t);
 		CHECK(rc == 0, "code %u: rc %d", code, rc);
+		CHECK(ret == rc && t == stock, "code %u: Motorola %d vs Perpetua %d", code, stock, t);
+		if (t == 58400 || t == 59584) {
+			printf("charging sample %d -> compatible code %u, %lu ohms\n", t, code,
+			       (unsigned long)code * R_PU_100K / (RATIO_MAX_ADC7 - code));
+			matches++;
+		}
 		CHECK(t <= prev, "not monotonic at code %u (%d after %d)", code, t, prev);
 		prev = t;
 	}
+	CHECK(matches == 2, "expected two matching codes, got %d", matches);
+	if (!failures)
+		printf("PASS Motorola and Perpetua ADC7 tables and all 16384 valid conversions agree\n");
 	rc = to_mdec(RATIO_MAX_ADC7 / 2, &t);
 	CHECK(rc == 0 && t == 25 * 1024, "half scale reads %d, not 25 °C x 1024", t);
 	printf("ADC7 100K_PU: half scale (R = 100 kΩ, 25 °C) -> %d (table unit: °C x 1024)\n", t);
@@ -114,7 +133,7 @@ int main(void)
 
 	rc = to_mdec(0, &t);
 	CHECK(rc == 0 && t > 60000, "shorted thermistor reads %d, not above the critical trip", t);
-	printf("shorted (code 0) -> %d: above the 60 °C critical trip (fails safe: power-off)\n", t);
+	printf("shorted (code 0) -> %d: above the 60000 critical trip (fails safe: power-off)\n", t);
 	rc = to_mdec(RATIO_MAX_ADC7 - 1, &t);
 	CHECK(rc == 0 && t < 0, "open thermistor reads %d, not cold", t);
 	printf("open (code 0x3fff) -> %d: reads cold (an open sensor hides heat; see the runbook baseline check)\n", t);

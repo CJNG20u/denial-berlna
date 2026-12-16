@@ -561,3 +561,34 @@ unchanged. The seventh-boot package is preserved aside. Host evidence shows
 no static MSM binding blocker; runtime takeover risks remain. Independent
 review (not Claude Code), owner signature, package and boot approval are
 open. No signing, packaging or device access.
+
+## P8-1T revision 2 independent review at 1ec1882
+
+**Verified** [Codex CLI review](phase-8-p8-1t-r2-independent-review.md)
+of 770dbdd and 1ec1882 gave GO for host packaging only. Reused the checked
+kernel run. Thermal and initramfs suites passed after sandbox failures
+with LeakSanitizer and newuidmap. QEMU kernel-helper probe, supplier checks,
+variant refusals and all 11 digests passed. Repeated ADC errors can disable
+a zone. Physical boot remains NO-GO. Approved record prepared unsigned
+outside the repository. No candidate packaging, device access or CI run.
+
+## Eighth boot evidence and KMS follow-up at 1ec1882
+
+**Verified** [native console takeover and archived evidence](phase-8-eighth-boot.md).
+Owner-supplied capture reaches 475.07 s. Signed P8-1T r2 image 37cd3711…
+retained unchanged. KMS card1, QEMU motion and console cleanup, thermal
+including 16384 Motorola comparisons, package validation and display root
+checks passed with the host test delta. Root check retried after sandbox
+newuidmap failure. Peak charging value 59584 leaves 416 units to critical.
+Physical graphics NO-GO pending thermal and recovery clearance. No CI,
+new package, kernel rebuild or device access in this follow-up.
+
+## P8-1T thermal and graphical operation packet · follow-up to 1ec1882
+
+**Verified** [guard tests and scratch root QEMU](phase-8-progress.md)
+passed 15 guard fixtures, root checks and transfer to systemd with the
+expected sensorless startup refusal. Archived eighth-boot manifest
+rechecked. [Independent operation packet](phase-8-kms-operation-review.md)
+prepared for review. Physical NO-GO remains due to heat and recovery.
+USB contribution **Inaccessible** without matched measurements. No
+physical commands, kernel rebuild, threshold increases or CI run.

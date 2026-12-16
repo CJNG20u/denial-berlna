@@ -4,7 +4,12 @@ Description=berlna display-only session guard
 Before=denial.service
 
 [Service]
-Type=simple
+Type=notify
+NotifyAccess=all
+TimeoutStartSec=10s
+WatchdogSec=6s
+TimeoutAbortSec=2s
+WatchdogSignal=SIGKILL
 ExecStart=/usr/lib/berlna/session-guard
 StandardOutput=journal
 

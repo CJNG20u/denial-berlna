@@ -146,7 +146,7 @@ echo "PASS emulated: timeout and corrupt image return to the init; verified root
 # PID-1 step into its systemd. QEMU has no DSI panel, so only the hand-off,
 # the guard and the absence of the panel are observable.
 [[ ${PHASE8_REAL_ROOT:-0} == 1 ]] || exit 0
-img="$OUT_DIR/phase8-rootfs/image"
+img="${PHASE8_ROOT_IMAGE:-$OUT_DIR/phase8-rootfs/image}"
 [[ -f $img/rootfs.manifest ]] || die "pack the root first (PHASE8_IMAGE=1 tests/check-phase8-rootfs.sh)"
 python3 -I "$t/serve.py" "$img" 127.0.0.1 "$port" 2>"$work/serve3.log" &
 srv=$!; sleep 1
@@ -158,7 +158,7 @@ timeout -k 5 600 qemu-system-aarch64 -M virt -cpu max -smp 4 -m 4096 -nographic 
 	-device virtio-net-pci,netdev=n0 >"$log" 2>&1 &
 vm=$!
 for _ in $(seq 580); do
-	grep -q 'BERLNA-GUARD: t=' "$log" && break
+	grep -q 'BERLNA-GUARD: STOP no thermal zones' "$log" && break
 	kill -0 $vm 2>/dev/null || break
 	sleep 1
 done
@@ -168,5 +168,6 @@ srv=
 tr -d '\r' <"$log" | grep -E 'ROOTFS-|SHA-256 verified|root ready|systemd\[1\]: systemd [0-9]|BERLNA-GUARD|Failed to start' | sed 's/^/[real] /' | head -30
 grep -q 'ROOTFS-SWITCH' "$log" || die "real root: no switch"
 grep -qE 'systemd\[1\]: systemd [0-9]' "$log" || die "real root: systemd did not start as PID 1"
-grep -q 'BERLNA-GUARD: start' "$log" && grep -q 'BERLNA-GUARD: t=' "$log" || die "real root: the session guard did not run"
-echo "PASS emulated real root: verified transfer, PID-1 switch to systemd, session guard running"
+grep -q 'BERLNA-GUARD: start' "$log" && grep -q 'BERLNA-GUARD: STOP no thermal zones' "$log" || die "real root: the session guard did not run"
+if grep -qE "BERLNA-GUARD: ready|Started Denial phone session" "$log"; then die "unprotected session"; fi
+echo "PASS emulated real root: verified transfer, PID-1 switch to systemd, session guard denied launch without thermal zones"

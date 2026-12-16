@@ -73,6 +73,9 @@ berlna-kms-test --any --frames 120 --seconds 10; echo "TEST any rc=$?"
 berlna-kms-test --any --touch /touch.events --frames 5 --seconds 2 | grep KMS-TOUCH-SUMMARY
 echo "TEST hold"
 berlna-kms-test --any --frames 100000 --seconds 12 >/dev/null
+echo "TEST cleanup rc=$?"
+printf '\033[2J\033[HBERLNA-CONSOLE-RESTORED' >/dev/tty0
+sleep 5
 poweroff -f
 EOF
 chmod 0755 "$work/ird/init"
@@ -86,7 +89,14 @@ vm=$!
 for _ in $(seq 120); do grep -q 'TEST hold' "$work/console.log" && break; sleep 1; done
 grep -q 'TEST hold' "$work/console.log" || { tail -30 "$work/console.log"; die "guest did not reach the test"; }
 sleep 3
-echo "screendump $work/shot.ppm" | socat - "UNIX-CONNECT:$mon" >/dev/null
+for shot in 1 2 3; do
+	echo "screendump $work/shot$shot.ppm" | socat - "UNIX-CONNECT:$mon" >/dev/null
+	sleep 0.4
+done
+for _ in $(seq 30); do grep -q 'TEST cleanup rc=7' "$work/console.log" && break; sleep 1; done
+grep -q 'TEST cleanup rc=7' "$work/console.log" || die "hold run did not time out cleanly"
+sleep 0.5
+echo "screendump $work/console.ppm" | socat - "UNIX-CONNECT:$mon" >/dev/null
 wait "$vm" || true
 vm=
 grep -E 'KMS-|TEST' "$work/console.log" | tr -d '\r'
@@ -95,7 +105,7 @@ grep -q 'TEST any rc=0' "$work/console.log" || die "emulated KMS run failed"
 grep -q 'KMS-MODE .*1080x2460.*(kept, not changed)' "$work/console.log" || die "mode not kept"
 grep -q 'KMS-FLIP-OK frames=120' "$work/console.log" || die "flips"
 grep -q 'KMS-TOUCH-SUMMARY contacts=3 x=0..1079 y=0..2459' "$work/console.log" || die "touch summary"
-python3 -I - "$work/shot.ppm" <<'PY' || die "screendump pattern"
+python3 -I - "$work"/shot{1,2,3}.ppm "$work/console.ppm" <<'PY' || die "screendump pattern"
 import sys
 d = open(sys.argv[1], "rb").read()
 parts = d.split(b"\n", 3)
@@ -109,6 +119,21 @@ checks = {"border TL": ((0, 0), W), "border BR": ((w - 1, h - 1), W), "border mi
           "BR yellow": ((w - 69, h - 69), Y)}
 bad = {k: at(*p) for k, (p, want) in checks.items() if at(*p) != want}
 assert not bad, bad
-print("PASS screendump: border and corner colours at 1080x2460")
+bars = [W, Y, (0, 255, 255), G, (255, 0, 255), R, B, (128, 128, 128)]
+positions = []
+for path in sys.argv[1:-1]:
+    px = open(path, "rb").read().split(b"\n", 3)[3]
+    assert len(px) == w*h*3
+    band = [y for y in range(8, h-8) if at(w//2, y) == (0, 0, 0)]
+    assert 32 <= len(band) <= 40 and band[-1]-band[0]+1 == len(band), band
+    positions.append(band[0])
+    row = 500 if 500 not in band else 1000
+    assert [at(67 + 135*i, row) for i in range(8)] == bars
+assert len(set(positions)) > 1, positions
+px = open(sys.argv[-1], "rb").read().split(b"\n", 3)[3]
+assert len(px) == w*h*3
+assert any(px[:w*32*3]) and not any(px[w*64*3:]), "fbcon did not replace test bars"
+print("PASS console text on cleared framebuffer after incomplete run")
+print("PASS 1080x2460 border, corners, eight bars and moving band at rows", positions)
 PY
 echo "PASS emulated KMS: strict refusal, kept mode, 120 flips, pattern on screen, touch summary"

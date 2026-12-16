@@ -80,6 +80,30 @@ for h in $(grep -ohE '^#include <linux/[^>]+>' "$work/scale/qcom-vadc-common.c" 
 	"$work/scale/linux/iio/adc/qcom-vadc-common.h" | sed 's/.*<//; s/>//' | sort -u); do
 	[[ -e $work/scale/$h ]] || { mkdir -p "$work/scale/$(dirname "$h")"; : >"$work/scale/$h"; }
 done
+# Extract the Motorola release's table, interpolator and thermistor conversion.
+motorola=$SRC_DIR/moto-kernel-msm
+mmi=78c86034c0606de627dd3592d889543749703f4d
+git -C "$motorola" show "$mmi:drivers/iio/adc/qcom-vadc-common.c" >"$work/mmi.c"
+git -C "$motorola" show "$mmi:drivers/iio/adc/qcom-vadc-common.h" >"$work/mmi.h"
+python3 -I - "$work" >"$work/scale/motorola-scale.h" <<'PY' || die "Motorola ADC7 extraction"
+from pathlib import Path
+import re, sys
+root = Path(sys.argv[1])
+s = (root / "mmi.c").read_text()
+h = (root / "mmi.h").read_text()
+for key in ("R_PU_100K", "RATIO_MAX_ADC7"):
+    value = re.search(r"^#define\s+" + key + r"\s+(\w+)", h, re.M)[1]
+    print(f'_Static_assert({key} == {value}, "{key} mismatch");')
+print("struct vadc_prescale_ratio;")
+for decl, end in (("static const struct vadc_map_pt adcmap7_100k[]", "\n};"),
+                  ("static int qcom_vadc_map_voltage_temp(", "\n}"),
+                  ("static int qcom_vadc7_scale_hw_calib_therm(", "\n}")):
+    start = s.rindex(decl)
+    body = s[start:s.index(end, start)+len(end)]
+    for name in ("adcmap7_100k", "qcom_vadc_map_voltage_temp", "qcom_vadc7_scale_hw_calib_therm"):
+        body = body.replace(name, "mmi_" + name)
+    print(body)
+PY
 cc -std=gnu11 -O1 -Wall -Werror -Wno-unused-function -fsanitize=undefined,address \
 	-I "$work/scale" -o "$work/scale-test" tests/phase8-thermal-scale.c || die "scale test build"
 "$work/scale-test" || die "scale test"

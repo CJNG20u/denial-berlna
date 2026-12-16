@@ -1,6 +1,6 @@
-# Phase 8 · Toward the first graphical boot on the phone (host only)
+# Phase 8 · Toward the first graphical boot on the phone
 
-**Scope.** Claude Code, after Codex's Phase 7. Host-only work on `942a2c6`
+**Original host scope.** Claude Code, after Codex's Phase 7. Host-only work on `942a2c6`
 plus this change. **No device operation**, no boot image, no FIT, no flashing.
 Nothing here is independently reviewed. The plan for the physical trials is
 [docs/phase-8-first-graphical-boot.md](../docs/phase-8-first-graphical-boot.md).
@@ -337,3 +337,53 @@ and the blocker list is in [readiness](phase-8-p8-1-readiness.md).
 Not repeated, because their inputs are unchanged: the KMS test, initramfs,
 RAM root and Phase 7 suites. No review record, package or device operation.
 CI skip requested.
+
+## Eighth physical boot · Native MSM display confirmed
+
+**Verified** [eighth-boot evidence and KMS review](phase-8-eighth-boot.md)
+for P8-1T revision 2 (770dbdd and 1ec1882). The owner saw the Linux console.
+MSM took over fb0 from simpledrm on card1 with DSI-1 and Writeback-1.
+MDSS, DPU, DSI, PHY and Tianma bound. Refgen was enabled with two users.
+The ACM shell worked and telemetry reached uptime 475.07 s without an
+automatic reset. The private signed package and log are preserved.
+
+**NO-GO for physical KMS.** Charging skin peaked at 59584 against 60000
+and exceeded the 40960 entry limit throughout. All 16384 Motorola and
+Perpetua conversions agree. Genuine local heating remains possible.
+The existing image passed host card1, motion and cleanup checks. Physical
+userspace flips, thermal clearance and recovery readiness remain open.
+
+## Charging investigation and guarded RAM root · follow-up to 1ec1882
+
+**Verified** the stock comparison now includes timer calibration and
+the normal ADC7 compatible. See the [operation packet](phase-8-kms-operation-review.md)
+and [Android sampling design](../docs/phase-8-thermal-comparison.md).
+USB contribution remains **Inaccessible** from available logs.
+The archived image remains byte-identical. Physical NO-GO continues.
+
+**Verified** on the host with this overlay. The display-only unit waits
+for guard readiness with a 10 s startup timeout. Denial binds to the
+guard and has automatic restart disabled. The guard checks four enabled
+thermistors at 10240–40960 and the enabled PM7325 alarm at 37000 before
+readiness. It resamples after one-second sleeps, exits at 45000 or above
+on any thermistor, and rejects missing, duplicate, invalid, disabled or
+unexpected zones. Six seconds without a watchdog notification also fails
+the guard. The 60000 kernel trip and 5000 ms forced fallback are unchanged.
+None of these RAM-root changes affect the stage-1 image.
+
+- `tests/check-phase8-guard.sh` passed 15 fixture cases including the
+  eighth-boot peak, runtime sensor loss and failed notifications.
+- Copied the existing root under a mapped user namespace, merged the
+  display-only overlay and verified the units with systemd-analyze.
+  `PHASE8_ROOT_DIR=<scratch-root> tests/check-phase8-rootfs.sh` passed
+  with the existing 307-package inventory and exact guard files.
+- Packed the scratch root with `tools/rootfs-transfer/make-image.sh`.
+  `PHASE8_REAL_ROOT=1 PHASE8_ROOT_IMAGE=<scratch-image-dir> tests/check-phase8-initramfs.sh`
+  passed timeout, corrupt transfer, synthetic switch and real root.
+  The 587787286-byte test archive had SHA-256
+  `73b9586261fe5c3572e1568b1fb07c0a7826eea03e8344c38bd978c7cd298fa6`.
+  QEMU reached systemd 262.2 at 88.40 s and the guard rejected the
+  sensorless guest at 93.59 s before readiness. Live service teardown
+  with real thermistors remains unverified. The old default root is
+  stale and should fail the overlay comparison. Use the updated overlay
+  for the next independently reviewed transfer.

@@ -4,11 +4,12 @@
 import os, subprocess, sys, tempfile, time
 binary, stub, work = sys.argv[1:4]
 card = os.path.join(work, "card0")
-def run(*args, timeout=60, **envs):
+def run(*args, discover=False, timeout=60, **envs):
     env = {"PATH": "/usr/bin:/bin", "LD_PRELOAD": stub, "KSTUB_LOG": os.path.join(work, "kstub.log")}
     env.update({k: str(v) for k, v in envs.items()})
     open(card, "wb").close()
-    p = subprocess.run([binary, "--card", card, *args], env=env, capture_output=True,
+    selection = [] if discover else ["--card", card]
+    p = subprocess.run([binary, *selection, *args], env=env, capture_output=True,
                        text=True, timeout=timeout)
     return p.returncode, p.stdout
 def expect(name, want_rc, got, *needles):
@@ -24,6 +25,12 @@ expect("strict msm-kms: kept 1080x2460, 300 flips", 0, run(),
 log = open(os.path.join(work, "kstub.log")).read()
 assert "UNEXPECTED" not in log and "same=1" in log and "same=0" not in log, log
 print("PASS strict scanout used SETCRTC with the running mode unchanged")
+expect("eighth boot: card0 absent, card1 Writeback before DSI", 0,
+       run("--seconds", "20", "--frames", "300", discover=True, KSTUB_CARD1=card),
+       "KMS-OPEN /dev/dri/card1 driver=msm-kms", "KMS-CONNECTOR id=31 type=18",
+       "KMS-CONNECTOR id=30 type=16", "KMS-FLIP-OK frames=300 ", "KMS-DONE ok")
+expect("card1 Writeback without DSI refused", 3,
+       run(discover=True, KSTUB_CARD1=card, KSTUB_CONNECTOR=18), "KMS-FAIL 3")
 for name in ("msm", "bochs-drm", "msm-kms-x", "msm-km"):
     expect(f"strict refuses driver {name}", 2, run(KSTUB_DRIVER=name), "KMS-FAIL 2 no msm-kms KMS card")
 expect("--any accepts another driver", 0, run("--any", "--frames", "10", KSTUB_DRIVER="bochs-drm"),

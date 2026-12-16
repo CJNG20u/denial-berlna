@@ -19,6 +19,8 @@
 #define _GNU_SOURCE
 #include <dlfcn.h>
 #include <poll.h>
+#include <fcntl.h>
+#include <errno.h>
 #include <stdarg.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -31,6 +33,28 @@
 
 static int card = -1, pending, flips;
 static uint64_t dumb_size;
+
+/* Keep discovery off host devices. Eighth boot lost card0 on takeover. */
+int open(const char *path, int flags, ...)
+{
+	mode_t mode = 0;
+
+	if (flags & O_CREAT) {
+		va_list ap;
+		va_start(ap, flags);
+		mode = va_arg(ap, int);
+		va_end(ap);
+	}
+	if (!strncmp(path, "/dev/", 5)) {
+		const char *scratch = getenv("KSTUB_CARD1");
+		if (!scratch || strcmp(path, "/dev/dri/card1")) {
+			errno = ENOENT;
+			return -1;
+		}
+		path = scratch;
+	}
+	return openat(AT_FDCWD, path, flags, mode);
+}
 
 static long env(const char *name, long dflt)
 {
@@ -85,13 +109,18 @@ static int stub(int fd, unsigned long req, void *arg)
 	case DRM_IOCTL_MODE_GETRESOURCES: {
 		struct drm_mode_card_res *r = arg;
 
-		if (r->connector_id_ptr)
-			*(uint32_t *)(uintptr_t)r->connector_id_ptr = 30;
+		int pair = getenv("KSTUB_CARD1") != NULL;
+		if (r->connector_id_ptr && r->count_connectors >= 1U + pair) {
+			uint32_t *ids = (void *)(uintptr_t)r->connector_id_ptr;
+			ids[0] = pair ? 31 : 30;
+			ids[pair] = 30;
+		}
 		if (r->crtc_id_ptr)
 			*(uint32_t *)(uintptr_t)r->crtc_id_ptr = 20;
 		if (r->encoder_id_ptr)
 			*(uint32_t *)(uintptr_t)r->encoder_id_ptr = 25;
-		r->count_connectors = r->count_crtcs = r->count_encoders = 1;
+		r->count_connectors = 1 + pair;
+		r->count_crtcs = r->count_encoders = 1;
 		r->min_width = r->min_height = 1;
 		r->max_width = r->max_height = 4096;
 		return 0;
@@ -99,7 +128,8 @@ static int stub(int fd, unsigned long req, void *arg)
 	case DRM_IOCTL_MODE_GETCONNECTOR: {
 		struct drm_mode_get_connector *c = arg;
 
-		c->connector_type = env("KSTUB_CONNECTOR", DRM_MODE_CONNECTOR_DSI);
+		c->connector_type = c->connector_id == 31 ? DRM_MODE_CONNECTOR_WRITEBACK :
+			env("KSTUB_CONNECTOR", DRM_MODE_CONNECTOR_DSI);
 		c->connection = 1;
 		c->encoder_id = 25;
 		return 0;
