@@ -478,3 +478,23 @@ commands and expected U-Boot hashes. Still open: independent review
 (packet §9–§11), the owner's signature, `package`, the owner's recovery
 decision and written approval. No image was produced, no key was used and
 there was no device operation. CI skip requested.
+
+### P8-1T independent review at 0c140a6
+
+**Verified** host variant test passed, but [review](phase-8-p8-1t-independent-review.md)
+blocks packaging. The pinned kernel permits refgen switching and unused
+regulator cleanup. No approved record issued. Existing 60a2584 builds reused.
+CI status inaccessible from local evidence.
+
+### P8-1T refgen hold after the NO-GO
+
+**Verified** against 0c140a6 plus the [§10 correction](phase-8-review-packet.md#10-refgen-lifecycle-correction).
+Run `20261216T023300Z-60a2584eac9d-refgen` reused the manifest-checked
+60a2584 Image and config. Decompiled diffs of both rebuilt DTBs show only
+the always-on flag. Storage gate passed. The sandbox blocked LeakSanitizer,
+then `tests/check-phase8-thermal.sh` passed outside it with sanitizers and
+25 rejected mutations per pair. Validation rejected the stale derived
+pins as expected. After repinning, the §11 variant test passed, P8-1 stayed
+byte-identical and the old thermal run failed the DTB pin. All eleven new
+draft hashes matched. Independent re-review and owner signing remain open.
+No package or device operation. CI skip requested.

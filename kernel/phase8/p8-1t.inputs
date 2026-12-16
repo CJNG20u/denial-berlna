@@ -1,15 +1,14 @@
 # P8-1T (native display plus the Phase 8 thermal layer, packet §9, and the DSI
 # refgen regulator built in, packet §10 (sixth-boot finding); no touch,
-# no RAM root): the exact bytes for review. Same initramfs, U-Boot, control
-# DTB, ABL FDT and cmdline as P8-1 (p8-1.inputs). Only `validate` reads this
-# file (P8_INPUTS=kernel/phase8/p8-1t.inputs); `package` reads p8-1.inputs.
+# no RAM root): the exact bytes for review. Unchanged initramfs and U-Boot.
+# DTB adds the refgen hold. P8_VARIANT=p8-1t selects these pins in both modes.
 # Paths are relative to $OUT_DIR. scripts/host/phase8-package.sh refuses any
 # input whose SHA-256 differs. Changing a line here invalidates any review.
-# Kernel and payload source DTB: PHASE8_THERMAL=1 tests/check-phase8.sh. A rebuild differs only
+# Kernel reused from 60a2584, DTB rebuilt with the hold. A kernel rebuild differs only
 # in the kernel GNU build-ID; compare with scripts/host/image-buildid-digest.py:
 # masked digest 922fb67fdb19f47079994387a4d745310966f40eadb9387a821e5d22a9f50164
 image   phase8-runs/RUN/UNREVIEWED-Image              353ed2148a22c1beb1d41fd03d6a6903b223da619d61dab38c0ee24182ec35b8
-dtb     phase8-runs/RUN/UNREVIEWED-display-thermal.dtb 55791c77ef4c3d3113ae241d059e5247c3583047eb35bc7aaa9074269c2677e9
+dtb     phase8-runs/RUN/UNREVIEWED-display-thermal.dtb daf2c522500bdf55ca864ba936b8ac84147dafca975e7df074a862b917a144ab
 # scripts/host/phase8-initramfs.sh OUTDIR (no touch firmware); r3 at f9d3021 (late-flip fix)
 initrd  phase8-initramfs/display-r3/initramfs-berlna-phase8.cpio.gz  490e072cda3184b7f05eb4a5b55d822be09e3269a2379bcdb749b41a7b081546
 # Unchanged from the fifth (5H) boot: diagnostic U-Boot, its config and control DTB.
@@ -20,6 +19,6 @@ control preserved-phase5h/artifacts/sm7325-motorola-berlna.dtb  7e63884287bac7f8
 ablfdt  device-backup/images/live-abl-fdt.dtb                  e7a1b57422e68b2cea6ee42980e2f565ed7ac8e52b85d4168c44e0a912db9f18
 # Derived outputs of `phase8-package.sh validate RUN`, enforced there and by the
 # signed review record in `package` (P8-1 review: derived digests were not enforced).
-derived payload.dtb  8a69393a139121a552d99504ff6beaf5ca0522679a5861acbb75d21662ae6a78
+derived payload.dtb  f2e26acee3f6beb49e32963ffec46a61c17bb873bc5cceb67772be13f732a048
 derived kernel.gz    1d1b9f45a042e835ede203215ad5b6c62e4c69030c4ffc617276bd2f57bca6f9
-derived payload.itb  034849b3db2ebf35e7218015ede35626137d5b06c23ca158edd22400338c7bd2
+derived payload.itb  f6712e5efd0fba5a913d704e7d20afc033e3176a7eac453b6914e169ee77bc65

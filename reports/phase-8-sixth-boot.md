@@ -114,17 +114,10 @@ changed to `y`, all 14 pass.
   was already done for the thermal power-off delay. Any other regulator
   change still fails.
   `config-delta-thermal.expected` gains that one line (23 lines).
-- **Why this is safe to build in. Verified by source reading of the pinned
-  tree:** the refgen node has no `regulator-*` constraints, so the core grants
-  no `REGULATOR_CHANGE_STATUS`. Then:
-  - Probe only registers the regulator.
-  - A consumer enable on a refgen that ABL left on is a no-op that marks it
-    always-on (`core.c:2058–2060,3164–3172`). If it is off, the enable fails
-    with `-EPERM` and no register is written.
-  - A disable never powers it off (`core.c:3274`).
-  - Late cleanup skips it (`core.c:6819`).
-
-  Linux never writes the refgen enable register.
+- **Correction after [independent review](phase-8-p8-1t-independent-review.md).**
+  An unconstrained refgen permits status changes. DSI unwind and unused
+  regulator cleanup could disable it. The [revised candidate](phase-8-review-packet.md#10-refgen-lifecycle-correction)
+  holds it on. The DTB and FIT hashes below are historical.
 - **Supplier gate in `check-phase8.sh`.** It runs for every DTB of a run. P8-1
   must reproduce exactly the refgen defect (`--expect-missing`). P8-1T must
   have none. `qcom_refgen_driver` must be in P8-1T's `System.map` and absent

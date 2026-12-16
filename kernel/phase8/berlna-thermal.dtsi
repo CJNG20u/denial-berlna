@@ -219,3 +219,9 @@
 		};
 	};
 };
+
+/* Keep ABL's DSI reference through deferred probe, unwind and late cleanup.
+ * Only the thermal variants have the built-in refgen driver. */
+&refgen {
+	regulator-always-on;
+};

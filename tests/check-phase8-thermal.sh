@@ -6,7 +6,7 @@
 #
 #   DT      display + thermal and display-touch + thermal from the unchanged
 #           board; the display DTB still equals the pinned P8-1 DTB; delta,
-#           stock channel cross-check, trip limits, 22 unsafe mutations each
+#           stock channel cross-check, trip limits, 25 unsafe mutations each
 #           (scripts/host/phase8-thermal.py); schema adds no diagnostic
 #   SCALE   the pinned qcom-vadc-common.c (ADC7 100K_PU) on the host: monotonic,
 #           25 °C at half scale, ADC-TM5 gen2 thresholds round-trip

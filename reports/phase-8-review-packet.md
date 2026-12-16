@@ -314,7 +314,7 @@ payload FIT    99532af2e461386022af97a2cf9378b7c2a029b1697c56c43f285c5f8445572b
 
 **Packaging.** Superseded by §11: `P8_VARIANT=p8-1t` selects
 `p8-1t.inputs` in `package` (under review).
-The review record then names the P8-1T digests above. No record, package
+The current review record must use the revised §10 pins. No record, package
 or device operation exists.
 
 **Review asked (if P8-1T is chosen):** read `git diff c039542 cebdcaf`.
@@ -345,18 +345,43 @@ modules, so `msm_dsi` could never probe and MSM never bound. Full evidence:
 - `config-delta-thermal.expected` adds that one line. P8-1T pins are repinned
   (Image and derived digests only; report §5).
 
-**Hardware effect to weigh.** The refgen node has no constraints, so Linux
-never writes its enable register: an enable on an already-on refgen is a
-no-op, and a disable or late cleanup never turns it off (`core.c:2058,3164–3172,3274,6819`).
-The real change is that **MSM now binds at boot**. The H1–H6 takeover risks
-in §3 go from untested-because-unreachable to live. The sixth boot is
-evidence only for the simpledrm/stage-1 path.
+### 10. Refgen lifecycle correction
 
-**Review asked:** read `git diff a6710d8 60a2584`. Rebuild with
-`PHASE8_THERMAL=1 tests/check-phase8.sh` and compare the masked Image
-`922fb67f…` and the thermal DTB `55791c77…`. Run `validate` with
-`P8_INPUTS=kernel/phase8/p8-1t.inputs`. Confirm that a plain
-`tests/check-phase8.sh` still reproduces P8-1's masked digest `56f712ec…`.
+**Pending independent re-review.** The [NO-GO](phase-8-p8-1t-independent-review.md)
+applies to the unconstrained DTB. Earlier hashes in §9 and the sixth-boot
+report are historical. Use `kernel/phase8/p8-1t.inputs` for this revision.
+
+**Verified reference behavior.** Decompiling the private effective berlna
+DTB shows the DSI controller at 0xae94000 uses the same refgen phandle as
+the enabled proxy consumer at 0x88e7000. In [Lineage lineage-24.0](https://github.com/LineageOS/android_kernel_motorola_sm7325/tree/78ec2cb07da62f0828ee33b28d98ed8a7d40d43c/drivers/regulator),
+`refgen.c:93–123,208–220` and `proxy-consumer.c:133,191,359–394` show a
+temporary enable vote released at sync_state or legacy late init. This
+is downstream reference evidence. The stock runtime release time is unknown.
+
+**Verified pinned implementation.** [Perpetua perpetua/v7.3](https://github.com/denialwm/linux-perpetua/tree/0c4e7e76fc3d54fdea38b6994f89443a24aa73b8/drivers)
+uses the same enable bit (offset 0x80, bit 0). DSI obtains refgen with
+vdda, enables both and releases them on error or power-off
+(`gpu/drm/msm/dsi/dsi_cfg.c:219–226`, `dsi_host.c:2166,2795,2845,2870`).
+An absent always-on flag grants status changes (`regulator/of_regulator.c:131–134`).
+Boot-on alone allows later disable. For this RAM diagnostic, keep one
+reference for the entire boot, including any interval without a DSI vote.
+
+- The only compiled DT change is `regulator-always-on` on refgen in both
+  thermal compositions. Registration requests enable and increments use_count
+  (`regulator/core.c:1665–1697`). DSI release leaves that reference intact,
+  and delayed cleanup skips always-on regulators (3271–3275,6816–6819).
+- The SM8250 fallback uses `regulator_enable_regmap` and masked update
+  (`regulator/qcom-refgen-regulator.c:148–161`, `regulator/helpers.c`,
+  `base/regmap/regmap.c:3278`). An already enabled rail stays on without
+  a toggle. An off rail is explicitly enabled. No global cleanup override.
+- **Assumption** is that the inherited display needs continuous refgen.
+  The hold can cost power after DSI stops. **Inaccessible** on host are
+  actual rail state, MSM binding, panel continuity and power cost. The
+  takeover risks in §3 remain.
+
+**Re-review requested.** Compare both rebuilt DTBs with the 60a2584 run,
+check the regulator paths above and run the targeted thermal and variant
+tests. The kernel Image and config are reused byte-for-byte.
 
 ## 11. Packaging P8-1T (`P8_VARIANT`), the last host prerequisite
 
@@ -376,7 +401,7 @@ evidence only for the simpledrm/stage-1 path.
   P8-1T digest, so a P8-1 record cannot authorize P8-1T.
 
 **Test:** `tests/check-phase8-package-variant.sh 20261216T003124Z-434ceb1962b2
-20261216T020458Z-60a2584eac9d-thermal`, rc 0.
+20261216T023300Z-60a2584eac9d-refgen`, rc 0.
 - The default and `p8-1` validate against `p8-1.inputs`, and `p8-1t` against
   `p8-1t.inputs`.
 - Refused: an unknown variant, `P8_INPUTS` in package mode, `P8_INPUTS`
@@ -387,12 +412,12 @@ evidence only for the simpledrm/stage-1 path.
 - No image was produced and no owner key was used.
 
 **Draft record** (outside the repository, unsigned, decision `pending`):
-`$OUT_DIR/p8-1t-review-DRAFT` carries the eleven P8-1T digests: the inputs as in
-`p8-1t.inputs`, cmdline `2e578f2c…` and the derived digests of report §5.
+`$OUT_DIR/p8-1t-refgen-review-DRAFT` carries the eleven P8-1T digests: the inputs as in
+`p8-1t.inputs`, cmdline `2e578f2c…` and the derived digests in the same pin file.
 
 **Review asked:**
 - Read `git diff bf3d85b HEAD -- scripts/host/phase8-package.sh tests/check-phase8-package-variant.sh`.
 - Run the test above.
-- Check the draft's digests against your own rebuild (§10).
+- Check the draft's digests against the revised run and validation output (§10).
 
 Then follow [the seventh-boot procedure](../docs/phase-8-p8-1t-seventh-boot.md).

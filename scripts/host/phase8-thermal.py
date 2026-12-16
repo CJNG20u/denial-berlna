@@ -9,7 +9,7 @@ DTB. Never touches a device, a payload or the 5H snapshot.
 BASE is the display (or display-touch) DTB; CANDIDATE is the same plus
 kernel/phase8/berlna-thermal.dtsi. The candidate must add exactly the four
 ADC7 thermistor channels, their ADC-TM5 monitors and four board thermal zones,
-enable the ADC-TM, and change nothing else. Every channel must equal the stock
+enable the ADC-TM, hold DSI refgen on and change nothing else. Every channel must equal the stock
 berlna channel of the same label. Trips stay at or below 45000 (passive) and
 60000 (critical), as the ADC7 table reports them (°C x 1024, so they fire
 at 43.9 and 58.6 °C; tests/phase8-thermal-scale.c). TSENS, QFPROM, GPU
@@ -25,6 +25,7 @@ import phase6d
 from phase6a import cells, require
 
 SOC = gate.SOC
+REFGEN = SOC + "regulator@88e7000"
 PMK = SOC + "spmi@c440000/pmic@0"
 VADC = PMK + "/adc@3100"
 ADCTM = PMK + "/adc-tm@3400"
@@ -62,7 +63,7 @@ NEW_NODES = CHAN_NODES | TM_NODES | ZONE_NODES
 # Properties the layer may add to existing nodes: the status of the ADC7
 # (enabled by default in pmk8350.dtsi) and of the ADC-TM (disabled there), and
 # phandles on the two PMIC blocks the new nodes reference.
-ADDED = {(VADC, "status"), (VADC, "phandle"), (ADCTM, "phandle")}
+ADDED = {(REFGEN, "regulator-always-on"), (VADC, "status"), (VADC, "phandle"), (ADCTM, "phandle")}
 CHANGED = {(ADCTM, "status")}
 
 
@@ -173,6 +174,8 @@ def check_zone(nodes, zone, tm_handle, idx):
 
 
 def check(base, cand, stock):
+    require(cand[REFGEN].get("regulator-always-on") == b"", "missing or malformed refgen hold")
+    require(cand[phase6d.DSI]["refgen-supply"] == cand[REFGEN]["phandle"], "DSI refgen supply")
     check_delta(base, cand)
     check_thermal(cand, stock)
 
@@ -180,6 +183,9 @@ def check(base, cand, stock):
 def mutations(cand):
     vh = cand[VADC]["phandle"]
     z = TZ + "/sdm-skin-thermal"
+    yield "refgen unprotected", REFGEN, "regulator-always-on", None
+    yield "refgen malformed", REFGEN, "regulator-always-on", u32(0)
+    yield "DSI wrong refgen", phase6d.DSI, "refgen-supply", vh
     yield "quiet on THM2", VADC + "/channel@144", "reg", u32(0x145)
     yield "skin not ratiometric", VADC + "/channel@146", "qcom,ratiometric", None
     yield "settle 100 us", VADC + "/channel@44", "qcom,hw-settle-time", u32(100)
@@ -235,7 +241,7 @@ def main(argv):
     base, cand, stock = (dtb(p) for p in argv)
     check(base, cand, stock)
     rejected = check_mutations(base, cand, stock)
-    print("PASS thermal delta: 4 stock ADC7 thermistor channels, 4 ADC-TM monitors, 4 zones "
+    print("PASS DSI refgen always on and thermal delta: 4 stock ADC7 thermistor channels, 4 ADC-TM monitors, 4 zones "
           "(passive <= %d, critical <= %d in the ADC7 table unit, °C x 1024; cooling on 3 cpufreq domains); "
           "TSENS, eFuse, GPU, UFS untouched; %d rejected mutations" % (PASSIVE_MAX, CRITICAL_MAX, rejected))
 

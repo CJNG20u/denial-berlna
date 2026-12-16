@@ -10,11 +10,11 @@ The trial itself is P8-1 of [the trial plan](phase-8-first-graphical-boot.md)
 
 | # | Prerequisite | State |
 |---|---|---|
-| 1 | Kernel and DTBs | **Done.** Run `20261216T020458Z-60a2584eac9d-thermal` (clean `60a2584`, rc 0). Reused, not rebuilt |
+| 1 | Kernel and DTBs | **Done.** Run `20261216T023300Z-60a2584eac9d-refgen` uses the verified 60a2584 Image and rebuilt DTBs with the refgen hold |
 | 2 | Pins | **Done.** `kernel/phase8/p8-1t.inputs`. `validate` rc 0, deterministic |
 | 3 | `package` can read the P8-1T pins | **Done (host), needs review.** `P8_VARIANT=p8-1t`. It writes to its own directory and never touches the sixth-boot P8-1 package. Tested by `tests/check-phase8-package-variant.sh` |
-| 4 | Review record | **Draft only:** `$OUT_DIR/p8-1t-review-DRAFT`, unsigned, decision `pending`, which the verifier refuses as written |
-| 5 | Independent review of packet [§9, §10 and §11](../reports/phase-8-review-packet.md) | **Open.** Not Claude Code |
+| 4 | Review record | **Draft only:** `$OUT_DIR/p8-1t-refgen-review-DRAFT`, unsigned, decision `pending`, which the verifier refuses as written |
+| 5 | Independent review of packet [§9, §10 and §11](../reports/phase-8-review-packet.md) | **Open.** Fresh independent review of the refgen hold and revised pins required |
 | 6 | Owner signature of the reviewed record | **Open.** Owner only |
 | 7 | `package` | **Open.** Possible only after 5 and 6 |
 | 8 | Owner recovery decision (RAM-only return path) and fresh read-only Android baseline | **Open.** Owner, at the time |
@@ -31,10 +31,10 @@ the repository:
 The owner signs it with a key that is **not** usable from the agent's shell:
 
 ```sh
-cp "$OUT_DIR/p8-1t-review-DRAFT" "$OUT_DIR/p8-1t-review-60a2584"   # then edit the three lines
-ssh-keygen -Y sign -f OWNER_KEY -n denial-berlna-p8-1-review "$OUT_DIR/p8-1t-review-60a2584"
+cp "$OUT_DIR/p8-1t-refgen-review-DRAFT" "$OUT_DIR/p8-1t-refgen-review"   # then edit the three lines
+ssh-keygen -Y sign -f OWNER_KEY -n denial-berlna-p8-1-review "$OUT_DIR/p8-1t-refgen-review"
 P8_VARIANT=p8-1t P8_ALLOWED_SIGNERS=/path/owner-allowed-signers \
-  scripts/host/phase8-package.sh package 20261216T020458Z-60a2584eac9d-thermal "$OUT_DIR/p8-1t-review-60a2584"
+  scripts/host/phase8-package.sh package 20261216T023300Z-60a2584eac9d-refgen "$OUT_DIR/p8-1t-refgen-review"
 ```
 
 `package` prints `SHA256SUMS`. Then recheck it independently:
@@ -46,7 +46,7 @@ cd "$OUT_DIR/UNSAFE-chainload-phase8-p8-1t" && sha256sum -c SHA256SUMS
 **Image:** `$OUT_DIR/UNSAFE-chainload-phase8-p8-1t/chainload-phase8-p8-1t-UNSAFE.img`.
 Its SHA-256 exists only once `package` has run. It is the first line of that
 `SHA256SUMS`, and the owner's approval must quote it. Its `payload.itb` must be
-`034849b3db2ebf35e7218015ede35626137d5b06c23ca158edd22400338c7bd2`.
+`f6712e5efd0fba5a913d704e7d20afc033e3176a7eac453b6914e169ee77bc65`.
 
 The FIT description and configuration name still read `berlna phase 8 P8-1`.
 Changing them would change the pinned FIT. The variant is identified by the
@@ -68,7 +68,7 @@ Terminal setup as in [first-boot-runbook.md](first-boot-runbook.md) §2:
    It must be the digest you approved. Do not retry on failure.
 4. **U-Boot identity on the logger.** The hashes must be:
    - kernel-1 `1d1b9f45a042e835ede203215ad5b6c62e4c69030c4ffc617276bd2f57bca6f9`;
-   - fdt-1 `8a69393a139121a552d99504ff6beaf5ca0522679a5861acbb75d21662ae6a78`;
+   - fdt-1 `f2e26acee3f6beb49e32963ffec46a61c17bb873bc5cceb67772be13f732a048`;
    - ramdisk-1 `490e072cda3184b7f05eb4a5b55d822be09e3269a2379bcdb749b41a7b081546`.
 
    Kernel `10a671c7…` means P8-1, the wrong image: return (§5 of the plan).
