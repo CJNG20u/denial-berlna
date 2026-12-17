@@ -17,9 +17,9 @@ mkdir "$dir/monitor"
 cp scripts/host/{monitor.py,phase9_events.py,acm-log.py} "$dir/monitor/"
 cd "$dir/monitor"
 cat >SHA256SUMS <<'PINS'
-0771664644b228821e86e8e1a57711074fa481f8fdec90fc1d61964dcd7c04c6  monitor.py
+cea79e13ad50c7b6130346d86e5d6c494f465986e1111865ea092a88b3a4d77e  monitor.py
 e0287a845fb0ad0ec304465da31d511c412a3125e34bad3e99606802cfa51708  phase9_events.py
-2954f68737f5efc038faeb33230f0402a87f2cd12b8e7dc85a47a2de0ef39268  acm-log.py
+2cd8675ab48e799b9f775d7fabd25fd2b434e02498bf877f000a7c41a1bc2d61  acm-log.py
 PINS
 sha256sum -c --quiet SHA256SUMS
 printf '%s\n' "$PWD"

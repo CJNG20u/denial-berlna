@@ -16,7 +16,7 @@ The original packaged monitor still fails isolated startup. Leave it
 archived. The separate host bundle from scripts/host/phase9-monitor-bundle.sh
 pins the original package manifest, new monitor, unchanged classifier and
 ACM logger. Its SHA256SUMS digest is
-`d9f48cec4f76af83177734462184f630c6da5e91430e4d2163d0da9891efc3d6`.
+`c26c627effcfb76eba7283404f2fd891e14f1cc4ce11a95bfcb3527699660eb8`.
 
 **RTC finding.** The private [#23 capture](phase-9-boot23.md) hash matched.
 The marker arrived 5.101 s after handoff. The two late errors arrived
@@ -35,6 +35,14 @@ or submission. The query and caller each log the failure. The C policy
 test covers this exact tuple. This explains the pair without proving
 absence of other device state changes. Both records still abort acceptance.
 
+**Verified binary check.** Applying the preserved Image extraction flags
+(`llvm-objcopy -O binary -R .note -R .note.gnu.build-id -R .comment -S`)
+to the preserved vmlinux reproduced the pinned r6 Image byte for byte.
+In `llvm-objdump -d`, ufshcd_rtc_work+0x104 and +0x10c set 4 and 15.
+In ufshcd_exec_dev_cmd, the 0x2a mask at +0x5c excludes bit 4.
+The branch at +0x64 takes the +0x250 path, which sets -1 and rejects
+opcode 4 at +0x25c/+0x260 before the composition path at +0x68.
+
 **Thermal finding.** The archived usr/lib/berlna/boot-watch switches
 from 1 s to 10 s sleeps after sample 60. The 64.13 to 74.28 s uptime
 jump agrees with the 10.149 s host gap, past the operator deadline.
@@ -48,11 +56,25 @@ deadline, thermal gap and unconfirmed return. No new acceptance of #23.
 - From the fresh private monitor directory, check the pinned manifest and
   files. Host rehearsal uses `python3 -I -B tests/test-phase9-monitor.py`
   from the repository with the staged directory as argument. It runs the
-  real logger on a pseudo-terminal with simulated USB identity. The live
+  real logger on two pseudo-terminals with simulated USB identities.
+  Before transfer use a fresh owner-only directory outside the bundle.
+  From the verified bundle the capture contract is
+  `python3 -I -B acm-log.py --phase9 --reconnect --log CAPTURE/acm.log --cmd-fifo CAPTURE/acm.cmd`.
+  Keep stdout and stderr private. Require the phase9 header and ready FIFO
+  before transfer. Stop on ambiguous ports, missing logger or monitor, or
+  competing consumers. No manual FIFO input. Require one Linux session.
+  The live
   process contract in that directory is `python3 -I -B monitor.py CAPTURE DISCONNECT`
   with a new private capture directory containing acm.log and acm.cmd FIFO
   and monotonic disconnect seconds. Replay substitutes `--replay` for the
   timestamp and never opens the FIFO. Assertions must stay enabled.
+  Require live and replay success. Reject even a partial final Linux line.
+  One exact shell prompt prefix may precede the watch header. Only the
+  observed supply notices in order before the denials may bypass the
+  35-event classifier among recognized storage messages. The RTC pair,
+  additional storage warnings even without error keywords, and any
+  observed filesystem activity abort. The kernel watch samples and filters
+  logs. Events never forwarded over ACM remain inaccessible.
 - Require explicit approval covering the exact wrapper, one attempt,
   read-only preflight and postchecks, the fixed PROBE in scripts/host/monitor.py
   and the monitored ACM return. After verified Linux shell readiness the

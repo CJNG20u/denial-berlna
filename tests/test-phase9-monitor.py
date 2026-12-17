@@ -25,7 +25,7 @@ from phase9_events import EXPECTED
 spec = importlib.util.spec_from_file_location('logger', host/'acm-log.py')
 logger = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(logger)
-logger.usb_identity = lambda device: '1d6b:0104'
+warning = 'K[    5.000000] <4> ufshcd-qcom 1d84000.ufshc: unexpected device response'
 thermal = ('BERLNA-DIAG: THERM up=1.57 qcom-battmgr-bat=27000 gpuss0-thermal=34100 '
            'gpuss1-thermal=32900 pm7325-thermal=37000 xo-thermal=31217 quiet-thermal=28066 '
            'sdm-skin-thermal=32673 chg-skin-thermal=32923 cdev=0,0,0,0,0')
@@ -39,17 +39,38 @@ cmd = [sys.executable, '-I', '-B', 'monitor.py']
 
 
 def lifecycle(root, mode):
+    root = root/mode
+    root.mkdir()
     log = root/'acm.log'
-    log.write_text(f'[{logger.stamp()}] Starting kernel ...\n')
+    boot, first = pty.openpty()
     master, slave = pty.openpty()
-    thread = threading.Thread(target=logger.run, daemon=True,
-                              args=(os.ttyname(slave), log, 5, False, False, root/'acm.cmd'))
+    ports = [os.ttyname(first), os.ttyname(slave)]
+    logger.usb_identity = dict(zip(ports, ('18d1:4ee0', '1d6b:0104'))).__getitem__
+    logger.candidates = lambda: ports[:1]
+    status = []
+
+    def capture():
+        status.append(logger.main(['--phase9', '--reconnect', '--log', str(log),
+                                   '--cmd-fifo', str(root/'acm.cmd')]))
+
+    def wait_for(text):
+        for _ in range(200):
+            if log.exists() and text in log.read_text():
+                return
+            time.sleep(.01)
+        raise AssertionError(text)
+
+    thread = threading.Thread(target=capture, daemon=True)
     thread.start()
-    for _ in range(100):
-        if 'usb=1d6b:0104' in log.read_text():
-            break
-        time.sleep(.01)
-    with subprocess.Popen(cmd + [str(root), str(time.monotonic())], cwd=bundle,
+    wait_for('usb=18d1:4ee0')
+    baseline = time.monotonic()
+    os.write(boot, b'Starting kernel ...\n')
+    wait_for('Starting kernel ...')
+    ports.pop(0)
+    os.close(boot)
+    os.close(first)
+    wait_for('usb=1d6b:0104')
+    with subprocess.Popen(cmd + [str(root), str(baseline)], cwd=bundle,
                           stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True) as proc:
         try:
             assert proc.stdout.readline().strip() == 'armed'
@@ -66,22 +87,30 @@ def lifecycle(root, mode):
                  thermal, 'BERLNA-DIAG: SHELL-READY ttyGS0 (USB ACM)',
                  'BERLNA-DIAG: DIAG-SUMMARY errors=0 (fixture)')
             receive(monitor.PROBE)
-            emit('P9BAT Charging', mapping, 'P9END', '=== BERLNA kernel watch (since boot) ===')
+            emit(monitor.PROBE, 'P9BAT Charging', mapping, 'P9END',
+                 '~ # === BERLNA kernel watch (since boot) ===')
+            emit(*['K[    0.502778] '+msg for msg in monitor.SUPPLIES])
             if mode == 'refusal':
                 emit('BERLNA-DIAG: P9-REFUSED stage=readiness')
             elif mode != 'stale':
                 emit(*['K[    0.990000] '+msg for msg in EXPECTED], monitor.MARKER)
             receive(monitor.RETURN)
             emit(monitor.RETURN, *([rtc] if mode == 'late' else []))
+            if mode == 'truncated':
+                os.write(master, rtc.encode())
+            elif mode == 'warning':
+                emit(warning)
             time.sleep(.12)
         finally:
             os.close(master)
             os.close(slave)
         thread.join(2)
+        assert status == [0], status
         result = proc.communicate(timeout=6)[0]
         assert proc.returncode == int(mode != 'good'), result
         expected = {'good': 'console return', 'late': 'storage abort',
-                    'refusal': 'invalid evidence', 'stale': 'thermal gap'}
+                    'refusal': 'invalid evidence', 'stale': 'thermal gap',
+                    'warning': 'storage abort', 'truncated': 'abort signal'}
         assert expected[mode] in result, result
     return log.read_text()
 
@@ -117,13 +146,23 @@ with tempfile.TemporaryDirectory() as tmp:
                      ('15989735424', '1'), ('P9END', 'P9END incomplete'),
                      ('# device disappeared', '# lost')]:
         assert old in good
-        replay(root, good.replace(old, new, 1))
+        replay(root, good.replace(old, new))
     line = next(line for line in good.splitlines() if thermal in line)
     replay(root, good.replace(line, line+'\n'+line.replace('1.57', '11.72')))
     replay(root, good.replace(line, line+'\n'+line))
     replay(root, good+'unexpected\n')
-    for mode in ('late', 'refusal', 'stale'):
+    replay(root, good.replace('# phase9 single Linux session\n', ''))
+    replay(root, good.replace('~ # ===', '==='), True)
+    for mode in ('late', 'refusal', 'stale', 'warning', 'truncated'):
         replay(root, lifecycle(root, mode))
+    for extra in (warning, 'K[    1.000000] <6> F2FS-fs mounted',
+                  'K[    1.000000] <6> scsi host0: unexpected response',
+                  'K[    1.000000] '+monitor.SUPPLIES[0]):
+        replay(root, good.replace(monitor.MARKER, extra))
+        replay(root, good.replace(line, line+'\n'+line.replace(thermal, extra)))
+        end = next(row for row in good.splitlines() if row.endswith(monitor.RETURN))
+        replay(root, good.replace(end, end+'\n'+end.split('] ')[0]+'] '+extra))
+    os.mkfifo(root/'acm.cmd')
     assert subprocess.run(cmd+[str(root), str(time.monotonic()-21)], cwd=bundle,
                           capture_output=True, timeout=2).returncode != 0
     print('PASS isolated production monitor, ACM logger, PTY return, replay and refusals')

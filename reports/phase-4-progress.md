@@ -1597,3 +1597,19 @@ production image fit, actual Denial desktop recovery or laptop-free boot.
 **Inaccessible** — physical acceptance and write-target validation.
 Independent delta review and fresh owner approval are pending. No device
 interaction. Full recovery and persistent operations remain NO-GO.
+
+### Phase 9 · focused independent review of b81da39
+
+**Verified** — independent Codex reviewer returned NO-GO on
+`b81da399c4d8ddd5f132bb7a1dac44d0e3b4c394` against 9958ff8. Three high
+findings reproduced in PTY tests. An unterminated RTC error disappeared
+at disconnect, a severity-4 UFS warning slipped through keyword checks,
+and the #22 prompt prefix prevented watch detection. The reviewer verified
+pre-submission RTC refusal, staged lifecycle, policy test, archived Image,
+probe and #23 rejection. Rescue review was static. No device operations.
+
+**Correction** — added one-session capture with explicit loss reporting,
+a stricter storage check and prompt handling. Tests now simulate both
+USB sessions. The initial disconnect mutation hit only the bootloader
+disconnect and was corrected to include Linux. Updated [operation pins
+and rehearsal](phase-9-boot24-operation.md). Remote CI has not run.

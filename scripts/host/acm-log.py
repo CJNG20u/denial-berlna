@@ -3,8 +3,8 @@
 
 The first-boot image exposes exactly one interface: a USB CDC ACM serial port.
 This tool reads it, prefixes every line with a timestamp, and writes the result
-to a private log file outside the repository. It is host-only: it never runs a
-device command and never writes to the phone.
+to a private log file outside the repository. It opens the port read-only by
+default. FIFO and stdin modes transmit commands to the selected console.
 
 The gadget re-enumerates when U-Boot hands over to Linux, and the kernel may
 create a different ttyACM number. Use --reconnect to keep following whichever
@@ -108,7 +108,7 @@ def stamp() -> str:
 
 
 def run(device: str | None, log: Path, idle_timeout: float, reconnect: bool,
-        forward_stdin: bool = False, cmd_fifo: Path | None = None) -> int:
+        forward_stdin: bool = False, cmd_fifo: Path | None = None, phase9: bool = False) -> int:
     log.parent.mkdir(parents=True, exist_ok=True)
     buffer = b""
     input_buffer = b""
@@ -129,6 +129,8 @@ def run(device: str | None, log: Path, idle_timeout: float, reconnect: bool,
         raw[6][termios.VTIME] = 0
         termios.tcsetattr(stdin_fd, termios.TCSANOW, raw)
     with log.open("a", buffering=1) as out:
+        if phase9:
+            out.write("# phase9 single Linux session\n")
         out.write(f"# acm-log start {stamp()} device={device or 'auto'}\n")
         fd = None
         try:
@@ -143,6 +145,9 @@ def run(device: str | None, log: Path, idle_timeout: float, reconnect: bool,
                                 return 1
                             time.sleep(0.25)
                             continue
+                        if phase9 and len(found) != 1:
+                            out.write("# ambiguous ACM devices\n")
+                            return 1
                         target = found[-1]
                     try:
                         fd = open_port(target, writable=writable)
@@ -152,11 +157,15 @@ def run(device: str | None, log: Path, idle_timeout: float, reconnect: bool,
                             return 1
                         time.sleep(0.5)
                         continue
-                    out.write(f"# opened {target} usb={usb_identity(target)} {stamp()}\n")
+                    identity = usb_identity(target)
+                    out.write(f"# opened {target} usb={identity} {stamp()}\n")
+                    if phase9 and identity not in ("18d1:4ee0", "1d6b:0104"):
+                        return 1
                     last = time.monotonic()
 
                 watch = [fd] + ([stdin_fd] if stdin_fd is not None else [])
-                watch += [fifo_fd] if fifo_fd is not None else []
+                if fifo_fd is not None and (not phase9 or identity == "1d6b:0104"):
+                    watch.append(fifo_fd)
                 ready, _, _ = select.select(watch, [], [], 0.5)
                 if fifo_fd is not None and fifo_fd in ready:
                     try:
@@ -209,8 +218,13 @@ def run(device: str | None, log: Path, idle_timeout: float, reconnect: bool,
                 if not chunk:
                     os.close(fd)
                     fd = None
+                    if phase9:
+                        # Never join fragments across the bootloader/Linux boundary.
+                        if buffer and identity == "1d6b:0104":
+                            out.write(f"[{stamp()}] # incomplete ACM record\n")
+                        buffer = b""
                     out.write(f"# device disappeared {stamp()}\n")
-                    if not reconnect:
+                    if not reconnect or (phase9 and identity == "1d6b:0104"):
                         return 0
                     last = time.monotonic()
                     continue
@@ -236,6 +250,8 @@ def main(argv=None) -> int:
     parser.add_argument("--device")
     parser.add_argument("--log", type=Path, required=False)
     parser.add_argument("--idle-timeout", type=float, default=900.0)
+    parser.add_argument("--phase9", action="store_true",
+                        help="one Linux session, reject ambiguous ports and flag truncated records")
     parser.add_argument("--reconnect", action="store_true")
     parser.add_argument("--forward-stdin", action="store_true",
                         help="forward typed input to the port (logged as >>> lines)")
@@ -260,8 +276,11 @@ def main(argv=None) -> int:
         if Path(private).resolve().is_relative_to(Path.cwd().resolve()):
             print("refusing to write the log inside the working tree", file=sys.stderr)
             return 2
+    if args.phase9 and (args.forward_stdin or not args.cmd_fifo or not args.reconnect
+                        or args.device or args.log.exists() or args.cmd_fifo.exists()):
+        parser.error("phase9 requires fresh log and FIFO, auto discovery, reconnect and no stdin")
     return run(args.device, args.log, args.idle_timeout, args.reconnect,
-               args.forward_stdin, args.cmd_fifo)
+               args.forward_stdin, args.cmd_fifo, args.phase9)
 
 
 if __name__ == "__main__":

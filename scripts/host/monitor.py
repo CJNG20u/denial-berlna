@@ -12,7 +12,7 @@ from pathlib import Path
 if not sys.flags.isolated or not __debug__:
     sys.exit("requires isolated Python with assertions enabled")
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from phase9_events import DiscoveryEvents
+from phase9_events import DiscoveryEvents, STORAGE
 
 # Fixed read-only sysfs probe. Only userdata has entry 27 in the pinned layout.
 # Keep the actual PARTUUID in the private ACM log, never in monitor output.
@@ -25,9 +25,15 @@ PROBE = (
 RETURN = 'reboot -f'
 MARKER = ('BERLNA-DIAG: P9-INVENTORY 6 LUNs 77 partitions RO dual-GPT match '
           'userdata_offset=15989735424')
+# The r6 watch forwards these two supply notices before the 35 denials.
+# Other captured storage messages must consume an exact classifier entry.
+SUPPLIES = tuple(
+    '<6> ufshcd-qcom 1d84000.ufshc: ufshcd_populate_vreg: Unable to find '
+    + name + '-supply regulator, assuming enabled' for name in ('vdd-hba', 'vccq2'))
+MEDIA = re.compile(r'\b(?:1d84000|sd|block|mount\w*|ext[234]|f2fs|btrfs|xfs|jbd2|vfat)\b', re.I)
 FAULT = re.compile(r'WARNING:|BERLNA-KWATCH gap|I/O error|SMMU.*fault|unhandled context|'
                    r'Kernel panic|BUG:|Oops:|START_STOP failed|EXT4-fs|# cmd NOT sent|'
-                   r'DIAG-SUMMARY errors=[1-9]|BERLNA-DIAG: ERROR|\ufffd', re.I)
+                   r'# incomplete ACM record|DIAG-SUMMARY errors=[1-9]|BERLNA-DIAG: ERROR|\ufffd', re.I)
 
 
 def mapping(line):
@@ -54,6 +60,7 @@ class Monitor:
     def __init__(self):
         self.events = DiscoveryEvents()
         self.errors = set()
+        self.supplies = 0
         self.handoff = self.ready = self.temp = self.up = self.stamp = None
         self.start = self.shell_stamp = self.last = None
         self.console = self.kernel = self.summary = self.watch = False
@@ -99,12 +106,23 @@ class Monitor:
             raise SystemExit('console lost, verify return')
         if FAULT.search(line):
             self.errors.add('abort signal')
-        try:
-            self.events.feed(line)
-        except ValueError:
-            self.errors.add('storage abort')
+        if 'K[' in line:
+            record = re.fullmatch(r'\[[^]]+\] (?:~ # )?K\[ *[0-9]+\.[0-9]{6}\] (<[0-7]> .+)', line)
+            before = self.events.count
+            try:
+                if not record or not self.watch:
+                    raise ValueError
+                message = record[1]
+                self.events.feed(line)
+                if self.events.count == before and (STORAGE.search(message) or MEDIA.search(message)):
+                    if before or self.supplies >= len(SUPPLIES) or message != SUPPLIES[self.supplies]:
+                        raise ValueError
+                    self.supplies += 1
+            except ValueError:
+                self.errors.add('storage abort')
         try:
             prefix, body = line.split('] ', 1)
+            body = body.removeprefix('~ # ')
             stamp = datetime.fromisoformat(prefix[1:]).timestamp()
             if self.last is not None and stamp < self.last:
                 self.errors.add('clock regression')
@@ -121,6 +139,8 @@ class Monitor:
             if body.startswith('BERLNA-DIAG: DIAG-SUMMARY errors=0 '):
                 self.summary = True
             if body == '=== BERLNA kernel watch (since boot) ===':
+                if self.watch:
+                    raise ValueError
                 self.watch = True
             if body == 'BERLNA-DIAG: SHELL-READY ttyGS0 (USB ACM)' and self.kernel:
                 if self.ready is not None:
@@ -138,6 +158,9 @@ class Monitor:
                         self.errors.add('early return')
                 else:
                     raise ValueError
+            if body.startswith(('P9BAT', 'P9END', 'P9MAP')) and not (
+                    body.startswith(('P9BAT ', 'P9MAP ')) or body == 'P9END'):
+                raise ValueError
             if body.startswith('P9BAT '):
                 if not self.probe or self.battery or body[6:] not in ('Full', 'Charging', 'Not charging'):
                     raise ValueError
@@ -187,6 +210,10 @@ def run(root, baseline, replay=False):
     while True:
         raw = (root/'acm.log').read_text(errors='replace')
         log = raw[:raw.rfind('\n')+1]
+        if not log.startswith('# phase9 single Linux session\n'):
+            if not replay:
+                sys.exit('missing phase9 logger')
+            state.errors.add('missing phase9 logger')
         if not log.startswith(previous):
             sys.exit('capture changed')
         now = time.monotonic()
@@ -194,10 +221,11 @@ def run(root, baseline, replay=False):
             if line.startswith('# device disappeared') and state.console:
                 if not state.confirm or not (returning or replay):
                     state.errors.add('unconfirmed return')
-                if replay and (raw != log or not log.endswith(line+'\n')):
+                if raw != log or not log.endswith(line+'\n') or log.count(line+'\n') != 1:
                     state.errors.add('trailing capture')
                 disconnected = datetime.fromisoformat(line.split()[-1]).timestamp()
-                if disconnected-state.start > 60 or (returning and now >= until):
+                if (disconnected-state.start > 60 or state.last is None or
+                        disconnected < state.last or (returning and now >= until)):
                     state.errors.add('deadline')
                 if state.stamp is None or not 0 <= disconnected-state.stamp <= 3:
                     state.errors.add('thermal gap')
