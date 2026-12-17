@@ -39,7 +39,7 @@ for first in (entry.replace(b'37000',b'ERR'),entry.replace(b'gpuss1-thermal=3700
 master,slave = os.openpty()
 try:
     tty.setraw(slave)
-    state = Guard(time.monotonic(),10)
+    state = Guard(time.monotonic()-1.25,10)
     os.write(master,entry+row()+row(up=13)+b'unexpected\n')
     refused(state.receive,slave)
     assert state.failed and state.rows == 3
@@ -56,6 +56,30 @@ state.feed(entry,2)
 for i in range(1,91):
     state.feed(row(up=11+i),2+i)
 state.feed(limit,92)
-assert state.complete and not state.failed
+assert state.limit_seen and not state.failed
 refused(state.feed,limit,92)
 print('PASS bounded session limit and early/duplicate refusal')
+refused(Guard(1,10).feed,entry,4.01)
+for zone,bound in [('gpuss0-thermal',55000),('qcom-battmgr-bat',40000),('xo-thermal',40961)]:
+    state = Guard(1,10)
+    state.feed(entry,2)
+    refused(state.feed,row().replace((zone+'=37000').encode(),f'{zone}={bound}'.encode()),3)
+state = Guard(1,10)
+state.feed(entry,2)
+for i in (1,2,3):
+    sample = row(up=11+i).replace(b'gpuss1-thermal=37000',f'gpuss1-thermal={37000+i}'.encode())
+    if i < 3:
+        state.feed(sample,2+i)
+    else:
+        refused(state.feed,sample,2+i)
+print('PASS discovery thermal ceilings, initial freshness and rising GPU refusal')
+# Both adjacent intervals are valid. A backlog must latch failure before
+# a later burst can catch up, in either direction.
+for interval in (0.5,1.5):
+    state = Guard(1,10)
+    state.feed(entry,2)
+    for i in range(1,5):
+        state.feed(row(up=11+i),2+i*interval)
+    refused(state.feed,row(up=16),2+5*interval)
+    refused(state.feed,row(up=17),8)
+print('PASS cumulative clock skew refusal in both directions')

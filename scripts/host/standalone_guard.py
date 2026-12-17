@@ -12,17 +12,20 @@ ZONES = BOARD | GPU | {'pm7325-thermal', 'qcom-battmgr-bat'}
 
 class Guard:
     """A failed or incomplete stream never certifies shutdown or USB return."""
-    def __init__(self, handoff, uptime):
-        if not math.isfinite(handoff) or not math.isfinite(uptime) or uptime <= 0:
+    def __init__(self, last_sample, uptime):
+        # Anchor to the last validated pre-handoff THERM pair. The handoff
+        # marker alone carries no device clock and must not reset freshness.
+        if not math.isfinite(last_sample) or not math.isfinite(uptime) or uptime <= 0:
             raise ValueError('handoff')
-        self.start = self.last = handoff
-        self.up = uptime
-        self.deadline = handoff+10
+        self.start = self.last = last_sample
+        self.origin = self.up = uptime
+        self.deadline = last_sample+3
+        self.gpu = []
         self.rows = 0
-        self.failed = self.complete = False
+        self.failed = self.limit_seen = False
 
     def check(self, now):
-        if self.failed or self.complete or not self.last <= now <= min(self.deadline, self.start+100):
+        if self.failed or self.limit_seen or not self.last <= now <= min(self.deadline, self.start+100):
             self.failed = True
             raise ValueError('telemetry deadline')
 
@@ -36,7 +39,7 @@ class Guard:
             if (self.rows < 31 or not 89 <= self.up-self.entry_up <= 93 or
                     not 88 <= now-self.entry_time <= 95):
                 raise ValueError('unexpected trial limit')
-            self.complete, self.failed = True, False
+            self.limit_seen, self.failed = True, False
             return
         phase = 'running' if self.rows else 'entry'
         pattern = r'P10 GUARD '+phase+r' ([0-9]+\.[0-9]{2})((?: [a-z0-9-]+=[1-9][0-9]{4}){8})'
@@ -44,15 +47,20 @@ class Guard:
         if not row:
             raise ValueError('unexpected record')
         up = float(row[1])
-        if not 0 < up-self.up <= (3 if self.rows else 10):
+        if not 0 < up-self.up <= 3:
             raise ValueError('stale device clock')
+        if abs((now-self.start)-(up-self.origin)) > 2:
+            raise ValueError('cumulative clock divergence')
         temps = {k:int(v) for k,v in (item.split('=') for item in row[2].split())}
         if (temps.keys() != ZONES or temps['pm7325-thermal'] != 37000 or
-                not 10000 <= temps['qcom-battmgr-bat'] <= (43999 if self.rows else 40000) or
-                any(not 10240 <= temps[k] <= (44999 if self.rows else 40960) for k in BOARD) or
-                any(not 10000 <= temps[k] <= (79999 if self.rows else 55000) for k in GPU)):
+                not 10000 <= temps['qcom-battmgr-bat'] < 40000 or
+                any(not 10240 <= temps[k] <= 40960 for k in BOARD) or
+                any(not 10000 <= temps[k] < 55000 for k in GPU)):
             raise ValueError('unsafe or missing zone')
         self.last, self.up, self.deadline = now, up, now+3
+        self.gpu.append(tuple(temps[k] for k in sorted(GPU)))
+        if len(self.gpu) >= 4 and any(a < b < c < d for a,b,c,d in zip(*self.gpu[-4:])):
+            raise ValueError('rising GPU temperature')
         if not self.rows:
             self.entry_up, self.entry_time = up, now
         self.rows += 1
@@ -75,7 +83,7 @@ class Guard:
                     end = buf.index(10)+1
                     self.feed(bytes(buf[:end]),time.monotonic())
                     del buf[:end]
-                if self.complete:
+                if self.limit_seen:
                     if buf:
                         self.failed = True
                         raise ValueError('trailing data')

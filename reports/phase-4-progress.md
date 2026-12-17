@@ -1817,3 +1817,17 @@ fixing a test source path. tests/test-standalone-guard.py passed synthetic
 post-handoff PTY and timing cases. This receiver covers guard output only.
 No integrated boot monitor, production USB qualification, approved
 wrapper, physical boot, write or CI run.
+
+**Independent Codex review of 5c786f1 vs 320615a** — host rehearsal
+passed, physical qualification NO-GO. Stream, guard, ARM64 tools and
+private R3c replay passed. Static QEMU review supports recovery of the
+damaged root with intact outer filesystem and selector. The reviewer
+demonstrated 22.5 s cumulative skew and identified gaps during systemd
+handoff and shutdown. The host receiver now requires a last trusted THERM
+clock pair, 3 s freshness including entry, at most 2 s cumulative skew,
+the #24 thermal limits and rising GPU abort. A batched PTY fixture tripped
+the new check until supplied its simulated time anchor. The timing and
+fault regression suite then passed. The guard limit is only a marker.
+Systemd transition supervision and independent return evidence are still
+missing. A 90 s guest fixture exceeds §9's 55 s return target on its own.
+No physical request, no CI.
