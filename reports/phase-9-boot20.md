@@ -59,3 +59,39 @@ The offline escape kit and 39 backup files passed verification.
 and abort limits. No Android wrapper produced. Require a fresh signed
 record, wrapper verification and explicit owner approval before another
 physical trial. All permanent writes remain unauthorized.
+
+## Independent review for boot #21
+
+**Verified** — independent read-only review of
+`4c590f05c81d068fa7a0a46b6701999ea34129c9` gave conditional GO for host
+packaging and one temporary RAM-only trial on berlna. The reviewer
+checked all eleven inputs, embedded FIT hashes, geometry, decompression,
+the two changed archive entries, inspector checks and fixture changes.
+The reviewer replayed the 35-event sequence and verified the retained
+[monitor and classifier](phase-9-boot19.md#independent-disposition-for-boot-20).
+The existing QEMU evidence was used without rebuilding.
+
+**Verified offline** — in a separate test the unchanged monitor read
+the boot #20 capture prefix with synthetic r4 markers and a regular
+temporary file for command output. Four refusal forms triggered storage
+abort and a complete synthetic inventory triggered immediate return.
+The shell syntax and review-record tests passed. The r4 packager pins
+record `777e533452d6d70f308b1d26fe9ab49a2fd67f1343d39f7a60a3e6bfaf4601bb`
+and FIT `e4e5d76273450b6bc3d6a5cdb5b5d10491c5555902c8d203733947a3da247191`.
+
+**Conditions** — fresh owner signature, v3 wrapper and unpack checks,
+recovery readiness and explicit device approval including read-only GPT
+inspection and return. Retain boot #20 limits and exact monitor, including
+exclusive control, pre-Linux timeout, 60-second Linux limit, all eight
+zones, battery checks and immediate return on result or abort. Verify
+Android recovery and check late ACM records. Retrieve refusal details
+from the private capture. A LUN letter denotes Linux enumeration order
+and cannot establish a write target. No permanent disposition.
+
+**Verified after signing** — the owner signature and eleven exact digests
+passed before packaging and again on the saved copy. The v3 checker,
+unpacked kernel and FIT comparisons, boot #17 prefix, package manifest,
+monitor hashes and offline RAM escape checks including 39 backup files
+passed. Boot #21 RAM diagnostic image is 29,609,984 bytes with SHA-256
+`505887fa43b42a4b43d743b5462f61cd2197e9df26faacdbe1f154e243c1be97`.
+Physical authorization pending. Writable emergency recovery unverified.

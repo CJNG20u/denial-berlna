@@ -1368,3 +1368,12 @@ and eleven inputs verified. No device access or CI run for this checkpoint.
 The inspector refused before inventory. Android returned on slot A
 with matching vbmeta. New offline r4 FIT passed GPT fault, virtual UFS
 and missing-storage tests. No CI run. Physical GPT validation pending.
+
+**Verified** — [r4 independent review](phase-9-boot20.md#independent-review-for-boot-21)
+at `4c590f0` gave conditional GO for packaging and one bounded RAM trial.
+Five offline monitor cases passed. No CI run or phone access during review.
+Owner signature and physical consent are separate gates.
+
+**Verified** — signed r4 package for boot #21 passed eleven-pin, v3
+unpack, saved checksum, monitor and offline RAM recovery checks. No
+physical operation during packaging. Awaiting explicit trial approval.

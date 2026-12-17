@@ -1,14 +1,14 @@
 #!/usr/bin/env bash
-# Reviewed discovery r3 only. Never builds an installation image.
+# Reviewed discovery r4 only. Never builds an installation image.
 source "$(dirname "$0")/../lib.sh"
 source "$REPO_ROOT/scripts/mkbootimg-toolchain.sh"
 assert_no_device_ops
 umask 077
 cd "$REPO_ROOT"
 check_bootimg_tools
-fit=$(realpath -e "${1:?private r3 FIT directory}")
-review="$OUT_DIR/p9-discovery-r3-review"
-pkg="$OUT_DIR/UNSAFE-chainload-phase9-discovery-r3"
+fit=$(realpath -e "${1:?private r4 FIT directory}")
+review="$OUT_DIR/p9-discovery-r4-review"
+pkg="$OUT_DIR/UNSAFE-chainload-phase9-discovery-r4"
 [[ ! -e $pkg && ! -L $pkg ]] || die "package already exists"
 tmp=$(mktemp -d "$OUT_DIR/p9-package.XXXXXXXX")
 trap 'rm -rf "$tmp"' EXIT
@@ -16,8 +16,8 @@ mkdir "$tmp/out"
 cp "$review/REVIEW-RECORD" "$tmp/out/"
 record=$tmp/out/REVIEW-RECORD
 # Bind the signer, reviewed commit and scope as well as the eleven pins.
-echo "94943b15a22f32cc3cdb8815c6d7bc2137487c5ac0ad8618620aeee5796bb5a6  $record" | sha256sum -c --quiet -
-pins=$REPO_ROOT/kernel/phase9/discovery-r3.sha256
+echo "777e533452d6d70f308b1d26fe9ab49a2fd67f1343d39f7a60a3e6bfaf4601bb  $record" | sha256sum -c --quiet -
+pins=$REPO_ROOT/kernel/phase9/discovery-r4.sha256
 (cd "$fit" && sha256sum -c --quiet "$pins")
 mapfile -t expect < <(awk '{print $2 "=" $1}' "$pins")
 while read -r key path hash; do
@@ -30,13 +30,13 @@ while read -r key path hash; do
 done <kernel/phase8/p8-g2.inputs
 [[ ${#expect[@]} == 11 ]] || die "expected eleven pins"
 cp "$fit/payload.itb" "$tmp/out/"
-echo "8dc2e25c334e1edd32826f9f47001624bf08099a8804b2b5b6184187b257f752  $tmp/out/payload.itb" | sha256sum -c --quiet -
+echo "e4e5d76273450b6bc3d6a5cdb5b5d10491c5555902c8d203733947a3da247191  $tmp/out/payload.itb" | sha256sum -c --quiet -
 echo "0f403ed2de8b83d6adf1be7326aaf87013fa856df230abe8feba242ff9ae2620  $tmp/uboot" | sha256sum -c --quiet -
 [[ -f $review/REVIEW-RECORD.sig ]] || die "missing owner signature"
 cp "$review/REVIEW-RECORD.sig" "$record.sig"
 python3 -I -B scripts/host/review-record.py "$record" --repo "$REPO_ROOT" \
     --allowed-signers "$HOME/.ssh/denial-allowed-signers" "${expect[@]}"
-img=chainload-phase9-discovery-r3-UNSAFE.img
+img=chainload-phase9-discovery-r4-UNSAFE.img
 baseline="$OUT_DIR/milestone-boot17/package/chainload-phase8-p8-g2-UNSAFE.img"
 echo "cfaf1cfd281dff0d36fa7af5dc9a89a271e53ac9d4c3c4edc12c7f852861e718  $baseline" | sha256sum -c --quiet -
 [[ $(stat -c %s "$tmp/out/payload.itb") == 28683921 ]] || die "FIT length differs from boot 17"
