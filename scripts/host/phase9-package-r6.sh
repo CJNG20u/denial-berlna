@@ -57,6 +57,7 @@ python3 -I -B scripts/host/phase9-review-pins.py \
 	--source-path tests/phase4-regressions.py \
 	--source-path reports/phase-9-r6-independent-review.md \
 	--source-path reports/phase-9-r6-review-packet.md \
+	--source-path reports/phase-9-r6-package-review-packet.md \
 	--source-path scripts/README.md
 
 source_commit=$(awk '$1 == "source" { print $2 }' "$gate_pins")
