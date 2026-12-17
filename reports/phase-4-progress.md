@@ -1887,3 +1887,50 @@ and both GPTs matched the baseline. `tests/qualification-window.c`,
 SHA-256 `dc870641b03eb81cf8167961fa3c483e21ef1b6c452ae3d2ca23aad07130b3a7`.
 No platform controller activation, physical operation, new package or
 recovery-authority claim; §7 remains closed.
+
+**Host-only physical confinement candidate** — Compiled the physical
+SM7325 platform UFS driver with the one-shot window enabled only through
+existing `qualification-window.h`/`ufs-bound.h` code, leaving activation
+disabled: no sysfs/debugfs/module-parameter/command-line/exported arming
+path exists, the window is initialized disarmed, and the thermal witness
+stays zero. The candidate makes only the platform UFS LUN 4 disk writable
+at the SCSI disk layer; every write still hits the default-deny driver
+filter before DMA, with reset/error/host-reset/suspend/resume/shutdown/
+remove revocation and exact CDB/partition/UUID/payload checks. Build
+`scripts/host/phase9-physical-confinement.sh` using the first 4 KiB block
+of the verified private store (payload SHA-256
+`cff7b666e0e02ef7a4af655a98fad11ba25ff956736d1b429f4bbef9099b9c00`)
+produced `p9-physical.BhidGcsV`:
+`UNREVIEWED-Image` SHA-256
+`e96c16f716a46bba8e41089bfc3d8aa5af5a0cdd333ed6ce9174196368d2eae7`,
+`ufshcd.o` `08c562fa...`, `sd.o` `74555ac8...`; config unchanged from
+`p9-discovery`. Object inspection confirms `berlna_physical_window`,
+`berlna_physical_revoke`, `qualification_request` and linked SHA-256
+symbols are present. No image was packaged, signed, booted or approved.
+
+**Software confinement assessment** — Under the assumed trusted single
+initramfs and with BSG/RPMB/SG/PCI/UFS-crypto excluded by compile-time
+assertions, every sector write must traverse `ufshcd_queuecommand` and
+match the exact userdata partition/UUID and one-shot 4 KiB FUA CDB;
+discard, write-zeroes, write-same, raw-parent and management WRITE_ATTR
+commands are denied. This is not a hardware security boundary: LUN 4
+still contains `super`; firmware/controller background operations,
+memory corruption, a filter regression, or malicious root unloading a
+module/patching kernel memory can bypass it. There is no verified
+hardware range isolation.
+
+**Emergency recovery assessment** — Existing private artifacts give an
+independent non-persistent Denial RAM startup path (`standalone-fit`
+escape FIT plus pinned root) that can run with missing store or damaged
+`boot_a` while ABL/USB works, but it keeps UFS disabled and cannot repair
+the store. Persistent repair still requires a reviewed multi-request
+write policy; the current physical candidate deliberately authorizes
+only one 4 KiB request. The official Motorola 17-12 package is a complete
+internal restore set for 17-12, but its `flashfile.xml` and
+`servicefile.xml` both flash `gpt.bin` and `bootloader.img` (one-way
+rollback 34→37, new bootloader, no blankflash, no userdata image), so it
+is not a low-risk independent repair path; the private archive covers all
+three standalone targets but omits active auxiliary partitions
+`apdp/connsec/limits/limits-cdsp/misc/pad4/qmcs/ssd/tzsc/metadata` and
+whole-disk images, which the standalone design leaves untouched. No
+physical recovery was run.
