@@ -1507,3 +1507,4 @@ for combined diagnostic masks/conflicts. See
 [`phase-9-r6-independent-review.md`](phase-9-r6-independent-review.md).
 The exact boot #22 predicate remains inaccessible because r5 did not print it.
 No r6 device access, signing, packaging, or boot is authorized.
+Commit `17d3683` used `[skip ci]`; `gh run list` returned no hosted run.
