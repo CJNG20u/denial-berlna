@@ -1756,3 +1756,6 @@ across all six virtual disks. This is a process interruption at one defined
 point, not a physical UFS power-loss test. No new kernel or image build.
 tests/test-standalone-fastboot.py passed using synthetic command responses.
 [Operation R3](standalone-r3.md) remains pending. No device access or CI run.
+
+**Independent Codex review at b84510a** — [R3](standalone-r3.md) ready
+for owner approval only. No RAM boot or permanent write cleared.
