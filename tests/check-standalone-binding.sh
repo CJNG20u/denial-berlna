@@ -110,6 +110,7 @@ with open(sys.argv[1],'rb') as src, open('4','r+b') as dst:
             pos+=count
 COPY
     cp "$fit/root.pin" init/
+    cpio -i --quiet --to-stdout usr/lib/berlna/rootfs-step <"$fit/archive.cpio" >init/root-store
     install -m755 "$REPO_ROOT/tests/standalone-durable-init" init/init
     aarch64-linux-gnu-gcc -static -Wall -Werror -Os -s "$REPO_ROOT/tests/standalone-deny.c" -o init/deny
     (cd init && find . | cpio -o --quiet -H newc) >fixture
@@ -132,16 +133,47 @@ for lun in range(6):
 CHECK
     }
     protected >baseline
-    for mode in 1 0; do
-        if [[ $mode == 1 ]]; then kernel=$bound/obj/arch/arm64/boot/Image; expect='LEASE CLOSED'
-        else kernel=$base/Image; expect='DURABLE HOME'; fi
+    for stage in cut refuse recover readback; do
+        mode=0
+        extra=
+        kernel=$base/Image
+        case $stage in
+            cut|recover) mode=1; kernel=$bound/obj/arch/arm64/boot/Image; expect='LEASE CLOSED'
+                if [[ $stage == cut ]]; then extra=crash.stage=1; fi ;;
+            refuse) extra=crash.check=1; expect='INCOMPLETE REFUSED' ;;
+            readback) expect='DURABLE HOME' ;;
+        esac
         args=()
         for i in {0..5}; do
             args+=(-drive "file=$i,format=raw,if=none,id=d$i" -device "ufs-lu,drive=d$i,bus=ufs0,lun=$i")
         done
-        timeout -k 3 160 qemu-system-aarch64 -M virt -cpu max -smp 4 -m 2048 -nic none -nographic -no-reboot \
+        guest=(qemu-system-aarch64 -M virt -cpu max -smp 4 -m 2048 -nic none -nographic -no-reboot \
             -kernel "$kernel" -initrd fixture -device ufs,id=ufs0 "${args[@]}" \
-            -append "console=ttyAMA0 rdinit=/init panic=-1 virtual.write=$mode" >log 2>&1 ||
+            -append "console=ttyAMA0 rdinit=/init panic=-1 virtual.write=$mode $extra")
+        if [[ $stage == cut ]]; then
+            python3 -I - "${guest[@]}" <<'CUT'
+import subprocess,sys,time
+with open('log','wb') as log, subprocess.Popen(sys.argv[1:],stdin=subprocess.DEVNULL,
+                                               stdout=log,stderr=subprocess.STDOUT) as guest:
+    try:
+        deadline=time.monotonic()+90
+        while time.monotonic()<deadline and guest.poll() is None:
+            with open('log','rb') as lines:
+                if b'P10 CUT HERE' in lines.read():
+                    break
+            time.sleep(.05)
+        else:
+            sys.exit('missing interruption point')
+    finally:
+        guest.kill()
+    if guest.wait()!=-9:
+        sys.exit('guest did not terminate at cut')
+CUT
+            grep -aq 'P10 block flush admitted' log && ! grep -aq 'Power down' log || exit 1
+            echo 'PASS virtual UFS interrupted with incomplete publication'
+            continue
+        fi
+        timeout -k 3 160 "${guest[@]}" >log 2>&1 ||
             { tail -12 log; exit 1; }
         grep -aE 'P10 |Power down|Synchronize Cache|^stage=|^lun=|: not found|^mount:|^blockdev:|EXT4-fs error|^/init:' log || :
         if [[ $mode == 1 ]]; then

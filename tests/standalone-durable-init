@@ -21,6 +21,7 @@ fi
     { head -1 /result; stop binding; }
 echo "P10 VERIFIED SIX"
 mkdir /store
+. /root-store
 if grep -qw virtual.write=1 /proc/cmdline; then
     set -- /sys/module/*/parameters/qemu_sequence
     gate=$1
@@ -31,14 +32,33 @@ if grep -qw virtual.write=1 /proc/cmdline; then
     echo "$seq" >"$gate" || stop lease
     /deny "$parent" 3903744 || stop parent-$?
     mount -t ext4 -o nodiscard,nosuid,nodev,noexec "$node" /store || stop mount
-    echo durable >/store/home/trial && sync && umount /store || stop publish
+    if grep -qw crash.stage=1 /proc/cmdline; then
+        echo durable >/store/home/trial && echo partial >/store/.pending && sync || stop staging
+        echo 'P10 CUT HERE'
+        sleep 160
+        stop missed-cut
+    fi
+    plain_file /store/.pending && [ "$(cat /store/.pending)" = partial ] &&
+        [ "$(cat /store/home/trial)" = durable ] &&
+        [ "$(cat /store/active)" = stable ] || stop incomplete
+    # The interrupted transaction must leave the old release intact.
+    (cd /store/stable && sha256sum -c /root.pin) || stop integrity
+    mv /store/.pending /store/quarantined && sync && umount /store || stop recover
+    echo 'P10 RECOVERED'
     echo 0 >"$gate" || stop revoke
     /deny "$node" 0 || stop open-$?
     if echo "$seq" >"$gate"; then stop reopen; fi
     echo 'P10 LEASE CLOSED'
 else
     mount -t ext4 -o ro,noload,nosuid,nodev,noexec "$node" /store || stop remount
-    [ "$(cat /store/home/trial)" = durable ] && [ "$(cat /store/active)" = stable ] &&
+    if grep -qw crash.check=1 /proc/cmdline; then
+        plain_file /store/.pending && [ "$(cat /store/.pending)" = partial ] || stop missing
+        if valid_store; then stop unsafe; fi
+        echo 'P10 INCOMPLETE REFUSED'
+        umount /store && poweroff -f
+        stop teardown
+    fi
+    valid_store && [ "$(cat /store/quarantined)" = partial ] && [ "$(cat /store/home/trial)" = durable ] &&
         (cd /store/stable && sha256sum -c /root.pin) && umount /store || stop readback
     echo 'P10 DURABLE HOME'
 fi

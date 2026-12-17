@@ -1744,3 +1744,15 @@ envelope test with placement GUARDED. No remote CI or physical boot.
 |---|---|
 | Combined read-only trial | 2b4584c315a0c3510dc5b19556c8f7d4c83a254d7f7bc63c19918381eedb8c77 |
 | Installed-root read-only trial | 94b1ec80e196c0187b5936d5179c1f8c22a3af68755f86f379c915ba66839386 |
+
+## R3 preflight and interruption recovery after 21e3299
+
+**Verified** — tests/check-standalone-binding.sh using the R2 candidate,
+existing virtual kernel and private store copy passed forced QEMU termination
+after syncing a pending transaction, read-only refusal, recovery of the
+previous intact release, and read-only restart. The durable home marker
+and original release hash survived. Protected-region checksums matched
+across all six virtual disks. This is a process interruption at one defined
+point, not a physical UFS power-loss test. No new kernel or image build.
+tests/test-standalone-fastboot.py passed using synthetic command responses.
+[Operation R3](standalone-r3.md) remains pending. No device access or CI run.
