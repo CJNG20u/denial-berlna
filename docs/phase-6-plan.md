@@ -2,12 +2,13 @@
 
 **6A–6D host checks implemented.** See the [inventory](phase-6a-inventory.md) and
 [results](../reports/phase-6a-progress.md). The [5H diagnostic session](../reports/phase-5h-physical-boot.md)
-is the regression baseline. Recovery remains [NO-GO](recovery-readiness.md).
-This plan authorizes no further implementation, rebuild or device access. The milestones
-below describe future acceptance criteria. Any physical observation requires
-the [review gate](first-boot-checklist.md), verified recovery readiness,
-independent review and fresh written owner approval for the exact operation
-and artifact. Keep internal storage disabled throughout, including userspace.
+is the regression baseline. This is a historical Phase 6 plan; it does not
+govern current Phase 9 work or authorize device access. Phase 9 RAM-only
+diagnostics use [recovery-readiness §9](recovery-readiness.md#9-phase-9-ram-only-discovery-gate-boot-23)
+and the exact operation record. Permanent installation remains subject to
+full recovery readiness, an operation-specific review, and explicit owner
+approval for each write. Keep internal storage disabled in the Phase 6
+milestones below.
 
 ## Verified source map
 

@@ -73,9 +73,13 @@ no UFS/controller side effects, or establish full restoration. See the
 [Phase 9 boot #22 operation record](../reports/phase-9-boot22-operation.md).
 
 **Full restore and permanent storage/bootloader modifications remain
-NO-GO.** No physical operation is authorized by this plan. A bounded
-RAM-only diagnostic has its own exact-artifact review, preflight, abort and
-owner-approval gates; it does not inherit approval from these prior boots.
+NO-GO.** This remains separate from the current Phase 9 RAM-only trial.
+Boot #23 has conditional owner approval for one exact r6 wrapper. The
+operation-plan review is complete; the fresh preflight gate remains in
+[`recovery-readiness.md` §9](recovery-readiness.md#9-phase-9-ram-only-discovery-gate-boot-23)
+and [`phase-9-boot23-operation.md`](../reports/phase-9-boot23-operation.md).
+Prior boot approvals do not transfer. A successful RAM-only return or
+inventory does not satisfy full recovery readiness or authorize a write.
 
 **Not guaranteed:** the prior boots observed a return, but key timings,
 watchdog and dump-mode behavior, and ABL's reaction to a U-Boot "kernel" are
@@ -94,11 +98,13 @@ fault):
 ## 7. Recovery readiness checklist for full recovery and modifying operations
 
 All items below remain required before a recovery, permanent install, or other
-modifying operation. This list no longer claims that its full-restore
-prerequisites are satisfied by a non-writing RAM diagnostic. RAM-only trials
-still require independent review, a documented operation-specific readiness
-assessment, current preflight, and fresh written owner approval. The Phase 9
-gate is in §9.
+persistent modifying operation. This list does not apply wholesale to a
+RAM-only diagnostic, which has the separate Phase 9 gate in
+`recovery-readiness.md` §9. RAM-only trials still require an exact operation
+plan, independent operation review, approval-scoped current preflight, and
+explicit owner approval. A conditional approval may be used without a
+duplicate request when it names the exact target/artifact/operation and
+directs proceeding once its readiness conditions pass.
 
 | # | Item | Status |
 |---|---|---|
@@ -144,20 +150,14 @@ Rules: never switch to slot B (older bootloader chain); never flash any image ol
 ## 9. Phase 9 temporary RAM-only diagnostic scope
 
 The Phase 4 checklist/procedure described earlier artifacts and must not be
-used as the boot #22 plan. The
-[Phase 9 operation record](../reports/phase-9-boot22-operation.md) is the
-current scope and evidence ledger. It records the exact r5 wrapper, the
-conditional owner approval, Kimi's request-readiness disposition, known UFS
-side effects and monitoring limits, required preflight, and immediate-return
-criteria.
+used as the boot #23 plan. The [boot #23 operation record](../reports/phase-9-boot23-operation.md)
+is the current r6 scope. The boot #22 record remains the historical result
+for r5.
 
-**Status:** the existing conditional approval was used for one boot. The
-owner-side preflight and risk acknowledgment were recorded; the reviewed
-monitor returned on the entry refusal and Android post-return checks passed.
-The inventory remains incomplete. Do not retry under the spent approval.
-Any future physical attempt requires independent review and a new exact owner
-approval. No permanent installation, partition changes, or unrelated device
-commands are authorized.
+**Status:** boot #22's one-time approval was used and is spent. The owner has
+separately conditionally approved one r6 boot #23 using the exact artifact
+hash in its operation record. This approval does not authorize retries,
+permanent installation, partition changes, or unrelated device commands.
 
 No agent may perform device preflight unless the owner's written approval
 explicitly covers those read-only operations. Full recovery readiness remains

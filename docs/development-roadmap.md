@@ -42,9 +42,14 @@ device approval.
 | 6H · Userspace | 6G | Denial Mobile session, then isolated Droidloom app |
 
 **Review gate for every milestone.** Record evidence, failures and exact
-artifact hashes. Independent review and human owner approval are required.
-Before any device access, including reads, satisfy the
-[first-boot checklist](first-boot-checklist.md), verify recovery readiness
-and obtain fresh written approval per operation, target and artifact.
+artifact hashes. Use the current phase-specific approval gate, not the
+historical Phase 4/5 [first-boot checklist](first-boot-checklist.md). For
+Phase 9 RAM-only diagnostics, follow [recovery readiness §9](recovery-readiness.md#9-phase-9-ram-only-discovery-gate-boot-23)
+and the exact operation plan: independent review, approval-scoped read-only
+preflight, and written approval for the exact target/artifact/operation.
+For persistent installation or destructive operations, first satisfy the
+full recovery checklist in `recovery-plan.md`, then obtain independent review
+and explicit owner approval for each exact write. A successful RAM-only trial
+does not satisfy that recovery gate.
 Internal storage stays disabled. Later work on battery management, networking,
 audio, suspend and upstream submissions requires separate plans.

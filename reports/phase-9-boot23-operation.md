@@ -47,8 +47,13 @@ earlier boot.
   [`phase-9-r6-package-review.md`](phase-9-r6-package-review.md).
 - Kimi’s boot #22 readiness review and documentation follow-ups remain
   applicable to the unchanged monitor, return, recovery, and preflight
-  controls. A focused Kimi operation-readiness review of this exact r6 plan
-  is still required; it must not repeat unchanged kernel/package reviews.
+  controls. Kimi reviewed this plan at commit
+  `ef19356eda96f895e0a1a1350ea6d7f923b6e0b2`, plan blob
+  `8ea94e6da5382690d63a1c6b273345dcb91dc370`, and returned **PLAN COMPLETE
+  FOR CONDITIONAL APPROVAL**. See
+  [`phase-9-boot23-readiness-review.md`](phase-9-boot23-readiness-review.md).
+  This is not device authorization; unchanged kernel/package reviews are not
+  repeated.
 
 The r6 inspector treats zero `PartitionTypeGUID` as an unused GPT entry,
 accepts an empty partition name structurally before the exact Motorola-label

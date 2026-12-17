@@ -1,4 +1,4 @@
-# Phase 4 recovery readiness
+# Recovery readiness — full recovery and Phase 9 RAM-only gate
 
 **Status is scope-specific.** Full restoration of the current Android
 installation, permanent boot/storage changes, and recovery after loss of ABL
@@ -173,12 +173,13 @@ So the full-restore gaps are unchanged and cannot be closed from the host:
 the 17-8-2 `super`, the device-unique partitions and a trusted blankflash.
 None of them is on the RAM-only return path, which writes nothing.
 
-## 9. Phase 9 RAM-only discovery gate (boot #22)
+## 9. Phase 9 RAM-only discovery gate (boot #23)
 
-This section resolves the earlier blanket wording “NO-GO to any experimental
-boot” for the narrowly scoped, temporary RAM-only discovery trial. It does
-**not** declare full recovery ready and does **not** authorize a device
-operation.
+This section governs the separate, narrowly scoped RAM-only discovery trial.
+It does **not** declare full recovery ready and the document itself does **not**
+authorize a device operation. The Phase 4/5 checklist above is historical;
+apply the exact Phase 9 operation plan and the current approval/review status
+below.
 
 **Verified physical recovery evidence:** boots #18–22 returned to Android
 on slot A with matching vbmeta. Boot #18
@@ -194,17 +195,11 @@ was reported. These outcomes improve the evidence for the RAM-only return
 path; they are not a guarantee and do not rule out UFS controller or firmware
 state changes.
 
-**Independent reviews:** Kimi K3.1 Pro returned
-**READY TO REQUEST OWNER APPROVAL** for the operation plan, then confirmed
-**PASS** for the recovery-document reconciliation. These reviews did not
-authorize execution. See
-[`phase-9-boot22-readiness-review.md`](../reports/phase-9-boot22-readiness-review.md)
-and the exact [operation record](../reports/phase-9-boot22-operation.md).
-The owner supplied conditional written approval for one RAM-only boot of
-wrapper SHA-256
-`a271057658dd638bef3e22eff1ab19468f1e9c26dcfb65d5236640d38a7c59a6`, on
-XT2141-2, for read-only GPT inventory. It is not permission for retries,
-partition writes, installation, or unrelated device commands.
+**Boot #22 review and approval:** Kimi's readiness review said
+**READY TO REQUEST OWNER APPROVAL**; the owner then approved the exact r5
+artifact. That one-boot approval was consumed by boot #22 and is spent.
+See [`phase-9-boot22-readiness-review.md`](../reports/phase-9-boot22-readiness-review.md)
+and [`phase-9-boot22-operation.md`](../reports/phase-9-boot22-operation.md).
 
 **Verified boot #22 outcome:** the read-only preflight passed. The monitor
 reached Linux and returned on `P9-REFUSED`, `stage=entry`, `index=3`, on the
@@ -219,12 +214,25 @@ battery. No partition write, flash, erase, format, slot change, mount, retry,
 ADB reboot, root, or pstore action occurred. See
 [boot #22](../reports/phase-9-boot22.md).
 
-**Status:** the one-time approval has been used and is spent. The owner
-acknowledged residual risks, the required preflight passed, and Android return
-was verified. The inventory attempt nevertheless refused at entry index 3.
-No further physical attempt is authorized by this approval. Any future attempt
-requires new independent review and exact fresh owner approval. Full restore
-and permanent modifications remain **NO-GO**.
+**Boot #23 r6 status:** the owner conditionally approved one RAM-only attempt
+on XT2141-2 using wrapper SHA-256
+`e828341a4b6c06914df9061ecff25a7556cb43837c99da1ecfafaca42bf73072`, solely
+for bounded read-only GPT inventory and monitored return. The approval is
+limited to that exact operation; it authorizes no retry, partition write,
+installation, or unrelated command. Kimi reviewed the corrected plan at commit
+`ef19356eda96f895e0a1a1350ea6d7f923b6e0b2` (plan blob
+`8ea94e6da5382690d63a1c6b273345dcb91dc370`) and returned
+**PLAN COMPLETE FOR CONDITIONAL APPROVAL**; see
+[`phase-9-boot23-readiness-review.md`](../reports/phase-9-boot23-readiness-review.md).
+The review is not physical authorization. Before executing, perform the
+approval-scoped fresh read-only preflight and proceed only if every plan gate
+passes. Do not repeat reviews of unchanged r6 candidate, package, monitor, or
+recovery controls.
+
+The #23 approval does not establish a successful boot, complete inventory,
+write target, or recovery readiness. Full restore and permanent modifications
+remain **NO-GO** pending their separate recovery checklist and exact written
+approval.
 
 **Residual risk:** “read-only GPT inventory” does not mean a side-effect-free
 UFS probe. Device initialization and controller behavior may change internal

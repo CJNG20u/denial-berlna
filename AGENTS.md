@@ -23,14 +23,41 @@ Approval rules:
 1. **No AI agent may approve its own risky hardware operation**, nor one proposed by another AI agent.
    Only the human owner approves, after an independent review (see `docs/development-roadmap.md`, review gate).
 2. Approval covers one named operation on one named target. It doesn't carry over to later operations.
-3. Before any modifying operation, the recovery readiness checklist in `docs/recovery-plan.md` must be
-   fully satisfied and recorded.
+3. Before any persistent partition, firmware, boot-chain, slot, or recovery write, the applicable
+   recovery-readiness checklist in `docs/recovery-plan.md` must be fully satisfied and recorded.
+   A RAM-only diagnostic boot uses the separate Phase 9 gate below; this does not imply that such
+   boots are risk-free.
 
-**Phase 4 is host-only.** The project requires a review gate before any device
-operation, including read-only access. Stop at the [first-boot checklist](docs/first-boot-checklist.md).
-No device command, reboot, flash, slot change, or hardware trial is authorized by this phase.
-Before leaving the gate, verify [recovery readiness](docs/recovery-readiness.md) and obtain
-fresh written approval from the human owner for the exact operation and artifact.
+### Current phase and operation gates
+
+The active work is **Phase 9: RAM-only discovery and installation preparation**. The Phase 4/5
+[first-boot checklist](docs/first-boot-checklist.md) is historical, not the active approval gate.
+Use [recovery readiness §9](docs/recovery-readiness.md#9-phase-9-ram-only-discovery-gate-boot-23)
+and the exact operation record under `reports/` for RAM-only diagnostics. Use the full-recovery
+checklist in `docs/recovery-plan.md` for persistent installation, firmware/boot-chain changes, and
+other destructive operations.
+
+**RAM-only diagnostic boot gate (Phase 9):**
+
+- `fastboot boot` is a physical operation and requires explicit written owner approval for one
+  named target, artifact hash, and operation. Conditional approval is sufficient only when it
+  expressly directs proceeding after named readiness conditions pass; do not request duplicate
+  approval for that same operation once they pass.
+- Before the approved boot, verify the exact artifact and manifests, independent review of the
+  operation-specific plan, and a fresh owner-authorized read-only preflight. Reuse reviews for
+  unchanged artifacts and controls; review only material deltas.
+- Require the documented return/recovery path, private capture, exclusive host control, monitor
+  readiness, and operation-specific thermal, battery, timing, and abort limits. Stop if any gate
+  fails, evidence is incomplete, the artifact/target differs, or the operation exceeds scope. No
+  retry.
+- RAM-only approval does not authorize flashing, writes, mounts, slot changes, repair, root, or
+  unrelated device commands. Read-only preflight is allowed only within the written approval's scope.
+
+**Persistent/destructive operation gate:** Full recovery readiness, exact artifact/target
+verification, independent review, a documented emergency recovery plan, and fresh written owner
+approval for each exact write are mandatory. The RAM-only trial, its approval, and its results do not
+satisfy or waive this gate. A successful inventory or a disk-enumeration label does not establish a
+physical write target.
 
 Keep [the progress checkpoint](reports/phase-4-progress.md) current after each
 meaningful milestone. Record failures, tested commits and actual CI outcomes.

@@ -22,11 +22,14 @@ These block permanent installation and any later write-target inference.
 Linux disk letters do not identify physical userdata. Peripheral completeness
 is outside the installation gate.
 
-**Scope distinction** — the Phase 9 discovery is no longer “limited to host
-tests.” A single bounded RAM-only trial has a separate, conditional
-operation gate in the [boot #22 record](../reports/phase-9-boot22-operation.md).
-Its return evidence does not close full-recovery gaps. The following
-historical assessments describe evidence available at earlier trials.
+**Scope distinction** — Phase 9 permits a bounded RAM-only trial under the
+separate, exact operation gate in the
+[boot #23 record](../reports/phase-9-boot23-operation.md). The owner has
+conditionally approved the r6 wrapper; the operation review is recorded in
+[`phase-9-boot23-readiness-review.md`](../reports/phase-9-boot23-readiness-review.md),
+and current preflight remains a separate execution-time check. This does not
+close full-recovery gaps. The following historical assessments describe
+evidence available at earlier trials.
 
 ## Phase 8 · Eighth boot thermal gate
 

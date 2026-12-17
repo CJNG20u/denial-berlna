@@ -1,9 +1,9 @@
 # First temporary boot — owner-operated procedure
 
-**Historical Phase 4/5 procedure; not the Phase 9 r5 plan.** Its generic
-artifact, `panic=30` failure timing, and milestones do not apply to boot #22.
-Use the [Phase 9 boot #22 operation record](../reports/phase-9-boot22-operation.md)
-and [current recovery-readiness scope](recovery-readiness.md#9-phase-9-ram-only-discovery-gate-boot-22).
+**Historical Phase 4/5 procedure; not a Phase 9 plan.** Its generic artifact,
+`panic=30` failure timing, and milestones do not apply to boot #23. Use the
+[Phase 9 boot #23 operation record](../reports/phase-9-boot23-operation.md)
+and [current recovery-readiness scope](recovery-readiness.md#9-phase-9-ram-only-discovery-gate-boot-23).
 
 **Status: historical plan only; no authorization.** The owner must close the
 [checklist](first-boot-checklist.md), choose a

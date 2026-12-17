@@ -1524,13 +1524,15 @@ owner-record scope explicitly limits the signature to host packaging and
 disclaims device authority. See
 [`phase-9-r6-package-review.md`](phase-9-r6-package-review.md).
 
-**Conditional owner approval recorded:** one RAM-only boot #23 with this exact
-wrapper hash, subject to readiness gates and preflight. The first operation
-review found two medium plan gaps; both are corrected in
-[`phase-9-boot23-operation.md`](phase-9-boot23-operation.md). One consolidated
-review of that exact revision remains. No boot or device access occurred.
-Phase 4 remains host-only; no fresh device preflight or physical operation
-will be performed from this gate.
+**Conditional owner approval recorded** for one RAM-only boot #23 using the
+exact wrapper hash above, subject to readiness gates and current preflight.
+Kimi's consolidated review of plan commit
+`ef19356eda96f895e0a1a1350ea6d7f923b6e0b2` returned
+**PLAN COMPLETE FOR CONDITIONAL APPROVAL**; details are in
+[`phase-9-boot23-readiness-review.md`](phase-9-boot23-readiness-review.md).
+The prior Phase 4/5 first-boot stop is historical; the active RAM-only gate is
+Phase 9 §9 of `docs/recovery-readiness.md`. A fresh, approval-scoped read-only
+preflight remains required. No boot #23 action has occurred.
 
 ### Phase 9 r6 · host packaging review and owner-signing gate
 

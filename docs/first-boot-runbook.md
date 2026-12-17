@@ -1,10 +1,10 @@
 # First controlled physical boot — owner runbook
 
-**Historical Phase 5 runbook — not the Phase 9 boot #22 plan.** This file
+**Historical Phase 5 runbook — not the Phase 9 boot #23 plan.** This file
 contains executable commands for superseded Phase 5 artifacts, including
 an old `fastboot boot` example. Do not use any command or approval record here
-for boot #22. Use the [Phase 9 operation record](../reports/phase-9-boot22-operation.md)
-and current [recovery-readiness gate](recovery-readiness.md#9-phase-9-ram-only-discovery-gate-boot-22).
+for boot #23. Use the [Phase 9 operation record](../reports/phase-9-boot23-operation.md)
+and current [recovery-readiness gate](recovery-readiness.md#9-phase-9-ram-only-discovery-gate-boot-23).
 
 No command in this historical runbook is currently authorized. Any Phase 9
 device operation remains subject to its own review, current preflight and the
