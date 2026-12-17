@@ -75,7 +75,9 @@ no UFS/controller side effects, or establish full restoration. See the
 **Full restore and permanent storage/bootloader modifications remain
 NO-GO.** This remains separate from the current Phase 9 RAM-only trial.
 Boot #23 has conditional owner approval for one exact r6 wrapper. The
-operation-plan review is complete; the fresh preflight gate remains in
+operation-plan review is complete and the current read-only preflight passed.
+Fresh owner confirmation of physical presence, known-good cable, and
+power-key recovery is still required immediately before the operation. See
 [`recovery-readiness.md` §9](recovery-readiness.md#9-phase-9-ram-only-discovery-gate-boot-23)
 and [`phase-9-boot23-operation.md`](../reports/phase-9-boot23-operation.md).
 Prior boot approvals do not transfer. A successful RAM-only return or

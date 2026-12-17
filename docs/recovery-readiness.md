@@ -225,9 +225,13 @@ installation, or unrelated command. Kimi reviewed the corrected plan at commit
 **PLAN COMPLETE FOR CONDITIONAL APPROVAL**; see
 [`phase-9-boot23-readiness-review.md`](../reports/phase-9-boot23-readiness-review.md).
 The review is not physical authorization. Before executing, perform the
-approval-scoped fresh read-only preflight and proceed only if every plan gate
-passes. Do not repeat reviews of unchanged r6 candidate, package, monitor, or
-recovery controls.
+approval-scoped fresh read-only preflight; it passed during this session
+(identity/build, AVB/slot, battery, direct Android thermal gates, package
+manifests, monitor import, and host serial-process check). Immediately before
+the operation, reconfirm owner presence, known-good cable, and power-key
+recovery; rerun preflight if state or connection changes. Proceed only while
+every plan gate remains satisfied. Do not repeat reviews of unchanged r6
+candidate, package, monitor, or recovery controls.
 
 The #23 approval does not establish a successful boot, complete inventory,
 write target, or recovery readiness. Full restore and permanent modifications

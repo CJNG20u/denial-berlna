@@ -1531,8 +1531,21 @@ Kimi's consolidated review of plan commit
 **PLAN COMPLETE FOR CONDITIONAL APPROVAL**; details are in
 [`phase-9-boot23-readiness-review.md`](phase-9-boot23-readiness-review.md).
 The prior Phase 4/5 first-boot stop is historical; the active RAM-only gate is
-Phase 9 §9 of `docs/recovery-readiness.md`. A fresh, approval-scoped read-only
-preflight remains required. No boot #23 action has occurred.
+Phase 9 §9 of `docs/recovery-readiness.md`.
+
+**Verified fresh read-only preflight (this session):** XT2141-2/berlna,
+installed build `T1RM33.1-110-17-8-2`, Android complete, unlocked/orange,
+slot A, HAB identity and vbmeta baseline all matched. Battery was healthy at
+100% and 26.0 °C. All four direct Android thermal channels were readable and
+in range; charger 28.26 °C and XO 27.48 °C passed the cool gate. Package and
+monitor manifests passed, the packaged classifier imported with assertions
+enabled, and no known competing serial consumer was present. Identifiers and
+raw output remain private. Evidence: read-only ADB property, battery, and
+thermal-sysfs queries; `sha256sum -c SHA256SUMS`; packaged Python import check.
+
+**Still pending before any boot:** owner reconfirms present-at-device,
+known-good cable and power-key recovery at execution. No boot #23 action has
+occurred.
 
 ### Phase 9 r6 · host packaging review and owner-signing gate
 

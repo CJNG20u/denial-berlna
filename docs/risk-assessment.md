@@ -27,9 +27,10 @@ separate, exact operation gate in the
 [boot #23 record](../reports/phase-9-boot23-operation.md). The owner has
 conditionally approved the r6 wrapper; the operation review is recorded in
 [`phase-9-boot23-readiness-review.md`](../reports/phase-9-boot23-readiness-review.md),
-and current preflight remains a separate execution-time check. This does not
-close full-recovery gaps. The following historical assessments describe
-evidence available at earlier trials.
+and the approval-scoped read-only preflight passed this session. Owner
+presence, cable, and power-key recovery remain execution-time confirmations.
+This does not close full-recovery gaps. The following historical assessments
+describe evidence available at earlier trials.
 
 ## Phase 8 · Eighth boot thermal gate
 
