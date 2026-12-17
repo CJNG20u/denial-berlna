@@ -1850,3 +1850,26 @@ with both retained and zero tails. Signed rollback locations 0 and 2
 both carry 34. Stored values remain unknown. The existing patched boot
 also differs from the signed descriptor. Unlocked persistent acceptance
 cannot be inferred from either comparison. No persistent clearance or CI.
+
+**Verified at 2861d01 on 2026-12-17** — owner signature, projected
+wrapper digest and packaged monitor rehearsal passed. Earlier attempts
+at preflight stopped for absent ADB or high charger temperature. Fresh
+preflight passed at 99%, battery 26 °C, charger 30.453 °C, XO 28.869 °C.
+One owner-approved [R4](standalone-rescue.md) RAM boot, approval spent. Handoff 18:36:14.009 UTC, rescue success
++5.127 s, return request +5.138 s and ACM disconnect +5.428 s. Live
+monitor and full replay passed, four thermal samples, maximum gap 1.16 s,
+peak GPU 33.3 °C. Both exclusive read-only target bindings, WP0, RAM
+recovery and simulated boundaries passed. Private userdata UUID matched
+R2. Android boot completion, identity, build, slot A and vbmeta passed,
+battery 99%, 27 °C. Private milestone-r4 manifest SHA-256
+fb679c99c9a79728b43b4bf79d7aec949bcdf8a9703de997f99cf13b5a1e750e.
+No partition write requested. No physical writer or persistent acceptance
+demonstrated.
+
+**Host-only delta** — qualification-window.h predicate now limits
+a candidate to one preselected 4 KiB FUA request, consuming the permit
+even on refusal. tests/qualification-window.c passed with UBSan. ARM64
+Clang syntax passed against the virtual UFS source after retaining the
+fixture header needed by the reset hook. No driver hook, permit issuer,
+payload authentication, hardware enforcement or remote CI. §7 remains
+closed.

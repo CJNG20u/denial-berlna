@@ -117,7 +117,7 @@ directs proceeding once its readiness conditions pass.
 | 6 | Fastboot mode entered manually by the owner (Power + Volume Down) and seen in `fastboot devices` on the host | ✅ manual entry and single matching target in [boot #24](../reports/phase-9-boot24.md). Recheck identity before any new operation. |
 | 7 | `fastboot getvar all` reviewed privately (serial redacted): slot, unlocked, anti-rollback | ❌ #24 checked identity and product only. [R3 and R3c](../reports/standalone-r3.md) confirmed healthy slot A, unlocked state, boot slot support and both target sizes. Stored rollback indexes remain inaccessible. |
 | 8 | Forced-reset key combination and timing confirmed on this unit | ❌ owner action |
-| 9 | Battery > 60 %, known-good USB cable, host `android-tools` version recorded | ❌ |
+| 9 | Battery > 60 %, known-good USB cable, host `android-tools` version recorded | 🟡 R4 passed at 99%, android-tools 37.0.0.p1-1. Reconfirm cable and battery for the actual operation. |
 | 10 | Owner data backed up (spare device, but confirm) | 🟡 Owner accepts loss of userdata. R1 verified the 18 device-specific recovery images. No user file backup claimed. |
 | 11 | Written plan: operation, image SHA-256, expected outputs, abort and recovery | 🟡 [Standalone procedure](standalone-installation.md) and [host qualification](../reports/standalone-installation.md). No qualified physical release or approved command. |
 | 12 | Explicit approval of that single command by the human owner | ❌ |
