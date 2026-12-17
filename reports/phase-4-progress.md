@@ -1450,10 +1450,10 @@ boot, current `super`, device-unique data and trusted blankflash remain
 unavailable. The RAM-only results do not guarantee the next return or prove a
 side-effect-free UFS probe.
 
-The recovery documents now separate those scopes and mark Phase 4/5
-first-boot material historical. Kimi's independent operation review
-(`reports/phase-9-boot22-readiness-review.md`) says **READY TO REQUEST OWNER
-APPROVAL**, not authorization to execute. The owner has already given
-conditional approval for the exact r5 wrapper; fresh owner-side preflight and
-explicit risk acknowledgment are not yet recorded. No device operation was
-performed. Documentation follow-up review is pending.
+The recovery documents now separate those scopes and mark the Phase 4/5
+first-boot material and executable runbook historical. Kimi's independent
+operation review (`reports/phase-9-boot22-readiness-review.md`) says **READY TO
+REQUEST OWNER APPROVAL**, not authorization to execute. The owner has already
+given conditional approval for the exact r5 wrapper; fresh owner-side
+preflight and explicit risk acknowledgment are not yet recorded. No device
+operation was performed. Documentation follow-up review is pending.

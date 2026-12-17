@@ -64,8 +64,9 @@ for the distinct RAM-only trial scope, given verified returns after boots
 - This operation cannot establish physical partition identity for later
   writes or a userdata offset.
 
-The Phase 4/5 checklist and procedure are now explicitly historical; their
-generic artifact and timing text must not be used for this operation.
+The Phase 4/5 checklist, procedure, and executable runbook are explicitly
+historical; their generic artifact and timing text must not be used for this
+operation.
 
 ## Preconditions still to be completed
 

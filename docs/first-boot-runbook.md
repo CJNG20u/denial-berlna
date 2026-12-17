@@ -1,8 +1,14 @@
 # First controlled physical boot — owner runbook
 
-**Status: PREPARED, NOT AUTHORIZED.** This runbook contains device commands
-that **only the owner may execute**, each after its own explicit written
-approval. The AI agent performs none of them and has not touched the phone.
+**Historical Phase 5 runbook — not the Phase 9 boot #22 plan.** This file
+contains executable commands for superseded Phase 5 artifacts, including
+an old `fastboot boot` example. Do not use any command or approval record here
+for boot #22. Use the [Phase 9 operation record](../reports/phase-9-boot22-operation.md)
+and current [recovery-readiness gate](recovery-readiness.md#9-phase-9-ram-only-discovery-gate-boot-22).
+
+No command in this historical runbook is currently authorized. Any Phase 9
+device operation remains subject to its own review, current preflight and the
+owner's exact conditional approval.
 
 Strategy A: retain the installed Android and Magisk. One RAM-only boot. No
 flash, partition write, firmware upgrade, slot change, bootloader relock and no

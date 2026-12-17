@@ -1,17 +1,27 @@
 # Risk Assessment, Open Questions & Blockers
 
-## Phase 9 · Current storage gate
+## Phase 9 · Current storage and recovery gate
 
 **Verified** — [boot #17](../reports/phase-8-boot17.md) established
-hardware rendering and short-session thermals. The [discovery
-experiment](../reports/phase-9-ufs.md) is limited to host tests.
+hardware rendering and short-session thermals. Physical discovery later
+reached UFS on boots #19–21. Boot #19 aborted on an unrecognized storage
+event; #20 refused with `P9-REFUSED`; #21 validated both GPT headers on the
+first enumerated disk and refused before reading either entry array. See
+[boot #19](../reports/phase-9-boot19.md), [#20](../reports/phase-9-boot20.md),
+and [#21](../reports/phase-9-boot21.md).
 
-**Inaccessible** — UFS probe behavior with management writes refused,
-live GPT boundaries, device-specific backup and restoration, rescue with a
-damaged system volume, signed release selection and independent cold boot.
-These block permanent installation. Peripheral completeness is outside
-the installation gate. The following historical assessments describe the
-evidence available at each earlier trial.
+**Inaccessible** — complete physical GPT inventory, entry-array contents on
+the phone, userdata offset, UFS/controller side effects, device-specific
+backup and full restoration, writable rescue, and independent cold boot.
+These block permanent installation and any later write-target inference.
+Linux disk letters do not identify physical userdata. Peripheral completeness
+is outside the installation gate.
+
+**Scope distinction** — the Phase 9 discovery is no longer “limited to host
+tests.” A single bounded RAM-only trial has a separate, conditional
+operation gate in the [boot #22 record](../reports/phase-9-boot22-operation.md).
+Its return evidence does not close full-recovery gaps. The following
+historical assessments describe evidence available at earlier trials.
 
 ## Phase 8 · Eighth boot thermal gate
 
@@ -70,7 +80,7 @@ first download's effect on the display.
 | # | Blocker | Resolution path |
 |---|---|---|
 | B1 | DTB/board-id selection by Moto ABL for a mainline DTB (header v3, DTB in `vendor_boot`) | Study the Edge 30 mainline port's boot packaging (pmaports `device-motorola-dubai`, Val Packett's notes). Ask upstream |
-| B2 | `fastboot boot` behaviour with header v3 (does a RAM-booted `boot.img` pair with the flashed stock `vendor_boot` DTB?) | Same research. Then a single approved test with a **stock** image |
+| B2 | `fastboot boot` behaviour with header v3 | **Observed for the exact wrapper family used in boots #18–21.** See the Phase 9 reports; this does not establish support for arbitrary v3 images or authorize another operation. |
 | B3 | No verified stock firmware package / backup of current images | Recovery checklist |
 | B4 | Host lacks `lld`, `bc` (`dtc`, `aarch64-linux-gnu-gcc` optional) | Owner approves `pacman -S` |
 | B5 | Production `qcom,board-id` and full reserved-memory map | Downstream DTS at tag `MMI-T1RM33.1-110-17-8-2`; root read of `/proc/device-tree` would confirm (needs approval) |
