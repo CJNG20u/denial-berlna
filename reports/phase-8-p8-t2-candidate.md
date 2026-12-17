@@ -123,7 +123,15 @@ leaves it alone so that only the root cause changes.
   - All five DTBs and `config-phase8` are byte-identical to P8-T1 r2.
   - `System.map` differs from P8-T1 r2 only in the touch initcall's line
     number and one A53 erratum veneer. The new helpers are static.
-- PINS_PLACEHOLDER
+- **Pins** ([p8-t2.inputs](../kernel/phase8/p8-t2.inputs)):
+  - The clean-tree build at `818ed8c`
+    (`20261217T002111Z-818ed8c34d32-thermal-glink-touchcrc`,
+    `repo_changes=0`, PASS) gives Image `7bbc5b5e…`.
+  - Its masked digest `bf4f1014…` equals the earlier dirty build's, so the
+    build is reproducible.
+  - Derived: payload.dtb `d37fd4ec…` (unchanged), kernel.gz `0313d002…`,
+    payload.itb `0ef07a60…`.
+  - `validate` passes for p8-t2, p8-t1 and p8-g1.
 
 ## 6. Boot #16 plan (needs owner approval)
 
