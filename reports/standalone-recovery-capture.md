@@ -1,4 +1,4 @@
-# Recovery capture R1 · pending independent review and owner approval
+# Recovery capture R1 · independently reviewed, awaiting owner approval
 
 One read-only Android capture on the privately identified XT2141-2 berlna,
 installed RETUS T1RM33.1-110-17-8-2 slot A. Use only the existing authorized
@@ -34,3 +34,10 @@ An incomplete directory is quarantined without a final manifest. A matching
 manifest attests separate reads, not an atomic snapshot of running Android.
 No physical operation has been performed. This approval cannot cover
 the RAM trial, a restore, or installation.
+
+**Independent Codex verdict** — READY TO REQUEST OWNER APPROVAL for R1 only
+at 7fe7b4925f371f8ca08d20351d232d12603a870c versus aad4c92. The reviewer
+ran python3 -I -B tests/test-standalone-backup.py. Frozen, simulated
+and duplicate battery evidence was rejected and the 1810-second case
+remained incomplete. No phone access. The reviewed script SHA-256 is
+648ad4b7ac79981816a863f9d870392eaf3e59e5d580a8718f43e6d3a4ba0e97.

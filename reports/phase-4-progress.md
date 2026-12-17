@@ -1693,3 +1693,8 @@ instead confirmed the patched boot footer carries unsigned metadata
 and a stale descriptor. tests/check-standalone-envelope.py now verifies
 that discrepancy, both FIT hashes and r6 section geometry. Installed and
 temporary v3 OS fields differ. Physical ABL acceptance remains unknown.
+
+**Verified at 7fe7b49** — independent Codex re-review closed both R1
+findings and cleared requesting owner consent for the read-only capture
+alone. [Scope and evidence](standalone-recovery-capture.md). No device
+access, destructive authorization or CI run.
