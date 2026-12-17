@@ -1119,3 +1119,9 @@ rootfs was `6cea4766`.
   [packet](phase-8-p8-t2-candidate.md)).
 - **Next:** owner signs the P8-T2 review record, then package, then the
   owner's written approval for boot #16.
+- **Packaged (2026-12-17):** the owner signed the P8-T2 review record
+  (verified with `ssh-keygen -Y verify`). `P8_VARIANT=p8-t2` packaging
+  passes, including the record's 11 digests.
+  - Image `ccd16ce1…`, payload.itb `0ef07a60…`. The package is read-only.
+  - The G1 r2 fallback still verifies.
+  - Boot #16 awaits the owner's written approval.
