@@ -57,10 +57,27 @@ Don't add proprietary firmware or vendor binaries to this repo. Reference them b
 
 | Agent | Role |
 |---|---|
+| GPT-6 Luna (OpenCode) | Lead development for this assignment |
 | Claude Code | Primary research and development |
-| Codex CLI | Independent kernel and safety review |
+| Codex CLI | Preferred independent kernel and safety review |
+| Kimi K3.1 Pro (separate OpenCode model-specific session) | Authorized independent-review fallback when Codex is unavailable |
 | ChatGPT | Architecture, feasibility, and repository audit |
 | Others | Optional independent review |
 
 Each reviewing agent should challenge the claims in `docs/` and add findings under
 `reports/`. Unresolved questions are tracked in `docs/risk-assessment.md`.
+
+When Codex CLI is unavailable, Kimi K3.1 Pro may perform the independent
+review in a separate OpenCode agent session explicitly configured to use that
+model. The reviewer must receive the exact commit and scope, inspect and test
+read-only, and return its model, reviewed commit, evidence, findings, and
+verdict. The lead developer may record that returned review under `reports/`,
+attributing it to the separate session and preserving its conclusions. The
+lead developer must not review or approve their own changes. If the required
+separate model-specific session is unavailable, stop and report the blocker;
+do not claim independent approval.
+
+This fallback changes only reviewer availability. It does not replace the
+human owner's signature, recovery-readiness checks, or fresh written approval
+for one exact physical operation and artifact. No review or packaging
+authorization grants device-operation approval.

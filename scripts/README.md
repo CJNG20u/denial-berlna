@@ -13,6 +13,8 @@ device operations.
 | `build-bootloader.sh`, `package-chainload.sh`, `validate-chainload.sh` | Build, package and validate the RAM-only U-Boot chainload. |
 | `validate-build.sh` | DTB, initramfs and QEMU checks for the kernel build. |
 | `host/acm-log.py` | Host-side timestamped logger for the USB ACM diagnostic console (read-only). |
+| `host/phase9-package-r5.sh` | Fail-closed host-only packager for the reviewed, owner-signed Phase 9 r5 RAM diagnostic; it cannot authorize a boot. |
+| `host/phase9-review-pins.py` | Require exact committed pins for the independent review report and owner-signed record before r5 packaging. |
 
 Tests live in `tests/`; `tests/test-memory-contract.py` covers the placement
 contract, `tests/test-recovery-audit.py` the package audit parsers,

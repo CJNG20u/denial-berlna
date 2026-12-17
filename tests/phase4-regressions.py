@@ -298,6 +298,12 @@ class RegressionTests(unittest.TestCase):
             r"ENV_IS_IN_[A-Z0-9_]+)|CONFIG_CMD_UFS)=[ym]$", re.M)
         self.assertEqual(forbidden.findall(fragment), [])
 
+    def test_phase9_review_pins_fail_closed(self):
+        result = self.command(sys.executable, "-I",
+                              ROOT / "tests/test-phase9-review-pins.py")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("PASS pending pins refuse packaging", result.stdout)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
