@@ -84,3 +84,39 @@ does not prove the address or fix. The discovery r3 Image and padded
 ramdisk passed the no-storage QEMU refusal at 36.47 s. No r3 hardware
 authorization. A new independent disposition, signature, verified wrapper
 and explicit operation-specific owner approval are required.
+
+## Boot #19 preparation · r3
+
+**Verified** — independent read-only Codex review of
+`cb5122d8512ccef45ba9190c2cceeb40ff87f5cf` gave conditional GO for
+packaging and one temporary RAM discovery trial. The reviewer verified
+all eleven pins, FIT components, U-Boot handoff and kernel Zstd support.
+The 10,392,320-byte frame with a 2 MiB window and 33,280 trailing
+zeroes decodes to the same 22,623,232-byte newc archive as r2
+(`0eaf06a11f2ea1d48eeaf9e6fac9530a629ed64110c35d0bdb18216c09787d7f`).
+The placement hypothesis remains unconfirmed.
+
+**Verified** — `python3 -I -B tests/test-review-record.py .` passed.
+The [r3 packager](../scripts/host/phase9-package.sh) verified the fresh
+owner signature, [seven r3 pins](../kernel/phase9/discovery-r3.sha256)
+and four retained inputs. The v3 checker and unpack comparisons passed.
+The first 925,696 bytes match the pinned boot #17 header and padded
+U-Boot. The private package passed a second `sha256sum -c SHA256SUMS`.
+
+| Artifact | SHA-256 |
+|---|---|
+| Review record | `94943b15a22f32cc3cdb8815c6d7bc2137487c5ac0ad8618620aeee5796bb5a6` |
+| FIT (28,683,921 bytes) | `8dc2e25c334e1edd32826f9f47001624bf08099a8804b2b5b6184187b257f752` |
+| RAM diagnostic (29,609,984 bytes) | `ef1ef2192e177a7f4f5d11d06e14019616ee53368dc19f1a7e12c1d3200a73fe` |
+
+**Trial limits** — retain the [discovery abort criteria](phase-9-discovery.md)
+and r2 EPERM limits. Arm private capture before reboot under exclusive
+host control. Stop on a persistent fatal beacon or absent kernel handoff
+within 20 seconds of fastboot disconnect. Use owner power-key recovery
+if needed. The Linux monitor targets return by 55 seconds after handoff
+within the 60-second operator limit. Require all eight thermal zones,
+battery status and prompt return on result or abort. Confirm Android,
+slot A, vbmeta and battery afterward. No retry. Offline monitor checks
+passed for missing handoff, synthetic inventory, refusal and warning
+with command transmission disabled. Physical UFS remains unverified.
+The signature covers packaging only. Fresh device approval required.

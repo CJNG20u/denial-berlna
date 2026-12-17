@@ -1345,3 +1345,9 @@ QEMU no-storage refusal passed. Expanded [recovery fixture](phase-9-install.md)
 restored a missing system image with home retained. Owner accepts boot_a
 and userdata as design targets with the other 75 partitions protected.
 No permanent write approval. Physical UFS remains unverified.
+
+**Verified** — [r3 review and boot #19 preparation](phase-9-boot18.md#boot-19-preparation--r3)
+at candidate `cb5122d`. The independent reviewer cleared one bounded
+RAM diagnostic subject to owner approval. Signature, eleven inputs,
+v3 unpack, boot #17 geometry and package checksums passed locally.
+No CI run for this checkpoint. No r3 device access or permanent writes.
