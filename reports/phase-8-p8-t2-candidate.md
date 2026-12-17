@@ -1,6 +1,10 @@
 # P8-T2 candidate: NT36675 golden CRCs from the image header (host only)
 
-**Status 2026-12-16: r1, pending independent (Codex) review.** No device
+**Status 2026-12-16: r1 reviewed GO** for host packaging and one temporary
+diagnostic boot ([Codex review](phase-8-p8-t2-independent-review.md); no
+blocking findings). Nonblocking notes 1, 3, 4 and 5 are applied below as
+documentation only, so the reviewed Image is unchanged. Note 6 (the stale
+0006 comment) is deferred. No device
 authorization. P8-T2 is the P8-T1 r2 image (boot #15) plus one driver patch,
 [0009](../kernel/phase8/0009-berlna-nt36675-header-golden-crc.patch). It
 changes only the kernel Image. The DTB, initramfs, cmdline, U-Boot and ABL
@@ -20,8 +24,10 @@ stay G1 r2's; the rootfs stays `6cea4766`.
   | ILM | `0x1A2721EB` | `0xC7D7FA8D` |
   | DLM | `0x4D877119` | `0x30F08290` |
 
-  - The values are identical in all 27 recorded attempts across boots #14
-    and #15, whatever the chunk size or clock.
+  - The values are identical in every distinct attempt: all four of boot
+    #15 (different chunk size or clock each) and boot #14's. *Corrected
+    after review:* an earlier count of "27" counted repeated console
+    captures of the same kernel lines.
   - The flags byte read `crc_done=1 ilm=1 dlm=1`.
 
 ## 2. Root cause (Verified offline, pinned image `d7ff2fcb…`)
@@ -61,7 +67,10 @@ memory map, write chunking, no HW reset, no cascade):
 - **CRC bank registers.** Destination `ILM 0x3F128`/`DLM 0x3F12C` (3 bytes),
   length `0x3F118`/`0x3F130` (3 bytes, value = header size), golden
   `0x3F100`/`0x3F104` (4 bytes LE). We write `hw_crc ≥ HWCRC_LEN_3Bytes` →
-  4-byte transfers; stock `hw_crc = 2 > 1` → 4-byte transfers. The phone
+  4-byte transfers; stock `hw_crc = 2 > 1` → 4-byte transfers. Stock masks
+  the third length byte with `0x01`, ours with `0xFF`. This is equal for
+  this image (`EF 26 01`, `7F 45 00`) but would differ for a partition of
+  `0x20000` bytes or more. The phone
   confirms the length and destination: its CRCs cover exactly the header
   ranges.
 - **Partition parsing.** ILM/DLM entries at `0x00`/`0x0C`, info entries
@@ -103,8 +112,12 @@ leaves it alone so that only the root cause changes.
   - **New case `nvt_test_hw_crc_golden`:** boots on attempt 1; golden =
     result = header CRC = big-endian computation ≠ little-endian
     computation.
-  - **Assumption:** with BLD CRC disabled the model refuses to boot, which
-    is stricter than the unknown hardware behaviour.
+  - **Assumption:** these model boundaries are not known from hardware:
+    - with BLD CRC disabled the model refuses to boot, which is stricter
+      than the unknown hardware behaviour;
+    - the flags it reports after a passing check;
+    - its handling of lengths that are not whole words (both real
+      partitions are aligned).
 - **Fixture:** `nvt-kunit-big.bin` now carries its big-endian CRCs at
   `0x18`/`0x1C` (`0x6DC1A8D2`, `0x227A15C8`; pin `9463484b…`). The
   generator's CRC reproduces the stock header values on the stock image.
@@ -149,6 +162,21 @@ The same gates and steps as boot #15:
 - no `bring-up failed`;
 - the touch input device registered;
 - the owner's touch on the Denial home screen moves or selects.
+
+**Stop promptly and return to Android** (in addition to the standing
+cool-board, thermal, recovery and time-window gates) on any of:
+
+- unexpected heating, thermal warnings or loss of temperature readings;
+- display corruption, flicker or panel instability;
+- a sustained interrupt rate on the touch IRQ;
+- repeated watchdog recovery or firmware re-downloads;
+- continuous SPI errors;
+- kernel warnings, a lockup, loss of console response or abnormal power
+  behaviour;
+- a CRC disagreement or failed reset state.
+
+A registered input device alone is not success; boot #15 also registered
+one.
 
 **If it still fails:** stop, return to Android and record. The next
 suspect is the 7/3-byte event-buffer writes (§3).

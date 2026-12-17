@@ -1075,8 +1075,9 @@ rootfs was `6cea4766`.
     `0x00…`).
 - **Verified — hardware CRCs are deterministic:** ILM `0xC7D7FA8D` against
   golden `0x1A2721EB`, DLM `0x30F08290` against `0x4D877119`.
-  - The values are identical in all 27 recorded attempts across boots,
-    whatever the chunk size or clock.
+  - The values are identical in every distinct attempt (four in boot #15,
+    and boot #14's), whatever the chunk size or clock. An earlier count of
+    27 included repeated console captures.
   - Corruption in transit would not give the same wrong CRC at every chunk
     size and clock.
 - **Assumption:** the bytes sent are the bytes stored in SRAM. Readback uses
@@ -1090,3 +1091,31 @@ rootfs was `6cea4766`.
 - **Next (host only):** compare the stock driver's CRC-register setup and
   bootloader sequence against ours, and check the firmware file against
   stock.
+
+### 2026-12-17 · P8-T2: boot #15 root cause found and fixed; Codex GO (host only)
+
+- **Root cause (Verified, offline and independently by Codex):** the
+  NT36675 controller received the firmware intact and computed the correct
+  CRCs. Those equal the image header's ILM `0xC7D7FA8D` and DLM
+  `0x30F08290`.
+  - Our upstream-derived driver programmed golden values from `Crc32()`,
+    which reads little-endian words (`0x1A2721EB`, `0x4D877119`).
+  - NT36675 computes the same CRC-32 over big-endian words.
+  - Stock `nova_0flash_mmi` programs the header values instead, so the
+    bootloader never started our firmware.
+- **Fix:** [0009](../kernel/phase8/0009-berlna-nt36675-header-golden-crc.patch)
+  makes the NT36675 variant use the header values. **Tests:**
+  [0010](../kernel/phase8/0010-nt36536-kunit-hw-crc-model.patch) models the
+  hardware CRC check in the emulator.
+- **Host results:**
+  - KUnit 22/22 and 8/8.
+  - Negative control without 0009: 7/8 touchdiag cases fail, reproducing the
+    phone's signature.
+  - P8-T1 regression passes.
+  - The clean build at `818ed8c` differs from P8-T1 r2 only in the Image
+    (`7bbc5b5e…`), which reproduces.
+- **Review:** Codex GO for packaging and one diagnostic boot
+  ([review](phase-8-p8-t2-independent-review.md),
+  [packet](phase-8-p8-t2-candidate.md)).
+- **Next:** owner signs the P8-T2 review record, then package, then the
+  owner's written approval for boot #16.
