@@ -28,6 +28,8 @@ int main(void)
 	assert(!berlna_discovery_cdb(0x42, 0, 10, 1, 0)); /* UNMAP */
 	assert(!berlna_discovery_cdb(0x8a, 0, 16, 1, 0)); /* WRITE(16) */
 	assert(!berlna_discovery_query(4, 1, 0, 0)); /* WRITE_ATTR */
+	for (unsigned int idn = 14; idn <= 16; idn++)
+		assert(!berlna_discovery_query(6, idn, 0, 0)); /* WriteBooster */
 	unsigned char cdb[] = {0x1b, 0, 0, 0, 0x30, 0};
 	for (unsigned int mask = 0; mask < 64; mask++)
 		assert(berlna_powerdown(cdb, 6, mask&1, mask&2, mask&4, mask&8,

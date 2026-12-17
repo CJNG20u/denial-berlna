@@ -1351,3 +1351,9 @@ at candidate `cb5122d`. The independent reviewer cleared one bounded
 RAM diagnostic subject to owner approval. Signature, eleven inputs,
 v3 unpack, boot #17 geometry and package checksums passed locally.
 No CI run for this checkpoint. No r3 device access or permanent writes.
+
+**Verified** — [boot #19](phase-9-boot19.md) at `6ed2149` reached Linux
+and UFS initialization. Monitor stopped on storage denials before GPT
+inventory. Android recovery confirmed on slot A with matching vbmeta.
+Offline capture replay, fault cases and C predicate tests passed. No CI
+run. No further boot or permanent write authorized.
