@@ -1,0 +1,26 @@
+# Read-only combined trial only. No system data leaves the phone.
+timeout -s KILL 30 /usr/bin/inspect-ufs >/run/target || stop binding
+[ "$(tail -n 1 /run/target)" = '@BOOT@  -' ] || stop boot-content
+marker "P10 BOUND boot_a match and userdata UUID match"
+# The r6 USB functions are reused without a shell, DHCP server or HTTP daemon.
+G=/sys/kernel/config/usb_gadget/berlna
+mount -t configfs configfs /sys/kernel/config && mkdir -p "$G" &&
+    echo 0x1d6b >"$G/idVendor" && echo 0x0104 >"$G/idProduct" &&
+    mkdir -p "$G/configs/c.1" "$G/functions/acm.usb0" "$G/functions/ncm.usb0" &&
+    ln -s "$G/functions/acm.usb0" "$G/configs/c.1/" &&
+    ln -s "$G/functions/ncm.usb0" "$G/configs/c.1/" || stop gadget
+set -- /sys/class/udc/*
+[ "$#" = 1 ] && [ -d "$1" ] && echo "${1##*/}" >"$G/UDC" || stop controller
+ifname=$(cat "$G/functions/ncm.usb0/ifname") &&
+    ip link set "$ifname" up && ip addr add 172.16.42.1/24 dev "$ifname" || stop link
+timeout -s KILL 20 sh -c 'until [ "$(cat /sys/class/udc/*/state)" = configured ]; do sleep 1; done' || stop host
+touch /run/usb-ready
+timeout -s KILL 5 sh -c 'cat /run/markers >/dev/ttyGS0' || stop monitor
+[ "$(awk '/^MemAvailable:/ {print $2}' /proc/meminfo)" -ge 3670016 ] || stop memory
+mount -t tmpfs -o mode=0700,nodev,nosuid,noexec,size=2306m tmpfs /store &&
+    mkdir /store/home /store/stable && echo stable >/store/active || stop ram
+# One bounded download. The digest is embedded in this bootstrap.
+timeout -s KILL 150 wget -q -T 15 -O /store/stable/.incoming http://172.16.42.2:8080/root.img ||
+    stop transfer
+[ "$(stat -c %s /store/stable/.incoming)" = 2415919104 ] &&
+    mv /store/stable/.incoming /store/stable/root.img || stop length

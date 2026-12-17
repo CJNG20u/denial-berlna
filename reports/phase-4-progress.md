@@ -1672,3 +1672,14 @@ No remote CI result for these changes.
 **Inaccessible** — physical writable rescue and disconnected cold boot.
 [Recovery §7](../docs/recovery-plan.md#7-recovery-readiness-checklist-for-full-recovery-and-modifying-operations)
 remains incomplete. No phone command, repeat discovery or write approval.
+
+## Standalone recovery qualification after 726944d
+
+**Verified** — independent Codex review of 726944d versus 6fbcc59 returned
+NO-GO. Empty read-only home prevented session setup, guard failure lacked
+poweroff, bootstrap hashing lacked active supervision, and physical write
+and recovery safeguards remained unproven. The host delta tests a tmpfs
+home as UID 1000 and guard-triggered shutdown. It keeps the root and store
+unchanged, adds bounded thermal sampling and holds the checked descriptor
+through read-only mounting. [R1](standalone-recovery-capture.md) pending.
+No device access or remote CI result.

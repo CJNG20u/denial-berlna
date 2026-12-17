@@ -3,6 +3,8 @@
 source "$(dirname "$0")/../lib.sh"
 assert_no_device_ops
 umask 077
+mode=${3:-installed}
+[[ $mode == installed || $mode == qualtrial ]]
 root=$(realpath -e "${1:?private standalone root}")
 template=$(realpath -e "${2:?17-12 Software Fix GPT template}")
 fit=("$OUT_DIR"/p9-fit-r6.*)
@@ -22,10 +24,11 @@ w=$(mktemp -d "$OUT_DIR/standalone-fit.XXXXXXXX")
 echo "$w"
 cd "$w"
 src=$REPO_ROOT/tools/standalone
-python3 -I -B "$REPO_ROOT/scripts/host/standalone-inputs.py" "$OUT_DIR" "$fit" "$root" "$template"
+python3 -I -B "$REPO_ROOT/scripts/host/standalone-inputs.py" "$OUT_DIR" "$fit" "$root" "$template" "$mode"
 [[ $(fdtget -ts payload.dtb /chosen bootargs) == "$(cat cmdline)" ]]
 sh -n init
 flags=(-I . -Wall -Wextra -Werror -Os "$src/target.c")
+if [[ $mode == qualtrial ]]; then flags+=(-DQUALIFY); fi
 cc -DTARGET_TEST "${flags[@]}" -o target-check
 ./target-check
 aarch64-linux-gnu-gcc -static -s "${flags[@]}" -o target
@@ -46,6 +49,14 @@ while True:
     name = data[pos+110:pos+109+namesize]
     start = (pos+110+namesize+3) & ~3
     end = (start+length+3) & ~3
+    if name == b'usr/lib/berlna/boot-watch':
+        watch = data[start:start+length]
+        cadence = b'if [ $i -lt 60 ]; then sleep 1; else sleep 10; fi'
+        if watch.count(cadence) != 1:
+            sys.exit('unexpected thermal cadence')
+        changes[name] = Path('boot-watch')
+        changes[name].write_bytes(watch.replace(cadence, b'sleep 1').replace(
+            b'1 s for 60 s then 10 s', b'1 s through handoff'))
     if name in changes:
         body = changes.pop(name).read_bytes()
         h[54:62] = f'{len(body):08x}'.encode()
@@ -61,6 +72,7 @@ if changes or any(data[pos:]):
 out.extend(bytes(-len(out) % 512))
 Path('archive.cpio').write_bytes(out)
 PY
+cpio -i --quiet --to-stdout usr/lib/berlna/boot-watch <archive.cpio | cmp - boot-watch
 cpio -i --quiet --to-stdout init <archive.cpio | cmp - init
 cpio -i --quiet --to-stdout usr/bin/inspect-ufs <archive.cpio | cmp - target
 cpio -i --quiet --to-stdout usr/lib/berlna/rootfs-step <archive.cpio | cmp - "$src/root-store"
@@ -97,4 +109,4 @@ cp "$root/root.pin" .
 sha256sum payload.itb kernel.gz payload.dtb cmdline ramdisk.cpio.zst archive.cpio target init root.pin >SHA256SUMS
 sha256sum -c --quiet SHA256SUMS
 head -1 SHA256SUMS
-echo "PASS private read-only boot_a FIT input only. Not signed or approved for hardware."
+echo "PASS private read-only $mode FIT input only. Not signed or approved for hardware."

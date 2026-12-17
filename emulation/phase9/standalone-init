@@ -41,6 +41,13 @@ fi
 verify_release || stop RESCUE
 mount_release || stop ROOT
 # This override lives only in the guest tmpfs. No thermal bypass in the release.
+# Exercise the real guard shutdown policy with a simulated monitoring fault.
+cat >/new/etc/systemd/system/berlna-session-guard.service.d/test.conf <<'FAULT'
+[Service]
+Type=oneshot
+ExecStart=
+ExecStart=/usr/bin/false
+FAULT
 cat >/new/etc/systemd/system/fixture.service <<'UNIT'
 [Unit]
 Description=Standalone systemd disk test
@@ -52,7 +59,8 @@ StandardOutput=tty
 TTYPath=/dev/ttyAMA0
 StandardError=inherit
 ExecStart=/usr/bin/bash -ec 'test "$(cat /proc/1/comm)" = systemd; mountpoint -q /home; test -x /usr/bin/deniald; test "$(cat /etc/denial-release)" = berlna-standalone-trial-1; test ! -b /dev/vdb; echo "P10 SYSTEMD DISK ROOT"'
-ExecStartPost=/usr/bin/systemctl --no-block poweroff
+ExecStartPost=/usr/bin/setpriv --reuid=denial --regid=denial --init-groups /usr/bin/bash -ec 'test "$(id -u)" = 1000; cd /home/denial; test -s .config/denial/settings.json; touch .session-test; echo "P10 USER HOME"'
+ExecStartPost=/usr/bin/systemctl --no-block start berlna-session-guard.service
 UNIT
 start_system
 stop HANDOFF

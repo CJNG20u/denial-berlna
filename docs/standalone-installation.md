@@ -37,8 +37,8 @@ to select the destination.
    eight-zone thermal admission, watchdog and clean shutdown in one
    session where timing permits. Exercise repair on a disposable RAM
    fixture only. This requires a new reviewed payload and operation limits.
-   The current boot_a FIT expects an installed store and cannot serve as
-   that rescue payload. The #24 approval and monitor timings are spent.
+   The installed FIT expects an existing store. Use the separate external RAM candidate for
+   qualification only. The #24 approval and monitor timings are spent.
 3. **Persistent userdata operation, separately gated.** Immediately
    before any authorized write, require the private #24 capture pin,
    unique matching controller and LUN, fresh dual GPT CRCs, equal mirrors,

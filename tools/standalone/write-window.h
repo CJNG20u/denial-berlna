@@ -2,7 +2,11 @@
 // Offline transport-policy model only. No command submission or gate opener.
 // Future enforcement must derive the UFS LUN and transfer length in the driver
 // and invalidate the binding on reset, revalidation, timeout and media change.
+#ifdef __KERNEL__
+#include <linux/types.h>
+#else
 #include <stdint.h>
+#endif
 
 struct media_binding {
 	uint64_t capacity_bytes;

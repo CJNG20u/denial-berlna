@@ -1,0 +1,109 @@
+#!/usr/bin/env bash
+# Synthesize six disposable UFS LUNs. Never attach host devices to the VM.
+source "$(dirname "$0")/../scripts/lib.sh"
+assert_no_device_ops
+umask 077
+fit=$(realpath -e "${1:?combined trial directory}")
+template=$(realpath -e "${2:?pinned GPT template}")
+(cd "$fit" && sha256sum -c --quiet SHA256SUMS && grep -q 'berlna.qualtrial=1' cmdline)
+base=("$OUT_DIR"/p9-fit-r6.*)
+(cd "$base" && sha256sum -c --quiet "$REPO_ROOT/kernel/phase9/discovery-r6.sha256")
+build=("$OUT_DIR"/p9-discovery.*)
+w=$(mktemp -d)
+trap 'rm -rf "$w"' EXIT
+cd "$w"
+export TMPDIR="$w"
+mkdir -p init/{bin,sys,proc,dev}
+(cd init && cpio -id --quiet bin/busybox <"$fit/archive.cpio" && ln -s busybox bin/sh)
+cp "$build/obj/drivers/ufs/host/ufshcd-pci.ko" init/pci.ko
+echo '2a0705c5ce0bf929fcfba4795caaf774d644e83917aa5bacf22b78ab7336eea4  init/pci.ko' | sha256sum -c --quiet -
+cp "$fit/target" init/physical
+python3 -I -B - "$REPO_ROOT" "$OUT_DIR" "$template" <<'PY'
+import hashlib, struct, sys, zlib
+from pathlib import Path
+repo, out, template = map(Path, sys.argv[1:])
+sys.path.insert(0, str(repo/'scripts/host'))
+import phase9_target as t
+layout = list(t.template_entries(t.pinned(template,t.TEMPLATE)))
+ref = t.pinned(out/'device-backup/partitions.txt',t.REFERENCE)
+unique = t.observation(t.pinned(out/'milestone-boot24/acm.log',t.CAPTURE))
+sizes = {n:int(s) for n,_,s in (r.split() for r in ref.decode().splitlines())}
+for lun in range(6):
+    size = sizes['sd'+chr(97+lun)]
+    end = size//4096-1
+    table = bytearray(16384)
+    for l,i,name,start,last,_ in layout:
+        if l != lun:
+            continue
+        guid = bytes([i,l+1])
+        if name == 'userdata':
+            last, guid = end-5, unique
+        struct.pack_into('<16s16sQQQ72s',table,(i-1)*128,b'type',guid,start,last,0,name.encode('utf-16-le'))
+    with open(str(lun),'xb') as f:
+        f.truncate(size)
+        mbr = bytearray(512)
+        mbr[450] = 0xee
+        struct.pack_into('<II',mbr,454,1,end)
+        mbr[510:] = b'\x55\xaa'
+        f.write(mbr)
+        for at,other,start in ((1,end,2),(end,1,end-4)):
+            hdr = bytearray(struct.pack('<8sIIIIQQQQ16sQIII',b'EFI PART',65536,92,0,0,at,other,
+                6,end-5,bytes([lun+1]),start,128,128,zlib.crc32(table)))
+            struct.pack_into('<I',hdr,16,zlib.crc32(hdr))
+            f.seek(at*4096)
+            f.write(hdr)
+            f.seek(start*4096)
+            f.write(table)
+        if lun == 3:
+            data = (out/'device-backup/images/boot_a.img').read_bytes()
+            t.require(hashlib.sha256(data).hexdigest() ==
+                      '0d0d2d7602e2f3d38e28dade70d75215a2ef97e2f228c77efc0caaaaabc2d774','boot pin')
+            f.seek(163552*4096)
+            f.write(data)
+# Exact same checker with PCI path substituted for platform transport.
+Path('inspect.c').write_text((repo/'kernel/phase9/inspect.c').read_text().replace(
+    '"/1d84000.ufshc/"','"/pci0000:00/"'))
+Path('pci.c').write_text((repo/'tools/standalone/target.c').read_text().replace(
+    '../../kernel/phase9/inspect.c','inspect.c').replace('/sys/devices/platform/soc@0/1d84000.ufshc/',
+    '/sys/devices/platform/4010000000.pcie/pci0000:00/0000:00:01.0/'))
+PY
+aarch64-linux-gnu-gcc -I "$fit" -DQUALIFY -static -Wall -Werror -Os -s pci.c -o init/pci
+mkdir negative
+echo 'static const unsigned char expected_uuid[16] = {0x01};' >negative/target.h
+aarch64-linux-gnu-gcc -I negative -I "$fit" -DQUALIFY -static -Wall -Werror -Os -s pci.c -o init/refuse
+cat >init/init <<'INIT'
+#!/bin/sh
+export PATH=/bin
+/bin/busybox --install -s /bin
+mount -t devtmpfs devtmpfs /dev
+mount -t sysfs sysfs /sys
+mount -t proc proc /proc
+insmod /pci.ko
+sleep 4
+if /physical || /refuse; then echo 'P10 UNSAFE'; else
+    if /pci >/result && [ "$(tail -n 1 /result)" = '0d0d2d7602e2f3d38e28dade70d75215a2ef97e2f228c77efc0caaaaabc2d774  -' ]; then
+        echo 'P10 MATCH'
+    else
+        echo 'P10 REFUSE'
+        head -1 /result | cut -c1-18
+    fi
+fi
+poweroff -f
+INIT
+chmod 755 init/init
+(cd init && find . | cpio -o --quiet -H newc) >fixture
+args=()
+for i in {0..5}; do
+    args+=(-drive "file=$i,format=raw,if=none,id=d$i,snapshot=on"
+           -device "ufs-lu,drive=d$i,bus=ufs0,lun=$i")
+done
+for result in MATCH REFUSE; do
+    timeout -k 3 85 qemu-system-aarch64 -M virt -cpu max -smp 2 -m 1536 -nic none -nographic -no-reboot \
+        -kernel "$base/Image" -initrd fixture -device ufs,id=ufs0 "${args[@]}" \
+        -append 'console=ttyAMA0 rdinit=/init panic=-1' >log 2>&1 || { tail -10 log; exit 1; }
+    grep -q "^P10 $result" log && grep -q 'Power down' log || { tail -15 log; exit 1; }
+    echo "PASS six virtual LUNs, physical transport and UUID negative checks, installed boot content $result"
+    if [[ $result == MATCH ]]; then
+        python3 -I -c 'f=open("3","r+b"); f.seek(163552*4096); f.write(b"!"); f.close()'
+    fi
+done

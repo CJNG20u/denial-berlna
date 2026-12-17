@@ -45,7 +45,7 @@ boot() {
         -append "console=ttyAMA0 rdinit=/init panic=-1 p10.rescue=$mode p10.full=$fulltest systemd.unit=fixture.service systemd.show_status=1" >"$log" 2>&1 ||
         { tail -18 "$log"; exit 1; }
     grep -F "P10 $expect" "$log" || { tail -18 "$log"; exit 1; }
-    if [[ $expect == 'SYSTEMD DISK ROOT' ]]; then grep -F 'P10 LOOP RELEASED' "$log"; fi
+    if [[ $expect == 'SYSTEMD DISK ROOT' ]]; then grep -F 'P10 USER HOME' "$log"; grep -F 'P10 LOOP RELEASED' "$log"; fi
     if [[ -n $full ]]; then grep -F 'P10 FULL STORE' "$log"; return; fi
     [[ $(debugfs -R 'cat /home/retained' store.img 2>/dev/null) == previous ]]
 }

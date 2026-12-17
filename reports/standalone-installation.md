@@ -80,3 +80,43 @@ phone desktop. The rescue test assumes a trusted intact outer filesystem.
 The trial FIT enforces read-only UFS. An actual installer and emergency
 environment require a different independently reviewed storage policy.
 There is no approved destructive request.
+
+## Combined qualification candidates after 726944d
+
+**Verified on host only** — reused r6 Image, hardware DT settings and the
+original root and store. Superseding FITs, both 28683921 bytes and placement
+GUARDED, generated with standalone-fit.sh ROOT GPT and optional qualtrial.
+
+| Role | SHA-256 |
+|---|---|
+| Read-only installed trial | b1b2e429ecea319b3e9c3ed664448b30082a1a234a69d07d5d4ec68bdcde30de |
+| External RAM qualification | bed1282eba0f087db0b88df9ee30d7b839c39e3e4e37dcc715e4a294a9776e88 |
+
+- check-standalone-binding.sh exercised all six emulated UFS LUNs with
+  dual synthetic GPTs and the private UUID. The physical checker refused
+  PCI. Substituting the PCI path for the fixture accepted the archived
+  boot_a at LUN 3 entry 19, LBAs 163552–188127, and refused a wrong
+  userdata UUID and one changed boot byte. Actual boot placement and
+  unique boot GUID still require live evidence.
+- standalone-ufs-build.sh and check-standalone-ufs.sh exercised the
+  driver on virtual PCI UFS only. The same-capacity wrong LUN, super,
+  backup GPT and crossing requests failed. Both endpoint sectors, flush
+  and post-shutdown readback passed. This is a timed virtual fixture,
+  without hardware binding. No production write grant exists.
+- check-standalone-transfer.sh used the original r6 kernel and restricted
+  virtual Ethernet to load the verified 2.25 GiB root into RAM without
+  any disk. The full store and external transfer both passed ARM64
+  systemd, UID 1000 session writes and simulated guard-fault poweroff
+  through loop release. The fixture substitutes a service for the GPU
+  desktop. Initial virtual network DNS collision and sandbox socket
+  denial were resolved with a distinct address and local socket permission.
+- standalone-recovery.py verified 38 images and live FDT against both
+  records and confirmed the signed active metadata digest. Zero of four
+  eligible local Android images matched the boot descriptor. Missing
+  recovery evidence remains a hard stop.
+
+**Inaccessible** — actual host USB monitor and return timing for the new
+trial, physical writable rescue, durable home, controller reset and power
+loss, independent ABL recovery and persistent boot acceptance. Neither
+FIT is a boot wrapper. Prior approval, signatures and #24 deadlines do
+not transfer. See [read-only backup scope](standalone-recovery-capture.md).

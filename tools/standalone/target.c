@@ -5,6 +5,7 @@
 #undef main
 #include <sys/sysmacros.h>
 #include "target.h"
+#include <sys/mount.h>
 
 static int bound(const struct part *parts)
 {
@@ -14,6 +15,14 @@ static int bound(const struct part *parts)
 		parts[25].last + 1 == p->first;
 }
 
+static int boot_bound(const struct part *parts)
+{
+	const struct part *p = parts + 18;
+	return p->first == 163552 && p->last == 188127 &&
+		parts[17].last + 1 == p->first && p->last + 1 == parts[19].first &&
+		memcmp(p->guid, expected_uuid, 16) && memcmp(p->guid, (char[16]){0}, 16);
+}
+
 #ifndef TARGET_TEST
 static int opened(char disk, int partition, uint64_t bytes)
 {
@@ -21,7 +30,10 @@ static int opened(char disk, int partition, uint64_t bytes)
 	struct stat st;
 	int ro, size;
 	uint64_t length;
-	snprintf(name, sizeof(name), "sd%c%s", disk, partition ? "27" : "");
+	if (partition)
+		snprintf(name, sizeof(name), "sd%c%d", disk, partition);
+	else
+		snprintf(name, sizeof(name), "sd%c", disk);
 	snprintf(path, sizeof(path), "/dev/%s", name);
 	int fd = open(path, O_RDONLY | O_NOFOLLOW | O_CLOEXEC);
 	if (fd < 0)
@@ -49,41 +61,63 @@ int main(void)
 {
 	if (inspect_all())
 		return 1;
-	char selected = 0;
+	int boot = -1, data = -1;
+	unsigned seen = 0;
 	for (char disk = 'a'; disk <= 'f'; disk++) {
 		char path[128], resolved[PATH_MAX], expected[256];
-		unsigned host;
+		unsigned host, lun;
 		snprintf(path, sizeof(path), "/sys/class/block/sd%c", disk);
 		if (!realpath(path, resolved) ||
-		    sscanf(resolved, "/sys/devices/platform/soc@0/1d84000.ufshc/host%u", &host) != 1)
+		    sscanf(resolved, "/sys/devices/platform/soc@0/1d84000.ufshc/host%u/target%*u:0:0/%*u:0:0:%u/",
+			   &host, &lun) != 2 || lun >= 6 || (seen & (1U << lun)))
 			return 1;
+		seen |= 1U << lun;
 		snprintf(expected, sizeof(expected),
-			 "/sys/devices/platform/soc@0/1d84000.ufshc/host%u/target%u:0:0/%u:0:0:4/block/sd%c",
-			 host, host, host, disk);
+			 "/sys/devices/platform/soc@0/1d84000.ufshc/host%u/target%u:0:0/%u:0:0:%u/block/sd%c",
+			 host, host, host, lun, disk);
 		if (strcmp(expected, resolved))
-			continue;
-		snprintf(path, sizeof(path), "/sys/class/block/sd%c27", disk);
-		size_t n = strlen(expected);
-		snprintf(expected+n, sizeof(expected)-n, "/sd%c27", disk);
-		if (selected || !realpath(path, resolved) || strcmp(expected, resolved) ||
-		    !sysvalue(disk, 27, "partition", 27) || !sysvalue(disk, 27, "ro", 1) ||
-		    !sysvalue(disk, 27, "start", 31229952) || !sysvalue(disk, 27, "size", 463615960))
 			return 1;
-		const uint64_t capacity = 253361127424ULL;
-		int fd = opened(disk, 0, capacity), part = opened(disk, 1, 237371371520ULL);
+		if (lun != 3 && lun != 4)
+			continue;
+		const int index = lun == 3 ? 19 : 27;
+		const uint64_t capacity = lun == 3 ? 1258291200ULL : 253361127424ULL;
+		const uint64_t size = lun == 3 ? 100663296ULL : 237371371520ULL;
+		snprintf(path, sizeof(path), "/sys/class/block/sd%c%d", disk, index);
+		size_t n = strlen(expected);
+		snprintf(expected+n, sizeof(expected)-n, "/sd%c%d", disk, index);
+		if (!realpath(path, resolved) || strcmp(expected, resolved) ||
+		    !sysvalue(disk, index, "partition", index) || !sysvalue(disk, index, "ro", 1) ||
+		    !sysvalue(disk, index, "start", lun == 3 ? 163552*8 : 31229952) ||
+		    !sysvalue(disk, index, "size", size/512))
+			return 1;
+		int fd = opened(disk, 0, capacity), part = opened(disk, index, size);
 		struct part parts[maxparts] = {0};
 		if (fd < 0 || part < 0 || !tables(fd, capacity, parts) ||
-		    !matches('e', capacity, parts) || !bound(parts))
+		    !matches('a' + lun, capacity, parts) ||
+		    !(lun == 3 ? boot_bound(parts) : bound(parts)))
 			return 1;
 		close(fd);
-		close(part);
-		selected = disk;
+		if (lun == 3)
+			boot = part;
+		else
+			data = part;
 	}
-	if (!selected)
+	if (seen != 63 || boot < 0 || data < 0)
 		return 1;
-	// Private PID 1 pipe only. No path is taken from the label or command line.
-	printf("/dev/sd%c27\n", selected);
-	return 0;
+#ifdef QUALIFY
+	// Only the pre-installation RAM trial compares the installed Android
+	// backup. No userdata content is opened for reading or mounted.
+	if (dup2(boot, STDIN_FILENO) < 0 || fflush(stdout))
+		return 1;
+	execl("/bin/busybox", "busybox", "sha256sum", (char *)NULL);
+	return 1;
+#else
+	// Keep the validated descriptor alive until mount resolves its dev_t.
+	char source[64];
+	snprintf(source, sizeof(source), "/proc/self/fd/%d", data);
+	return mount(source, "/store", "ext4", MS_RDONLY | MS_NOSUID | MS_NODEV | MS_NOEXEC,
+		     "noload") != 0;
+#endif
 }
 #else
 #include <assert.h>
@@ -109,6 +143,21 @@ int main(void)
 	p->last++;
 	parts[25].last--;
 	assert(!bound(parts));
-	puts("PASS private UUID, both LBA boundaries and super adjacency");
+	p = parts + 18;
+	p->first = 163552;
+	p->last = 188127;
+	parts[17].last = 163551;
+	parts[19].first = 188128;
+	assert(!boot_bound(parts));
+	memcpy(p->guid, expected_uuid, 16);
+	assert(!boot_bound(parts));
+	p->guid[0] ^= 1;
+	assert(boot_bound(parts));
+	parts[17].last--;
+	assert(!boot_bound(parts));
+	parts[17].last++;
+	p->last++;
+	assert(!boot_bound(parts));
+	puts("PASS private UUID, userdata and boot_a boundaries, adjacent partitions");
 }
 #endif

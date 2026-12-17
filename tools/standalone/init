@@ -9,6 +9,9 @@ stop() {
 marker() {
     echo "BERLNA-DIAG: $*" >>/run/markers
     echo "BERLNA-DIAG: $*" >/dev/kmsg
+    if [ -e /run/usb-ready ]; then
+        echo "BERLNA-DIAG: $*" >/dev/ttyGS0
+    fi
 }
 mount -t devtmpfs devtmpfs /dev || stop dev
 mount -t proc proc /proc && mount -t sysfs sysfs /sys || stop sys
@@ -31,10 +34,16 @@ until [ -b /dev/sdf ] && g1_admit; do
     [ "$tries" -lt 30 ] || stop admission
     sleep 1
 done
-timeout -s KILL 10 /usr/bin/inspect-ufs >/run/target || stop binding
-node=$(tail -n 1 /run/target)
-case "$node" in /dev/sd[a-f]27) ;; *) stop target ;; esac
-mount -t ext4 -o ro,noload,nosuid,nodev,noexec "$node" /store || stop store
+# Independent wall-clock ceiling and time-bounded eight-zone sampling while
+# transfer, verification and the GPU probe run. Never wait for a stuck reader.
+(sleep 240; stop deadline) &
+(
+    while timeout -s KILL 3 sh -c '. /usr/lib/berlna/g1-admission && g1_admit'; do
+        sleep 1
+    done
+    stop thermal
+) &
+@SOURCE@
 verify_release && g1_admit && mount_release || stop release
 # G2 writes its two firmware copies and config to RAM only. Check them
 # against the bytes already provisioned in the verified immutable image.
@@ -45,6 +54,7 @@ for f in etc/denial/session.conf usr/lib/firmware/qcom/a660_sqe.fw usr/lib/firmw
     cmp "/new/$f" "/run/probe/$f" || stop gpu-files
 done
 g1_admit || stop thermal
+marker "P10 VERIFIED RAM handoff"
 kill -TERM -1 2>/dev/null
 sleep 1
 kill -KILL -1 2>/dev/null

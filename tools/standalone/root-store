@@ -17,7 +17,8 @@ mount_release() {
         [ -x /new/usr/lib/berlna/session-guard ] &&
         [ "$(readlink /new/etc/systemd/system/serial-getty@ttyGS0.service)" = /dev/null ] &&
         [ ! -e /new/etc/systemd/system/serial-getty@ttyGS0.service.d/autologin.conf ] &&
-        mount --bind /store/home /new/home || return 1
+        mount -t tmpfs -o mode=0755,nosuid,nodev,size=256m tmpfs /new/home || return 1
+    # Never import unverified home content into the qualification session.
     # Transient system state. The verified ext4 image stays read-only.
     for tree in etc var; do
         mkdir -p "/run/$tree" &&
@@ -25,6 +26,9 @@ mount_release() {
             cp -a "/new/$tree/." "/run/$tree/" &&
             mount --move "/run/$tree" "/new/$tree" || return 1
     done
+    guard=/new/etc/systemd/system/berlna-session-guard.service
+    plain_file "$guard" && mkdir -p "$guard.d" &&
+        printf '[Unit]\nFailureAction=poweroff\nSuccessAction=poweroff\n' >"$guard.d/shutdown.conf"
 }
 prepare_shutdown() {
 # Exercise final root teardown from RAM, after systemd leaves the loop mount.
