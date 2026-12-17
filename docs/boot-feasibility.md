@@ -6,7 +6,12 @@ PBL → XBL → ABL (`MBM-3.0`, Motorola LinuxLoader) → Android boot image **h
 generic ramdisk) + `vendor_boot` (vendor ramdisk + **DTB**) + separate `dtbo`. Recovery-as-boot, A/B, no
 `init_boot`. The bootloader is unlocked (orange state), so ABL accepts unsigned images.
 
-## 2. Open questions that block an experimental boot (not host development)
+## 2. Historical open questions from the pre-chainloader plan
+
+This list predates the RAM-only U-Boot chainloader. It records the original
+direct-kernel uncertainties and is not, by itself, the current go/no-go gate.
+Use the later phase reports and the exact operation record for current
+evidence; no later result authorizes a new device operation.
 
 1. **DTB selection.** With header v3, ABL takes the DTB from `vendor_boot`, picks an entry by
    `qcom,msm-id`/`qcom,board-id`, then applies a `dtbo` overlay by index (`dtbo_idx=5`). The production board-id
@@ -16,9 +21,13 @@ generic ramdisk) + `vendor_boot` (vendor ramdisk + **DTB**) + separate `dtbo`. R
 2. **DTBO overlay failure behaviour.** If ABL applies the Moto `dtbo` to a mainline DTB, the overlay will fail.
    Whether ABL then aborts, ignores it, or boots anyway is unknown. Typical workaround: pass an empty dtbo via
    `fastboot boot` only (never flash). Needs confirmation.
-3. **`fastboot boot` support** on this ABL with a v3 image. Many Moto ABLs support it, but it's **unverified** for
-   berlna. With header v3, `fastboot boot` sends only a `boot` image, and the flashed `vendor_boot` (stock DTB) stays in
-   use. A mainline DTB may therefore need to be appended or included differently. This is the key technical unknown.
+3. **`fastboot boot` support** on this ABL with a v3 image. This is **Verified for the exact wrapper family tried in
+   boots #18–21**: boot #18 reported image acceptance, and #19–21 reached Linux handoff. This does not establish
+   universal support for arbitrary v3 images or authorize another trial. With header v3, the ABL receives only a `boot`
+   image and the flashed `vendor_boot` (stock DTB) remains in use; the reviewed wrapper uses U-Boot to pass its own
+   validated Linux FIT/DTB. See [Phase 9 boot #18](../reports/phase-9-boot18.md),
+   [#19](../reports/phase-9-boot19.md), [#20](../reports/phase-9-boot20.md), and
+   [#21](../reports/phase-9-boot21.md).
 4. **Framebuffer handoff:** whether the panel stays lit after ABL and at which reserved-memory address.
 5. **Debug output:** no known UART pads. The first-boot signal will be USB gadget enumeration, pstore/ramoops
    after a warm reboot, or simple-framebuffer.

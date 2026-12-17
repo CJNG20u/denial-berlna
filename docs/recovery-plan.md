@@ -13,7 +13,7 @@
 | LineageOS for berlna (official) | Maintained, lineage-24.0 | Alternative recovery path, but it overwrites partitions |
 | Bootloader fastboot mode | Present, unlocked | Primary recovery interface as long as ABL is intact |
 | Blankflash / EDL (Qualcomm 9008) | lolinet's index still links a `2021/berlna/blankflash/` directory, but it returns 404 (moved out under the retention policy). Nothing obtained or verified | **No berlna blankflash available.** Treat hard-brick recovery as unavailable |
-| `fastboot boot` (RAM boot) | **Observed on this unit in boots #18–21.** The owner used the path for temporary trials; #18 needed Power-key recovery. Boot #19 returned after an unrecognized storage event; #20 returned after `P9-REFUSED`, and #21 after `table-location` refusal. This does not guarantee a future return or establish full recovery. Each trial remains a device operation requiring exact independent review and owner approval. |
+| `fastboot boot` (RAM boot) | **Observed on this unit in boots #18–21.** The owner used the path for temporary trials; #18 needed Power-key recovery. Boot #19 returned after an unrecognized storage event; #20 returned after `P9-REFUSED`, and #21 after `table-location` refusal. This demonstrates acceptance/handoff for those exact wrappers only; it does not guarantee a future return or establish full recovery. Each trial remains a device operation requiring exact independent review and owner approval. |
 
 ## 2. Partitions that must never be modified
 

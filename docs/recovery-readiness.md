@@ -181,13 +181,14 @@ operation.
 
 **Verified physical recovery evidence:** the owner/host reports for boots
 #18–21 record return to Android on slot A with matching vbmeta. Boot #18
-required owner power-key recovery after U-Boot fatal 56. Boots #19–21 had a
-monitored Linux return after refusal/result. Boot #21 read both GPT headers on
-the first physical disk and stopped before the entry arrays. No partition
-write, flash, erase, format, slot change, or filesystem mount was reported.
-These four outcomes improve the evidence for the RAM-only return path; they
-are not a guarantee and do not rule out UFS controller or firmware state
-changes.
+required owner power-key recovery after U-Boot fatal 56. Boot #19's monitor
+requested return after an **unrecognized storage event**; neither inventory
+nor refusal marker arrived. Boot #20 returned after `P9-REFUSED`; boot #21
+after `table-location` refusal. Boot #21 read both GPT headers on the first
+physical disk and stopped before the entry arrays. No partition write, flash,
+erase, format, slot change, or filesystem mount was reported. These four
+outcomes improve the evidence for the RAM-only return path; they are not a
+guarantee and do not rule out UFS controller or firmware state changes.
 
 **Independent request-readiness review:** Kimi K3.1 Pro reviewed the packaged
 boot #22 operation and returned **READY TO REQUEST OWNER APPROVAL**, not
