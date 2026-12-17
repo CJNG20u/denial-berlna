@@ -1384,3 +1384,20 @@ Array location refused before inventory. Android recovery confirmed.
 Reproduced one possible explanation offline. Four synthetic layouts,
 20 fault cases and QEMU virtual UFS and refusal tests passed. No CI
 run. Host-only r5 awaits review. No further device approval.
+
+### Phase 9 r5 handoff · host artifact audit
+
+**Verified on the host** at `18bad5f`. The saved r5 seven-file manifest and
+five input hashes pass. FIT embedded kernel, DTB and ramdisk match the saved
+components; the saved build Image matches byte-for-byte. The padded zstd
+frame decodes to the preserved cpio archive using libzstd first-frame
+decoding. No rebuild or emulator run was repeated. See
+[the r5 handoff](phase-9-r5-handoff.md).
+
+**Blocked** — no independent r5 review is available. AGENTS.md assigns Codex
+CLI the independent kernel and safety review role, and Codex is unavailable
+in this session. An unsigned, pending owner-record draft is prepared outside
+Git. The existing Phase 9 packager is r4-only; r5 packaging needs a separately
+reviewed, digest-pinned path. No signature, package, or device operation.
+Boot #22 has no exact wrapper digest to approve; physical inventory remains
+unvalidated. Writable recovery and standalone cold boot remain Inaccessible.
