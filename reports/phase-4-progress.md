@@ -1613,3 +1613,14 @@ a stricter storage check and prompt handling. Tests now simulate both
 USB sessions. The initial disconnect mutation hit only the bootloader
 disconnect and was corrected to include Linux. Updated [operation pins
 and rehearsal](phase-9-boot24-operation.md). Remote CI has not run.
+
+### Phase 9 · boot #24 review closure
+
+**Verified** — independent Codex re-review of
+`015d747d6cecbbb5b1593598d758c0a56a6bef77` closed all three findings.
+[Review evidence](phase-9-boot24-review.md). Ready to request one
+conditional owner approval. No hardware operation or preflight performed.
+The staged privacy scan passed. The full-tree scanner rejected the
+unchanged 1,676,347-byte Phase 7 home screenshot under its 1 MiB rule
+(identical at 9958ff8). No remote CI result claimed. The push uses
+`[skip ci]` to avoid rebuilding unchanged components.
