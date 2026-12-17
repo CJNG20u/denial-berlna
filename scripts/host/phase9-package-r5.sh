@@ -40,12 +40,18 @@ python3 -I -B scripts/host/phase9-review-pins.py \
 	--source-path AGENTS.md \
 	--source-path kernel/phase9/inspect.c \
 	--source-path kernel/phase9/discovery-r5.sha256 \
+	--source-path kernel/phase8/p8-g2.inputs \
+	--source-path scripts/lib.sh \
+	--source-path scripts/mkbootimg-toolchain.sh \
+	--source-path scripts/sources.lock \
+	--source-path scripts/mkbootimg.sha256 \
 	--source-path scripts/host/phase9-repack.sh \
 	--source-path scripts/host/phase9-package-r5.sh \
 	--source-path scripts/host/phase9-review-pins.py \
 	--source-path scripts/host/review-record.py \
 	--source-path scripts/host/phase9_events.py \
 	--source-path tests/phase9-gpt.py \
+	--source-path tests/check-bootimg-v3.py \
 	--source-path tests/test-phase9-review-pins.py \
 	--source-path tests/phase4-regressions.py \
 	--source-path scripts/README.md
