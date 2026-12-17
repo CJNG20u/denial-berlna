@@ -1,4 +1,4 @@
-# P8-G2 GPU probe (r3). SOURCED (BusyBox sh) by the G2 rootfs step, after the
+# P8-G2 GPU probe (r4). SOURCED (BusyBox sh) by the G2 rootfs step, after the
 # root is verified and before the final G1 thermal admission and the switch,
 # so that admission re-checks every zone, both GPU zones included, after the
 # probe. Expects marker(). Reads /run/kwatch (boot-watch's kernel record copy).
@@ -12,11 +12,14 @@
 #   - msm-gpu-diag info and submit both passed within their limits (submit
 #     fails on an unreadable fault counter, r3);
 #   - the kernel records between two sentinels this probe writes, one before
-#     info and one after submit, were all collected (the end sentinel reached
-#     /run/kwatch), and none of them is a GPU, GMU, GPUCC, ZAP or SMMU record
-#     at error level or worse, or carries a fault word (r2 review B2b: the
-#     GMU watchdog record is at error level);
-#   - no devcoredump exists;
+#     info and one after submit, were all collected: both sentinels are in
+#     /run/kwatch in boot-watch's exact form, in order, once each, and there
+#     is no BERLNA-KWATCH gap record between them (boot-watch-g2.patch writes
+#     one when kmsg overwrote records before the collector read them; r3
+#     review B2b). None of the records is a GPU, GMU, GPUCC, ZAP or SMMU
+#     record at error level or worse, or carries a fault word (r2 review B2b:
+#     the GMU watchdog record is at error level);
+#   - the devcoredump class exists and holds no dump;
 #   - the G2 session.conf replaced the root's.
 # Any failure to read or scan the evidence is a refusal, not a clean result.
 #
@@ -39,30 +42,35 @@ g2_sentinel() { # WHAT NONCE
 }
 
 # g2_gpu_scan NONCE: exit 0 clean, 1 fault evidence (printed), 2 the evidence
-# could not be established (no kwatch, sentinels missing or out of order).
+# could not be established (no kwatch; sentinels missing, repeated, out of
+# order or malformed; a malformed record or a collection gap between them;
+# no devcoredump class).
 g2_gpu_scan() {
 	i=0
-	until grep -q "BERLNA-G2: probe-end $1\$" /run/kwatch 2>/dev/null; do
+	until grep -q "^K\[ *[0-9]*\.[0-9]*\] <4> BERLNA-G2: probe-end $1\$" /run/kwatch 2>/dev/null; do
 		i=$((i + 1))
 		[ "$i" -le 10 ] || { echo "end sentinel not collected within 10 s"; return 2; }
 		sleep 1
 	done
-	awk -v start="BERLNA-G2: probe-start $1" -v end="BERLNA-G2: probe-end $1" '
-	function tail_is(s, t) { return length(s) >= length(t) && substr(s, length(s) - length(t) + 1) == t }
-	tail_is($0, start) { if (state) bad = 1; state = 1; next }
-	tail_is($0, end) { if (state != 1) bad = 1; state = 2; next }
+	awk -v nonce="$1" -v start="BERLNA-G2: probe-start $1" -v end="BERLNA-G2: probe-end $1" '
+	function is(s, t) { return s ~ /^K\[ *[0-9]+\.[0-9]+\] <4> BERLNA-G2: probe-/ && substr(s, index(s, "BERLNA-G2: ")) == t }
+	is($0, start) { if (state) bad = 1; state = 1; next }
+	is($0, end) { if (state != 1) bad = 1; state = 2; next }
+	/BERLNA-G2: probe-/ && index($0, " " nonce) { bad = 1 } # this nonce in any other form
 	state == 1 {
 		if ($0 !~ /^K\[ *[0-9]+\.[0-9]+\] <[0-7]> /) { bad = 1; next }
+		if ($0 ~ /BERLNA-KWATCH gap/) { print; bad = 1; next }
 		match($0, /\] <[0-7]> /); lvl = substr($0, RSTART + 3, 1) + 0
-		if ($0 ~ /3d00000|3d6a000|3d90000|3da0000|[Aa]dreno|a6xx|[Gg][Mm][Uu]|msm_gpu|hangcheck|gpu_cc|gpucc|[Zz][Aa][Pp]|arm-smmu|devcoredump/ &&
+		if ($0 ~ /3d00000|3d6a000|3d90000|3da0000|[Aa]dreno|a6xx|[Gg][Mm][Uu]|[Gg][Pp][Uu]|hangcheck|[Zz][Aa][Pp]|arm-smmu|devcoredump/ &&
 		    (lvl <= 3 || $0 ~ /[Ff]ault|[Ee]rror|ERROR|[Ff]ail|[Tt]imeout|timed out|(^|[^A-Za-z])[Hh]ang|hangcheck|lockup|[Hh]ung |[Rr]ecover|[Cc]rash|[Ww]atchdog|[Ee]xpired|[Aa]bort|[Ss]tall|WARNING|BUG|[Oo]ops|[Pp]anic/)) {
 			print; n++
 		}
 	}
 	END {
-		if (bad || state != 2) { print "sentinels missing or out of order"; exit 2 }
+		if (bad || state != 2) { print "evidence incomplete: sentinels missing, repeated or out of order, a malformed record or a collection gap"; exit 2 }
 		exit n ? 1 : 0
 	}' /run/kwatch || return $?
+	[ -d /sys/class/devcoredump ] || { echo "no devcoredump class"; return 2; }
 	for d in /sys/class/devcoredump/devcd*; do
 		[ -e "$d" ] && echo "devcoredump ${d##*/}" && return 1
 	done

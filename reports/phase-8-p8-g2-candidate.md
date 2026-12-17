@@ -1,12 +1,17 @@
 # P8-G2 candidate: Adreno 642L GPU acceleration (host only)
 
-**Status 2026-12-17: r3; awaiting a focused re-review.**
+**Status 2026-12-17: r4; awaiting a focused re-review.**
 - **r1 review** ([verbatim](phase-8-p8-g2-r1-independent-review.md)):
   packaging GO, boot NO-GO on B1–B3.
 - **r2 re-review** ([verbatim](phase-8-p8-g2-r2-independent-review.md)): B1
   and B3 closed; B2 still open (B2a, B2b).
-- **r3** changes only the initramfs (probe and diag) to close B2. §10 maps
-  every finding to its fix.
+- **r3** changed only the initramfs (probe and diag). Its re-review
+  ([verbatim](phase-8-p8-g2-r3-independent-review.md)) closed B2a and most of
+  B2b. One part stayed open: the collector silently skipped records that
+  kmsg overwrote unread.
+- **r4** changes only the initramfs again: a gap-aware collector, a stricter
+  scan, and tests that drive the real collector. §10 maps every finding to
+  its fix.
 No device authorization. P8-G2 is the P8-T2 image (boot #16: display, touch,
 stock ADSP, PMIC GLINK battery and the thermal layer all working) plus the
 Phase 6F GPU candidate and GPU thermal protection. It changes the kernel Image
@@ -116,7 +121,12 @@ is the G1 `--glink` build (still reproduces G1 r2 `19827fbe…` exactly) plus:
   at most 55 °C at entry; the session stops at 80 °C, 15 °C under the
   kernel's passive trip. The 10 s line adds the GPU frequency and each CPU
   policy's current and maximum frequency.
-- **[g2-gpu-probe](../tools/g2/g2-gpu-probe) r3** via
+- **[boot-watch-g2.patch](../tools/g2/boot-watch-g2.patch)** (r4): boot-watch's
+  kernel-record collector dedups by kmsg sequence number when `cat` restarts
+  after an overwrite (`EPIPE`). It accepted forward gaps silently. Now it
+  writes `K[ts] <0> BERLNA-KWATCH gap lost=N seq=A..B` in sequence position,
+  before any filtering. Only the G2 initramfs carries this patch.
+- **[g2-gpu-probe](../tools/g2/g2-gpu-probe) r4** via
   [rootfs-step-g2.patch](../tools/g2/rootfs-step-g2.patch). The step runs:
   1. a cancel check;
   2. the probe, which may refuse;
@@ -140,14 +150,18 @@ is the G1 `--glink` build (still reproduces G1 r2 `19827fbe…` exactly) plus:
      read fails (r3 diag change). A cancel between them skips `submit` and
      refuses.
   4. The `probe-end NONCE` sentinel was written and reached `/run/kwatch`
-     within 10 s. That proves boot-watch's collector is alive and has copied
-     every record up to it. kmsg is sequence-ordered, so no clock is involved.
-  5. Every record between the two sentinels parses. None names the GPU, GMU,
-     GPUCC, ZAP or SMMU at error level or worse (the GMU watchdog record is
-     error level) or with a fault word: fault, error, fail, timeout, hang,
-     hangcheck, lockup, recover, crash, watchdog, expired, abort, stall,
-     WARNING, BUG, oops, panic.
-  6. No devcoredump exists.
+     within 10 s, in boot-watch's exact `K[ts] <4> BERLNA-G2: …` form. Both
+     sentinels appear exactly once, in order, and the nonce appears in no
+     other form. kmsg is sequence-ordered, so no clock is involved.
+  5. There is no `BERLNA-KWATCH gap` record between the sentinels, so every
+     record in the interval was collected (r4). Every record parses. None
+     names the GPU (any case-insensitive `gpu`), GMU, ZAP or SMMU, or the
+     GPU/GMU/GPUCC/SMMU addresses, at error level or worse (the GMU watchdog
+     record is error level) or with a fault word: fault, error, fail,
+     timeout, hang, hangcheck, lockup, recover, crash, watchdog, expired,
+     abort, stall, WARNING, BUG, oops, panic.
+  6. The devcoredump class exists (`CONFIG_DEV_COREDUMP=y`) and holds no
+     dump.
   7. [session-g2.conf](../tools/g2/session-g2.conf) replaced the root's
      `session.conf`. That file drops `LIBGL_ALWAYS_SOFTWARE`,
      `MESA_LOADER_DRIVER_OVERRIDE`, `GBM_ALWAYS_SOFTWARE` and
@@ -157,17 +171,17 @@ is the G1 `--glink` build (still reproduces G1 r2 `19827fbe…` exactly) plus:
   `GPU-PROBE REFUSE … scan=2`; it is never read as a clean result. Fault
   lines are logged as `GPU-FAULT`.
 
-Archive r3 `90fe06d86e934e5dcc187de3e9f2f7f4128199731babed01466243a8e5a19279`
+Archive r4 `80457d389b3a41da3cd249e40db696995428bcfe4849704f8997102e911edc5f`
 (456 entries, 45 pinned firmware files), rebuilt byte-identically. (r1
-`8fc3422f…`, r2 `04b210fc…`.)
+`8fc3422f…`, r2 `04b210fc…`, r3 `90fe06d8…`.)
 
 ## 5. Host tests (Verified)
 
 | Test | Result |
 |---|---|
 | `PHASE8_… PHASE8_GPU=1 tests/check-phase8.sh` (clean tree: r1 `c7f68f1`, r2 `1e6f22d`) | PASS both; config delta equal to the record; the G1 DTB in the same run is byte-identical to T2's (`056ce90f…`); r2 runs the symbolic checker |
-| `tests/check-phase8-g2.sh display-gpu-r3` | PASS. Static order and read-only checks; 18 admission cases under host sh and the initramfs BusyBox (79999/80000 boundary); 6 guard cases; 26 probe cases. The probe cases cover: pass; benign warnings; a pre-probe fault ignored; info SKIP/fail/timeout; submit fail/timeout; missing firmware; GMU watchdog; an error-level GPU record; SMMU fault; hangcheck; devcoredump; a dead collector; a malformed record; a missing session; a cancel between info and submit; sentinels in boot-watch's `K[ts] <4>` form. Five of them also run under the initramfs BusyBox. Plus a hung diag stopped by `timeout`, 5 stubbed rootfs-step runs, and the archive against its sources and pins |
-| `tests/check-gpu-diag.sh` | PASS (host and static aarch64 builds, QEMU selftest, refusals) with the r3 fault-counter change |
+| `tests/check-phase8-g2.sh display-gpu-r4` | PASS. Static order and read-only checks; 18 admission cases under host sh and the initramfs BusyBox (79999/80000 boundary); 6 guard cases; 52 probe cases (26 under the host shell, the same 26 under the initramfs BusyBox). **r4:** every probe case runs through the *real* patched collector (`kwatch_filter` of G1 + ADSP + G2 patches) over raw `/dev/kmsg` records from a fake kernel that numbers them and can lose some. Cases: pass; benign records; a pre-probe fault; a gap before the probe (passes); a replay without loss (passes); a gap inside the probe; a gap that hides a watchdog; info SKIP/fail/timeout; submit fail/timeout; missing firmware; GMU watchdog; "GPU did not recover"; an error-level GPU record; SMMU fault; hangcheck; devcoredump; no devcoredump class; a dead collector; a lost start sentinel; a repeated start sentinel; a missing session; a cancel between info and submit. Plus a hung diag stopped by `timeout`, 5 stubbed rootfs-step runs, and the archive (now including the patched `boot-watch`) against its sources and pins |
+| `tests/check-gpu-diag.sh` | PASS (host and static aarch64 builds, QEMU selftest, refusals) with the fault-counter change (r3) and `faults_delta=unavailable` (r4) |
 | `tests/check-phase8-g1.sh` | PASS (G1 layer unchanged) |
 | `msm-gpu-diag selftest` (QEMU user) | PASS; `info` on the host: SKIP, no msm node |
 
@@ -223,20 +237,20 @@ in the same scene on a software and a GPU session (a later step).
 - Turnip/Vulkan: not in the rootfs.
 - linux-firmware SQE/GMU instead of stock.
 
-## 8. Pins (r3)
+## 8. Pins (r4)
 
 [p8-g2.inputs](../kernel/phase8/p8-g2.inputs). The kernel and DTB come from the
 r2 clean-tree run `20261217T012611Z-1e6f22d1e95c-thermal-glink-gpu`
-(`repo_changes=0`, PASS, symbolic checker). r3 did not touch the kernel, the
-DTB or the harness. The initramfs is r3.
+(`repo_changes=0`, PASS, symbolic checker). r3 and r4 did not touch the
+kernel, the DTB or the harness. The initramfs is r4.
 
 | Item | SHA-256 |
 |---|---|
 | Image | `2e0e7df4…83a07987`. Masked `6b98d070…`, equal to the r1 run (`c7f68f1`) and the dirty build: the same kernel, only build IDs differ |
 | G2 DTB | `e336d9e4…12181a17c` (unchanged since r1) |
-| initramfs `display-gpu-r3` | `90fe06d8…5a19279` (rebuilt byte-identically) |
+| initramfs `display-gpu-r4` | `80457d38…11edc5f` (rebuilt byte-identically) |
 | cmdline, U-Boot, control DTB, ABL FDT | G1/T2's, unchanged |
-| derived payload.dtb / kernel.gz / payload.itb | `2048c9ef…` / `7cf8b047…` / `05bebe2c…` |
+| derived payload.dtb / kernel.gz / payload.itb | `2048c9ef…` / `7cf8b047…` / `82f33f2e…` |
 
 `P8_VARIANT=p8-g2 phase8-package.sh validate` passes: GPU okay, UFS and eFuse
 disabled (each node must exist), SPI13 okay. p8-t2 and p8-g1 still validate.
@@ -252,7 +266,9 @@ Same gates and steps as boot #16:
 **Deadlines** (observed and enforced by the operator, not automatic; the
 guard enforces only temperatures, memory and its 900 s maximum):
 - the `GPU-PROBE` result within 60 s of the final root-ready marker (after
-  extraction, not the earlier SHA-256 line);
+  extraction, not the earlier SHA-256 line). The probe's own limits add up
+  to about 60 s at worst: two 20 s diag limits, 10 s sentinel wait and
+  overhead. So this is an operator deadline, not an enforced bound;
 - the guard's `ready` within 120 s of `ROOTFS-SWITCH`;
 - otherwise stop.
 
@@ -261,7 +277,8 @@ needs the owner's eyes. The session window is the guard's 900 s maximum, or
 less at the owner's word.
 
 **Success criteria (full):**
-- `GPU-PROBE PASS info and submit, no fault records`;
+- `GPU-PROBE PASS info and submit, kernel records collected and clean; GPU
+  session installed`;
 - `GPU-DIAG` shows chip `0x06030500`, a valid GMEM and a frequency of 315 or
   450 MHz;
 - the guard is `ready` with all 8 zones, both GPU zones valid after the probe;
@@ -327,3 +344,18 @@ the OPPs. The review found them nonblocking and asked to keep the pins.
 | Cancel between `info` and `submit` | Added |
 | Deadline anchoring; operator versus automatic | §9 clarified |
 | DTB checker limits | Documented here: it drops every `phandle` property and ignores node, property and `/memreserve/` order. That is sound for this pinned pair, which compiles byte-identically from sources whose references are all symbolic. It is not a general proof of DTB equivalence. Reproduce with DTC v1.8.1, as in the run |
+
+**r3 re-review → r4:**
+
+| Finding | r4 |
+|---|---|
+| **B2b** both sentinels survive while records between them were overwritten unread | Fixed. [boot-watch-g2.patch](../tools/g2/boot-watch-g2.patch) records every forward sequence gap, before filtering, as `BERLNA-KWATCH gap`; the scan refuses an interval containing one. Replays still dedup. Tested through the real collector: a gap in the interval refuses, a gap before it and a replay without loss pass |
+| Tests bypassed the real collector | Fixed. All probe cases go through the patched `kwatch_filter` over raw kmsg records, under the host shell and the initramfs BusyBox |
+| Missing start with surviving end; repeated sentinels | Tested; both refuse |
+| Sentinel structure | Exact `K[ts] <4> BERLNA-G2: probe-… NONCE` form required; the nonce in any other form refuses |
+| devcoredump class availability | Required (`scan=2` without it); tested |
+| "GPU did not recover" and DRM prefixes | Fixture added; any case-insensitive `gpu` now counts as a GPU identifier (conservative) |
+| Misleading `faults_delta` after a failed read | Prints `unavailable` |
+| §9 marker text and the 60 s deadline | Corrected |
+| Asynchronous recovery work after the end sentinel | Not covered by the bracket (Assumption in the review). The final admission and the guard keep watching temperatures, and the stop criteria cover later GPU faults |
+| Individual `MSM_PARAM_FAULTS` ioctl failures | Not unit-tested on hardware paths. The C change was verified by the review and compiles with `-Werror` for host and aarch64 |

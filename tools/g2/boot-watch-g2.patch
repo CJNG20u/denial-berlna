@@ -1,0 +1,17 @@
+--- boot-watch
++++ boot-watch
+@@ -58,6 +58,14 @@
+ 		split(substr($0, 1, semi - 1), h, ",")
+ 		msg = substr($0, semi + 1); lvl = h[1] % 8; seq = h[2] + 0; us = h[3] + 0
+ 		if (seq <= last) next
++		# P8-G2 (tools/g2/boot-watch-g2.patch): a forward sequence gap means
++		# records were overwritten before this reader got them (EPIPE and a
++		# restarted cat). Record the loss, in order, before any filtering;
++		# the G2 GPU probe refuses an interval that contains one.
++		if (last >= 0 && seq > last + 1) {
++			printf "K[%5d.%06d] <0> BERLNA-KWATCH gap lost=%d seq=%d..%d\n", int(us / 1000000), us % 1000000, seq - last - 1, last + 1, seq - 1 >> out
++			fflush(out)
++		}
+ 		last = seq
+ 		if (msg ~ /BERLNA-DIAG:/) next
+ 		keep = (lvl <= 4)

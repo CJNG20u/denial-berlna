@@ -31,7 +31,7 @@ for f in "$work/adm" tools/g2/g2-gpu-probe; do  # (the probe's one /dev write is
 done
 # The probe touches only /run and the new root, and runs only msm-gpu-diag.
 grep -E '^[^#]*\b(echo|cp|mv|rm|mkdir|install|timeout)\b' tools/g2/g2-gpu-probe | grep -vE '(marker|g2_software) "' |
-	grep -vE '/run/gpu-|"\$1/|\$conf|msm-gpu-diag "\$1"|lib/firmware/qcom/a660_(sqe|gmu)|echo "devcoredump |echo "end sentinel|echo "<4>BERLNA-G2: probe-\$1 \$2" >/dev/kmsg' && die2 "probe side effect"
+	grep -vE '/run/gpu-|"\$1/|\$conf|msm-gpu-diag "\$1"|lib/firmware/qcom/a660_(sqe|gmu)|echo "devcoredump |echo "(end sentinel|no devcoredump class)|echo "<4>BERLNA-G2: probe-\$1 \$2" >/dev/kmsg' && die2 "probe side effect"
 # The G2 session keeps no software override; G1's root config did set them.
 ! grep -E '^[^#]*(LIBGL_ALWAYS_SOFTWARE|MESA_LOADER_DRIVER_OVERRIDE|GBM_ALWAYS_SOFTWARE|LP_NUM_THREADS)' tools/g2/session-g2.conf
 grep -qx 'DENIAL_DRM_DEVICE=/dev/dri/by-path/platform-ae01000.display-controller-card' tools/g2/session-g2.conf
@@ -170,37 +170,62 @@ guard_case gpu-warm 'watchdog notification' 1
 guard_case cpu-zone 'unexpected zone cpu0-thermal' 0
 echo "PASS G2 guard: $pass GPU-zone cases; board and battery rules are G1's (tests/check-phase8-g1.sh)"
 
-# --- 4. GPU probe (r3), stubbed --------------------------------------------
-# Sentinels go to the stub kwatch as the collector would copy them; the stub
-# diag appends $p/inject (kernel records "during" the probe) to it.
+# --- 4. GPU probe (r4), with the real G2 collector ---------------------------
+# A fake kernel keeps raw /dev/kmsg records ("pri,seq,us,-;message") in
+# $p/klog; the probe's sentinel writes land in $p/sink and get sequence
+# numbers when the kernel "drains" them; `kernel skip N` loses N records (an
+# overwrite the reader never saw). The REAL kwatch_filter of the patched
+# boot-watch (G1 + ADSP + G2 gap patch) turns the raw log into /run/kwatch
+# each time the probe sleeps; the stub diag runs $p/inject (kernel events
+# during the GPU work).
+cp tools/boot-watch/boot-watch "$work/bw"
+patch -s --batch --fuzz=0 "$work/bw" <tools/boot-watch/boot-watch-adsp.patch
+patch -s --batch --fuzz=0 "$work/bw" <tools/g2/boot-watch-g2.patch
+sh -n "$work/bw"
 p=$work/p
 # probe_case NAME INFO_RC SUBMIT_RC WANT_RC WANT_MARKER [SETUP]
 probe_case() {
-	local rc=0 want_conf
+	local rc=0
 	rm -rf "$p"; mkdir -p "$p/bin" "$p/run" "$p/fw/qcom" "$p/new/etc/denial" "$p/lib" "$p/dcd"
 	echo sqe >"$p/fw/qcom/a660_sqe.fw"; echo gmu >"$p/fw/qcom/a660_gmu.bin"
 	echo 'export LIBGL_ALWAYS_SOFTWARE=1' >"$p/new/etc/denial/session.conf"
 	cp tools/g2/session-g2.conf "$p/lib/session-g2.conf"
 	echo "30.00 50.00" >"$p/uptime"
-	printf 'K[   12.000000] <3> adreno 3d00000.gpu: old fault before the probe\n' >"$p/run/kwatch"
-	: >"$p/inject"
+	: >"$p/klog"; : >"$p/sink"; : >"$p/inject"; echo 100 >"$p/seq"
+	sed "s|/run/kwatch|$p/run/kwatch|g" "$work/bw" >"$p/bw"
+	cat >"$p/bin/kernel" <<SH
+#!/bin/bash
+# kernel append LVL MSG | drain | skip N | replay N | collect
+seq=\$(cat "$p/seq")
+case \$1 in
+	append) echo "\$2,\$seq,\$((seq * 1000)),-;\$3" >>"$p/klog"; echo \$((seq + 1)) >"$p/seq" ;;
+	drain) while IFS= read -r l; do
+			lvl=\${l:1:1}; seq=\$(cat "$p/seq")
+			echo "\$((8 + lvl)),\$seq,\$((seq * 1000)),-;\${l:3}" >>"$p/klog"; echo \$((seq + 1)) >"$p/seq"
+		done <"$p/sink"; : >"$p/sink" ;;
+	skip) echo \$((seq + \$2)) >"$p/seq" ;;
+	replay) tail -n "\$2" "$p/klog" >>"$p/klog" ;; # a restarted cat re-reads records
+	collect) rm -f "$p/run/kwatch"; sh -c ". '$p/bw'; kwatch_filter" <"$p/klog" ;;
+esac
+SH
 	cat >"$p/bin/msm-gpu-diag" <<SH
 #!/bin/sh
 echo "\$1" >>"$p/ran"
-cat "$p/inject" >>"$p/run/kwatch"
+kernel drain
+. "$p/inject"
 echo "mode=\$1"
 if [ "\$1" = info ]; then echo "result=info"; exit $2; fi
 echo "result=submit"; exit $3
 SH
-	printf '#!/bin/sh\nexit 0\n' >"$p/bin/sleep"
+	printf '#!/bin/sh\nkernel drain; kernel collect\n' >"$p/bin/sleep"
 	chmod +x "$p/bin/"*
-	kmsg=$p/run/kwatch kfmt=
+	PATH="$p/bin:$PATH" kernel append 3 "adreno 3d00000.gpu: old fault before the probe"
 	eval "${6:-:}"
-	sed "s|echo \"<4>BERLNA-G2|echo \"$kfmt<4>BERLNA-G2|;s| /lib/firmware/qcom/a660| $p/fw/qcom/a660|g;s|/usr/lib/berlna/session-g2.conf|$p/lib/session-g2.conf|;s|/run/|$p/run/|g;s|/proc/uptime|$p/uptime|;s|/sys/class/devcoredump/|$p/dcd/|;s|>/dev/kmsg|>>$kmsg|" \
+	sed "s| /lib/firmware/qcom/a660| $p/fw/qcom/a660|g;s|/usr/lib/berlna/session-g2.conf|$p/lib/session-g2.conf|;s|/run/|$p/run/|g;s|/proc/uptime|$p/uptime|;s|/sys/class/devcoredump|$p/dcd|g;s|>/dev/kmsg|>>$p/sink|" \
 		tools/g2/g2-gpu-probe >"$p/probe"
 	env -i PATH="$p/bin:${bbdir:+$bbdir:}/usr/bin:/bin" ${bbdir:+$bbdir/}sh -c "marker() { echo \"\$*\" >>'$p/log'; }; . '$p/probe'; g2_gpu_probe '$p/new'" || rc=$?
-	[[ $rc == "$4" ]] || { cat "$p/log"; die2 "probe $1: rc=$rc want $4"; }
-	grep -q -- "$5" "$p/log" || { cat "$p/log"; die2 "probe $1: no '$5'"; }
+	[[ $rc == "$4" ]] || { cat "$p/log"; cat "$p/run/kwatch" 2>/dev/null; die2 "probe $1: rc=$rc want $4"; }
+	grep -q -- "$5" "$p/log" || { cat "$p/log"; cat "$p/run/kwatch" 2>/dev/null; die2 "probe $1: no '$5'"; }
 	if [[ $4 == 0 ]]; then
 		cmp -s "$p/new/etc/denial/session.conf" tools/g2/session-g2.conf || die2 "probe $1: GPU session not installed"
 	elif [[ -e $p/new/etc/denial/session.conf ]]; then
@@ -210,45 +235,51 @@ SH
 	ok
 }
 inj() { printf '%s\n' "$1" >>"$p/inject"; }
-pass=0
+probe_cases() {
 probe_case pass 0 0 0 'GPU-PROBE PASS info and submit, kernel records collected and clean'
-probe_case benign-warning 0 0 0 'GPU-PROBE PASS' 'inj "K[   31.000000] <4> adreno 3d00000.gpu: supply vdd not found, using dummy regulator"; inj "K[   31.100000] <6> [drm] Initialized msm 1.12.0 for 3d00000.gpu on minor 1"'
+probe_case benign 0 0 0 'GPU-PROBE PASS' 'inj "kernel append 4 \"adreno 3d00000.gpu: supply vdd not found, using dummy regulator\""
+	inj "kernel append 6 \"[drm] Initialized msm 1.12.0 for 3d00000.gpu on minor 1\""'
 probe_case old-fault-ignored 0 0 0 'GPU-PROBE PASS'
+probe_case gap-before-probe 0 0 0 'GPU-PROBE PASS' 'PATH="$p/bin:$PATH" kernel skip 7; PATH="$p/bin:$PATH" kernel append 6 "msm_dpu ae01000.display-controller: [drm] after a gap"'
+probe_case replay-no-loss 0 0 0 'GPU-PROBE PASS' 'inj "kernel append 6 \"[drm] one\""; inj "kernel append 6 \"[drm] two\""; inj "kernel replay 2"'
+probe_case gap-in-probe 0 0 1 'GPU-FAULT K\[ *[0-9.]*\] <0> BERLNA-KWATCH gap lost=5' 'inj "kernel skip 5"; inj "kernel append 6 \"[drm] after the overwrite\""'
+probe_case gap-hides-watchdog 0 0 1 'GPU-PROBE REFUSE evidence unavailable (scan=2)' 'inj "kernel skip 1"; inj "kernel append 6 \"[drm] after the lost watchdog\""'
 probe_case info-skip 2 0 1 'GPU-PROBE REFUSE info rc=2 submit rc=skipped'
 probe_case info-fail 1 0 1 'GPU-PROBE REFUSE info rc=1 submit rc=skipped'
 probe_case info-timeout 143 0 1 'GPU-PROBE REFUSE info rc=143'
 probe_case submit-fail 0 1 1 'GPU-PROBE REFUSE info rc=0 submit rc=1'
 probe_case submit-timeout 0 143 1 'GPU-PROBE REFUSE info rc=0 submit rc=143'
 probe_case no-firmware 0 0 1 'GPU-PROBE REFUSE firmware copy failed' 'rm "$p/fw/qcom/a660_gmu.bin"'
-probe_case gmu-watchdog 0 0 1 'GPU-FAULT K\[   33.000000\] <3> adreno 3d6a000.gmu: GMU watchdog expired' \
-	'inj "K[   33.000000] <3> adreno 3d6a000.gmu: GMU watchdog expired"'
-probe_case error-level 0 0 1 'GPU-PROBE REFUSE fault evidence' 'inj "K[   33.000000] <3> adreno 3d00000.gpu: unexpected state 0x5"'
-probe_case smmu-fault 0 0 1 'GPU-PROBE REFUSE fault evidence' 'inj "K[   33.000000] <4> arm-smmu 3da0000.iommu: Unhandled context fault: fsr=0x402"'
-probe_case hangcheck 0 0 1 'GPU-PROBE REFUSE fault evidence' 'inj "K[   35.000000] <6> msm_gpu 3d00000.gpu: hangcheck detected gpu lockup rb 0!"'
+probe_case gmu-watchdog 0 0 1 'GPU-FAULT K\[ *[0-9.]*\] <3> adreno 3d6a000.gmu: GMU watchdog expired' \
+	'inj "kernel append 3 \"adreno 3d6a000.gmu: GMU watchdog expired\""'
+probe_case did-not-recover 0 0 1 'GPU-PROBE REFUSE fault evidence' \
+	'inj "kernel append 3 \"adreno 3d00000.gpu: [drm:recover_worker] *ERROR* a660: GPU did not recover, dropping pending submits\""'
+probe_case error-level 0 0 1 'GPU-PROBE REFUSE fault evidence' 'inj "kernel append 3 \"adreno 3d00000.gpu: unexpected state 0x5\""'
+probe_case smmu-fault 0 0 1 'GPU-PROBE REFUSE fault evidence' 'inj "kernel append 4 \"arm-smmu 3da0000.iommu: Unhandled context fault: fsr=0x402\""'
+probe_case hangcheck 0 0 1 'GPU-PROBE REFUSE fault evidence' 'inj "kernel append 3 \"adreno 3d00000.gpu: [drm:hangcheck_handler] *ERROR* a660: hangcheck detected gpu lockup rb 0!\""'
 probe_case devcoredump 0 0 1 'GPU-FAULT devcoredump devcd1' 'mkdir "$p/dcd/devcd1"'
-probe_case collector-dead 0 0 1 'GPU-PROBE REFUSE evidence unavailable (scan=2)' 'kmsg=$p/dead'
-probe_case malformed-record 0 0 1 'GPU-PROBE REFUSE evidence unavailable (scan=2)' 'inj "garbage"'
+probe_case no-devcoredump-class 0 0 1 'GPU-PROBE REFUSE evidence unavailable (scan=2)' 'rmdir "$p/dcd"'
+probe_case collector-dead 0 0 1 'GPU-PROBE REFUSE evidence unavailable (scan=2)' 'printf "#!/bin/sh\nexit 0\n" >"$p/bin/sleep"'
+probe_case start-lost 0 0 1 'GPU-PROBE REFUSE evidence unavailable (scan=2)' 'sed -i "s|^kernel drain\$|: >\"$p/sink\"|" "$p/bin/msm-gpu-diag"'
+probe_case start-repeated 0 0 1 'GPU-PROBE REFUSE evidence unavailable (scan=2)' 'inj "kernel drain"; inj "tail -n 1 \"$p/klog\" | sed \"s/^12,[0-9]*,/12,\$(cat $p/seq),/\" >>\"$p/klog\"; kernel skip 1"'
 probe_case pass-no-session 0 0 1 'GPU-PROBE REFUSE GPU session not installed' 'rm "$p/new/etc/denial/session.conf"'
 probe_case cancel-between 0 0 1 'GPU-PROBE REFUSE info rc=0 submit rc=cancelled' 'touch "$p/run/rootfs-cancel"'
 [[ $(cat "$p/ran") == info ]] || die2 "submit ran after cancel"
-# The sentinels as boot-watch copies them (K[ts] <4> message), with records between.
-probe_case kwatch-format 0 0 0 'GPU-PROBE PASS' 'kfmt="K[   40.000000] "; inj "K[   40.500000] <6> [drm] Initialized msm 1.12.0 for 3d00000.gpu on minor 1"'
-probe_case kwatch-format-fault 0 0 1 'GPU-PROBE REFUSE fault evidence' 'kfmt="K[   40.000000] "; inj "K[   40.500000] <3> adreno 3d6a000.gmu: GMU watchdog expired"'
 probe_case diag-lines 0 0 0 'GPU-DIAG submit result=submit'
 [[ -f $p/new/usr/lib/firmware/qcom/a660_sqe.fw && -f $p/new/usr/lib/firmware/qcom/a660_gmu.bin ]] || die2 "microcode not copied"
-# The same probe under the initramfs BusyBox (sh, awk, grep, cp, ...), when given.
+grep -qE '^K\[ *[0-9]+\.[0-9]+\] <4> BERLNA-G2: probe-start 30.00-[0-9]+$' "$p/run/kwatch" &&
+	grep -qE '^K\[ *[0-9]+\.[0-9]+\] <4> BERLNA-G2: probe-end 30.00-[0-9]+$' "$p/run/kwatch" ||
+	die2 "sentinels are not kept by the collector as warning-level records"
+}
+pass=0
+probe_cases
+# Every case again under the initramfs BusyBox (sh, awk, grep, ...), when given.
 if [[ -n $busybox ]]; then
 	bbdir=$work/bb; mkdir -p "$bbdir"
-	for a in sh awk grep cat cp mv rm mkdir printf timeout sed; do ln -sf "$busybox" "$bbdir/$a"; done
-	probe_case bb-pass 0 0 0 'GPU-PROBE PASS' 'kfmt="K[   40.000000] "; inj "K[   40.500000] <4> adreno 3d00000.gpu: supply vdd not found, using dummy regulator"'
-	probe_case bb-watchdog 0 0 1 'GPU-PROBE REFUSE fault evidence' 'kfmt="K[   40.000000] "; inj "K[   40.500000] <3> adreno 3d6a000.gmu: GMU watchdog expired"'
-	probe_case bb-collector-dead 0 0 1 'GPU-PROBE REFUSE evidence unavailable (scan=2)' 'kmsg=$p/dead'
-	probe_case bb-malformed 0 0 1 'GPU-PROBE REFUSE evidence unavailable (scan=2)' 'inj "garbage"'
-	probe_case bb-submit-fail 0 1 1 'GPU-PROBE REFUSE info rc=0 submit rc=1'
+	for a in sh awk grep cat cp mv rm mkdir printf timeout sed tail; do ln -sf "$busybox" "$bbdir/$a"; done
+	probe_cases
 	unset bbdir
 fi
-grep -q '^<4>BERLNA-G2: probe-start 30.00-' "$p/run/kwatch" && grep -q '^<4>BERLNA-G2: probe-end 30.00-' "$p/run/kwatch" ||
-	die2 "sentinels not warning-level kmsg records"
 # timeout bounds a hung diag (BusyBox timeout in the initramfs exits 143, coreutils here 124).
 # A diag blocked uninterruptibly in the kernel is not bounded by any signal (packet, residual risk).
 rm -rf "$p"; mkdir -p "$p/bin" "$p/run"
@@ -258,7 +289,7 @@ sed "s/timeout 20 /timeout 1 /;s|/run/|$p/run/|g" tools/g2/g2-gpu-probe >"$p/pro
 grep -q 'timeout 20 msm-gpu-diag' tools/g2/g2-gpu-probe || die2 "probe time limit"
 env -i PATH="$p/bin:/usr/bin:/bin" sh -c "marker() { :; }; . '$p/probe'; g2_gpu_run info; [ \$rc -ne 0 ]" || die2 "hung diag passed"
 (( SECONDS < 5 )) || die2 "hung diag not bounded"
-echo "PASS GPU probe: $pass cases; GPU session only after info and submit pass with every kernel record between the sentinels collected and clean; no software fallback; every failure, fault record, missing evidence or cancel refuses the switch; hung diag bounded"
+echo "PASS GPU probe: $pass cases${busybox:+ (host and initramfs BusyBox)} through the real G2 collector; GPU session only after info and submit pass with the sentinel interval collected gap-free and clean; every failure, fault record, gap, missing evidence or cancel refuses the switch; hung diag bounded"
 
 # --- 4b. Patched rootfs step (G1 + G2), stubbed, in a PID and user namespace --
 r=$work/r
@@ -311,9 +342,9 @@ echo "PASS G2 rootfs step: $pass cases; probe refusal, a missing probe and cance
 
 # --- 5. Optional: the built G2 initramfs ------------------------------------
 if [[ -n $g2dir ]]; then
-	python3 -I - "$g2dir" "$work/adm" "$work/rootfs-step" "$work/guard-src" <<'PY'
+	python3 -I - "$g2dir" "$work/adm" "$work/rootfs-step" "$work/guard-src" "$work/bw" <<'PY'
 import gzip, hashlib, pathlib, sys
-d, adm, step, guard = sys.argv[1:]
+d, adm, step, guard, bw = sys.argv[1:]
 data = gzip.open(pathlib.Path(d, "initramfs-berlna-phase8.cpio.gz")).read()
 files, pos = {}, 0
 while True:
@@ -334,6 +365,7 @@ same("usr/lib/berlna/g1-admission", adm, 0o644)
 same("usr/lib/berlna/rootfs-step", step, 0o644)
 same("usr/lib/berlna/session-guard-g1", guard, 0o755)
 same("usr/lib/berlna/g2-gpu-probe", "tools/g2/g2-gpu-probe", 0o644)
+same("usr/lib/berlna/boot-watch", bw, files["usr/lib/berlna/boot-watch"][0] & 0o777)  # G1 + ADSP + G2 gap patch
 same("usr/lib/berlna/session-g2.conf", "tools/g2/session-g2.conf", 0o644)
 m, b = files["usr/bin/msm-gpu-diag"]
 assert m & 0o777 == 0o755 and b[:4] == b"\x7fELF" and b[18] == 0xB7, "msm-gpu-diag"

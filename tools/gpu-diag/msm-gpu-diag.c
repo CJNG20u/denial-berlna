@@ -315,7 +315,10 @@ static int submit(const char *node)
 out_faults:
 	fe1 = get_param(fd, MSM_PARAM_FAULTS, &faults1);
 	get_param(fd, MSM_PARAM_TIMESTAMP, &ts1);
-	printf("faults_delta=%" PRIu64 "\n", faults1 - faults0);
+	if (fe0 || fe1)
+		printf("faults_delta=unavailable\n");
+	else
+		printf("faults_delta=%" PRIu64 "\n", faults1 - faults0);
 	printf("timestamp_delta=%" PRIu64 "\n", ts1 - ts0);
 	if (r == PASS)
 		r = fe0 || fe1 ? finish(FAIL, "MSM_PARAM_FAULTS unreadable (%d, %d)", fe0, fe1)

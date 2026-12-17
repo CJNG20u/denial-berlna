@@ -89,6 +89,8 @@ if ((gpu)); then
 	patch -s --batch --fuzz=0 usr/lib/berlna/g1-admission <"$REPO_ROOT/tools/g2/g1-admission-g2.patch"
 	patch -s --batch --fuzz=0 usr/lib/berlna/rootfs-step <"$REPO_ROOT/tools/g2/rootfs-step-g2.patch"
 	patch -s --batch --fuzz=0 usr/lib/berlna/session-guard-g1 <"$REPO_ROOT/tools/g2/session-guard-g2.patch"
+	# r4: the kernel-record collector writes a gap record when kmsg overwrote records unread.
+	patch -s --batch --fuzz=0 usr/lib/berlna/boot-watch <"$REPO_ROOT/tools/g2/boot-watch-g2.patch"
 	install -m 0644 "$REPO_ROOT/tools/g2/g2-gpu-probe" usr/lib/berlna/g2-gpu-probe
 	install -m 0644 "$REPO_ROOT/tools/g2/session-g2.conf" usr/lib/berlna/session-g2.conf
 	# msm-gpu-diag (Phase 6F), static aarch64, against the pinned Perpetua UAPI.
