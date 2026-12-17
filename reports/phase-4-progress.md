@@ -1437,9 +1437,11 @@ claimed.
 **Verified:** the earlier blanket **NO-GO to any experimental boot** was
 broader than the later Phase 8A distinction and the physical evidence from
 boots #18–21. All four returned to Android on slot A with matching vbmeta
-records; #18 required owner power-key recovery, while #19–21 returned after
-monitored Linux refusal/result. Boot #21 validated only the two GPT headers
-on the first physical disk, not either entry array.
+records; #18 required owner power-key recovery. Boot #19's monitor requested
+return after an unrecognized storage event and saw no inventory/refusal
+marker; #20 returned after `P9-REFUSED`, and #21 after `table-location`
+refusal. Boot #21 validated only the two GPT headers on the first physical
+disk, not either entry array.
 
 **Still NO-GO:** full restoration of the installed Android build, recovery
 after ABL loss, and permanent boot/storage modifications. The exact installed

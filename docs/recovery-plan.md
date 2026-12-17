@@ -13,7 +13,7 @@
 | LineageOS for berlna (official) | Maintained, lineage-24.0 | Alternative recovery path, but it overwrites partitions |
 | Bootloader fastboot mode | Present, unlocked | Primary recovery interface as long as ABL is intact |
 | Blankflash / EDL (Qualcomm 9008) | lolinet's index still links a `2021/berlna/blankflash/` directory, but it returns 404 (moved out under the retention policy). Nothing obtained or verified | **No berlna blankflash available.** Treat hard-brick recovery as unavailable |
-| `fastboot boot` (RAM boot) | Expected on unlocked Moto ABLs | **Unverified on this unit.** Testing it counts as a device operation and needs approval. The chainload (`bootloader/`) depends on it |
+| `fastboot boot` (RAM boot) | **Observed on this unit in boots #18–21.** The owner used the path for temporary trials; #18 needed Power-key recovery. Boot #19 returned after an unrecognized storage event; #20 returned after `P9-REFUSED`, and #21 after `table-location` refusal. This does not guarantee a future return or establish full recovery. Each trial remains a device operation requiring exact independent review and owner approval. |
 
 ## 2. Partitions that must never be modified
 
@@ -58,9 +58,11 @@ See `boot-blockers.md` P3 and [Phase 9 UFS investigation](phase-9-ufs.md).
 ## 5. Recovery from a failed temporary (RAM) boot
 
 The Phase 4 procedure is historical. Physical boots #18–21 returned to
-Android; #18 required owner power-key recovery after U-Boot fatal 56, while
-#19–21 returned after monitored Linux refusal/result. The reports record slot
-A and unchanged vbmeta after return. Boot #21 reached only the two GPT
+Android; #18 required owner power-key recovery after U-Boot fatal 56. Boot
+#19's monitor requested return after an **unrecognized storage event**; no
+inventory or refusal marker arrived. Boot #20 returned after `P9-REFUSED`,
+and #21 after the `table-location` refusal. The reports record slot A and
+unchanged vbmeta after return. Boot #21 reached only the two GPT
 headers, not either entry array. These results **evidence** a return path but
 do not guarantee the next return, prove no UFS/controller side effects, or
 establish full restoration. See the [Phase 9 boot #22 operation
@@ -71,9 +73,10 @@ NO-GO.** No physical operation is authorized by this plan. A bounded
 RAM-only diagnostic has its own exact-artifact review, preflight, abort and
 owner-approval gates; it does not inherit approval from these prior boots.
 
-**Not guaranteed:** none of this has been observed on this unit. Key timings,
-the watchdog and dump-mode behaviour, and ABL's reaction to a U-Boot "kernel" are all
-unverified. RAM boot is **not** risk-free (`boot-blockers.md` P3).
+**Not guaranteed:** the prior boots observed a return, but key timings,
+watchdog and dump-mode behavior, and ABL's reaction to a U-Boot "kernel" are
+not guaranteed on the next trial. RAM boot is **not** risk-free
+(`boot-blockers.md` P3).
 
 ## 6. If the bootloader becomes inaccessible
 
