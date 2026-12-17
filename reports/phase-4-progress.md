@@ -1508,3 +1508,19 @@ for combined diagnostic masks/conflicts. See
 The exact boot #22 predicate remains inaccessible because r5 did not print it.
 No r6 device access, signing, packaging, or boot is authorized.
 Commit `17d3683` used `[skip ci]`; `gh run list` returned no hosted run.
+
+### Phase 9 r6 · host packaging review and owner-signing gate
+
+**Verified** — Kimi K3.1 Pro reviewed the new r6 host packager at
+`36d3c86454414703c726bb041f2bdb16f1892dcb` and returned **GO for host
+packaging only**. No critical/high/medium findings. The low scope-parsing
+finding is handled by the prepared owner record's explicit host-only and
+device-nonauthorization lines; see
+[`phase-9-r6-package-review.md`](phase-9-r6-package-review.md).
+
+**Prepared, unsigned:** the exact 11-digest owner record is outside Git and
+its content hash and package-review hash are pinned in
+`kernel/phase9/discovery-r6-gate.pins`. No signature or Android wrapper exists.
+After the owner signs, the package gate must verify the record and all hashes
+before constructing the host-only v3 wrapper. Packaging approval will not
+authorize boot #23. No r6 physical access is authorized.
