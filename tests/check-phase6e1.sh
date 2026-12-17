@@ -79,6 +79,18 @@ touchdiag=${PHASE6E1_TOUCHDIAG:-0}
 [[ $touchdiag == 0 || $touchdiag == 1 ]] || die "PHASE6E1_TOUCHDIAG must be 0 or 1"
 p6=kernel/phase8/0006-berlna-nt36675-touch-diag.patch
 p8=kernel/phase8/0008-nt36536-kunit-touchdiag-tests.patch
+# PHASE6E1_TOUCHCRC=1 (P8-T2, needs TOUCHDIAG): the FIXED driver also
+# carries 0009 (golden CRCs from the image header) and the tests 0010 (the
+# emulated NT36675 hardware CRC check, one more touchdiag case).
+touchcrc=${PHASE6E1_TOUCHCRC:-0}
+[[ $touchcrc == 0 || $touchcrc == 1 ]] || die "PHASE6E1_TOUCHCRC must be 0 or 1"
+((!touchcrc || touchdiag)) || die "PHASE6E1_TOUCHCRC requires PHASE6E1_TOUCHDIAG=1"
+p9=kernel/phase8/0009-berlna-nt36675-header-golden-crc.patch
+p10=kernel/phase8/0010-nt36536-kunit-hw-crc-model.patch
+fixcrc=() testcrc=()
+((touchcrc)) && fixcrc=("$p9") testcrc=("$p10")
+diagmode=TOUCHDIAG
+((touchcrc)) && diagmode=TOUCHCRC
 production=d7ff2fcb35eda51ea82f1757046593455bc38fd733a33acc6a2f98752239c538
 
 baseline() {
@@ -97,7 +109,8 @@ baseline() {
 	echo "perpetua_head=$(git -C "$KERNEL_SRC" rev-parse HEAD)"
 	echo "phase6e1_skip_kunit=${PHASE6E1_SKIP_KUNIT:-0}"
 	echo "phase6e1_touchdiag=$touchdiag"
-	for x in "$p1" "$p2" "$p3" "$p6" "$p8" "$d/kunit.config" "$d/touch-builtin.config" \
+	echo "phase6e1_touchcrc=$touchcrc"
+	for x in "$p1" "$p2" "$p3" "$p6" "$p8" "$p9" "$p10" "$d/kunit.config" "$d/touch-builtin.config" \
 		kernel/phase6d/display.config scripts/host/phase6e1.py \
 		scripts/host/touch-firmware-pack.py tests/phase6e1.c tests/test-phase6e1.py "$0"; do
 		echo "sha256 $(sha256sum "$x" | cut -d' ' -f1) $x"
@@ -130,8 +143,10 @@ tree() { # name patches...
 	for p; do patch -s --batch --fuzz=0 -d "$t" -p1 <"$p" || die "$p does not apply"; done
 }
 if ((touchdiag)); then
-	tree fixed "$p1" "$p2" "$p6"
-	tree tested "$p1" "$p2" "$p6" "$p3" "$p8"
+	tree fixed "$p1" "$p2" "$p6" "${fixcrc[@]}"
+	tree tested "$p1" "$p2" "$p6" "${fixcrc[@]}" "$p3" "$p8" "${testcrc[@]}"
+	grep -E '^\+\+\+ ' "$p10" | grep -vE '/nt36xxx_kunit\.c$' && die "0010 touches more than the tests"
+	grep -E '^\+\+\+ ' "$p9" | grep -vE '/nt36xxx(\.c|_fw_update\.c|\.h)$' && die "0009 touches more than the driver"
 	grep -E '^\+\+\+ ' "$p8" | grep -vE '/nt36xxx_kunit\.(c|dtso)$' && die "0008 touches more than the tests"
 	grep -E '^\+\+\+ ' "$p6" | grep -vE '/nt36xxx(_fw_update\.c|\.h)$' && die "0006 touches more than the download path"
 else
@@ -149,7 +164,9 @@ done
 if ((touchdiag)); then
 	# The tested test files are the 6E test files plus 0008, nothing else.
 	cp -a "$work/legacy" "$work/legacy-0008"
-	patch -s --batch --fuzz=0 -d "$work/legacy-0008" -p1 <"$p8" || die "0008 does not apply"
+	for p in "$p8" "${testcrc[@]}"; do
+		patch -s --batch --fuzz=0 -d "$work/legacy-0008" -p1 <"$p" || die "$p does not apply"
+	done
 	for x in nt36xxx_kunit.c nt36xxx_kunit.dtso; do
 		cmp -s "$work/tested/$drv/$x" "$work/legacy-0008/$drv/$x" || die "test file $x differs"
 	done
@@ -429,9 +446,17 @@ kunit.filter_glob=nt36675_lifecycle kunit_shutdown=poweroff panic=-1 kasan_multi
 				-nic none -kernel "$kb/arch/arm64/boot/Image" -append "console=ttyAMA0 \
 kunit.filter_glob=nt36675_touchdiag kunit_shutdown=poweroff panic=-1 kasan_multi_shot" \
 				>"$logs/kunit-TOUCHDIAG.log" 2>&1 || { tail -40 "$logs/kunit-TOUCHDIAG.log"; die "QEMU failed (TOUCHDIAG)"; }
-			python3 -I -B tests/test-phase6e1.py "$logs/kunit-TOUCHDIAG.log" TOUCHDIAG ||
-				{ grep -E 'FAILED|not ok|BUG:|WARNING:|Expected |actual |BERLNA-TOUCH|panic' "$logs/kunit-TOUCHDIAG.log"; die "KTAP failure (TOUCHDIAG)"; }
+			python3 -I -B tests/test-phase6e1.py "$logs/kunit-TOUCHDIAG.log" "$diagmode" ||
+				{ grep -E 'FAILED|not ok|BUG:|WARNING:|Expected |actual |BERLNA-TOUCH|panic' "$logs/kunit-TOUCHDIAG.log"; die "KTAP failure ($diagmode)"; }
 			grep -c 'BERLNA-TOUCH verify part=' "$logs/kunit-TOUCHDIAG.log" | sed 's/^/readback lines: /'
+			if ((touchcrc)); then
+				# 0009 on the fixture: the header CRCs are the big-endian ones.
+				grep -q 'BERLNA-TOUCH golden part=0 header=0x6DC1A8D2 computed-be=0x6DC1A8D2 match' "$logs/kunit-TOUCHDIAG.log" &&
+					grep -q 'BERLNA-TOUCH golden part=1 header=0x227A15C8 computed-be=0x227A15C8 match' "$logs/kunit-TOUCHDIAG.log" ||
+					die "0009 golden lines missing ($diagmode)"
+				grep -q 'BERLNA-TOUCH golden .* differ' "$logs/kunit-TOUCHDIAG.log" && die "golden CRC differs ($diagmode)"
+				echo "PASS 0009 golden CRC lines: header = big-endian computation"
+			fi
 		fi
 	done
 	echo "PASS production-config guard refused every KUnit configuration ($runs)"

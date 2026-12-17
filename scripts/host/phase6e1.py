@@ -56,7 +56,21 @@ def big_image():
     b[size - 0x1000] = 0x05                      # firmware version at end - 4 KiB
     b[size - 0x1000 + 1] = 0xFA                  # and its complement
     b[size - 3:size] = b"NVT"
+    # P8-T2 (0009/0010): the golden ILM/DLM CRCs at 0x18/0x1C, as NT36675
+    # computes them (big-endian words over size + 1 bytes).
+    for i, (bin_addr, n) in enumerate(((0x100, 0x10FFF), (0x11100, 0xFF))):
+        struct.pack_into("<I", b, 0x18 + 4 * i, nt36675_crc(b[bin_addr:bin_addr + n + 1]))
     return bytes(b)
+
+
+def nt36675_crc(data):
+    """CRC-32, poly 0x04C11DB7, MSB first, init ~0, no final xor, BE words."""
+    crc = 0xFFFFFFFF
+    for i in range(0, len(data), 4):
+        crc ^= int.from_bytes(data[i:i + 4], "big")
+        for _ in range(32):
+            crc = ((crc << 1) ^ 0x04C11DB7 if crc & 0x80000000 else crc << 1) & 0xFFFFFFFF
+    return crc
 
 
 def fixtures(out):
@@ -96,11 +110,13 @@ DIAG_CASES = (
     "nvt_test_diag_slow_clock", "nvt_test_diag_readback_io",
     "nvt_test_diag_never_clean", "nvt_test_alloc_sites",
 )
+# P8-T2 (kernel/phase8/0010): the same suite with the hardware CRC case.
+CRC_CASES = DIAG_CASES[:6] + ("nvt_test_hw_crc_golden",) + DIAG_CASES[6:]
 # Deterministic synthetic images: a generator change must be deliberate.
 FIXTURE_SHA256 = {
     "nvt-kunit-a.bin": "5bf636a7a615ac08a0bda6b3eb1859fd765767d8f81efee768924232d0235b35",
     "nvt-kunit-edge.bin": "39c7f897e9ff14c98039263cd0bd5cfcfa6eda5889d85947063685d46ca8b995",
-    "nvt-kunit-big.bin": "931ae28d5950aa703005a0f0fb8c2248e068135fc39defec8fea451099dc6d4f",
+    "nvt-kunit-big.bin": "9463484b10bb1737809ebecf26a968d09c0f898aeff98c1e46eff6f01639f9d9",
 }
 SPLAT = re.compile(
     r"BUG:|WARNING:|possible (circular|recursive) locking|inconsistent lock state|"
@@ -117,11 +133,11 @@ UAF = re.compile(r"BUG: KASAN: (?:slab-)?use-after-free in "
 
 
 def ktap(log, mode):
-    if mode not in ("FIXED", "LEGACY", "TOUCHDIAG"):
+    if mode not in ("FIXED", "LEGACY", "TOUCHDIAG", "TOUCHCRC"):
         sys.exit("unknown KTAP mode")
     legacy = mode == "LEGACY"
-    suite = "nt36675_touchdiag" if mode == "TOUCHDIAG" else "nt36675_lifecycle"
-    cases = DIAG_CASES if mode == "TOUCHDIAG" else CASES
+    suite = "nt36675_touchdiag" if mode in ("TOUCHDIAG", "TOUCHCRC") else "nt36675_lifecycle"
+    cases = {"TOUCHDIAG": DIAG_CASES, "TOUCHCRC": CRC_CASES}.get(mode, CASES)
     count = len(cases)
     failures = len(LEGACY_FAILURES) if legacy else 0
     passes = 0 if legacy else count

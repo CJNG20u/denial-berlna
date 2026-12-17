@@ -63,6 +63,11 @@ glink=${PHASE8_GLINK:-0}
 touchdiag=${PHASE8_TOUCHDIAG:-0}
 [[ $touchdiag == 0 || $touchdiag == 1 ]] || die "PHASE8_TOUCHDIAG must be 0 or 1"
 (( !touchdiag || glink )) || die "TOUCHDIAG requires PHASE8_GLINK=1"
+# PHASE8_TOUCHCRC=1: P8-T2, P8-T1 plus 0009 (boot #15 root cause: the NT36675
+# golden CRCs come from the image header). Kernel Image only, as P8-T1.
+touchcrc=${PHASE8_TOUCHCRC:-0}
+[[ $touchcrc == 0 || $touchcrc == 1 ]] || die "PHASE8_TOUCHCRC must be 0 or 1"
+(( !touchcrc || touchdiag )) || die "TOUCHCRC requires PHASE8_TOUCHDIAG=1"
 variant= thermal_syms= thermal_note=
 if ((thermal)); then
 	variant=-thermal thermal_syms="adc5_driver adc_tm5_driver qcom_refgen_driver"
@@ -87,6 +92,10 @@ fi
 if ((touchdiag)); then
 	variant=-thermal-glink-touchdiag
 	thermal_note+=", NT36675 SRAM readback and download attempt schedule, SPI mode log"
+fi
+if ((touchcrc)); then
+	variant=-thermal-glink-touchcrc
+	thermal_note+=", NT36675 golden CRCs from the image header"
 fi
 if [[ ${PHASE8_GATE_ONLY:-0} == 1 ]]; then
 	echo "variant=${variant:-display}"
@@ -304,6 +313,10 @@ if ((touchdiag)); then
 		patch -s --batch --fuzz=0 -d "$src" -p1 <"$p" || die "$p does not apply"
 	done
 fi
+if ((touchcrc)); then
+	patch -s --batch --fuzz=0 -d "$src" -p1 <"$d/0009-berlna-nt36675-header-golden-crc.patch" ||
+		die "0009 does not apply"
+fi
 # Thermal variant only: ADC7 conversions that time out fail instead of
 # returning stale data (seventh-boot finding; tests/check-phase8-thermal.sh ADC7).
 if ((thermal)); then
@@ -486,6 +499,11 @@ for msg in "BERLNA-TOUCH verify part=" "BERLNA-SPI mode="; do
 		((!touchdiag)) || die "missing touch diagnostic: $msg"
 	fi
 done
+if grep -qaF "BERLNA-TOUCH golden part=" "$obj/arch/arm64/boot/Image"; then
+	((touchcrc)) || die "header golden CRC leaked into another variant"
+else
+	((!touchcrc)) || die "missing header golden CRC (0009)"
+fi
 if grep -qaF "BERLNA-ADC gpio2 verified" "$obj/arch/arm64/boot/Image"; then
 	((gpio)) || die "GPIO correction leaked into another variant"
 else

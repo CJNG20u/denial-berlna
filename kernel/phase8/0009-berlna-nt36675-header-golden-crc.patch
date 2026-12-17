@@ -1,0 +1,117 @@
+berlna P8-T2: NT36675 hardware CRC uses the image header's golden values
+
+Boot #15 (2026-12-16, P8-T1 r2) root cause. Every SRAM readback matched the
+image (bad=0, all partitions, all four attempts), and the controller's CRC
+results were ILM 0xC7D7FA8D, DLM 0x30F08290 on every attempt of boots #14
+and #15. Those are exactly the CRCs stored in the image header at 0x18 and
+0x1C. The golden values the driver programmed, 0x1A2721EB and 0x4D877119,
+are what Crc32() in this driver computes over the same bytes, reading
+little-endian words. The NT36675 bootloader computes the same CRC-32 (poly
+0x04C11DB7, MSB first, init 0xFFFFFFFF, no final xor) over size + 1 bytes
+of big-endian words (verified offline on the pinned image: both partitions
+match, and only that variant does). The golden values never matched, so the
+bootloader never started the firmware and the reset state stayed 0x00.
+
+Stock Motorola nova_0flash_mmi (nvt_bin_header_parser) programs the header
+values when hw_crc is set. The upstream line doing so is left commented out
+here in favour of Crc32(). This patch restores the stock behaviour for the
+NT36675 variant only (variant flag hdr_crc); the NT36536 path is unchanged.
+The image is pinned by SHA-256 (nt36675_berlna_tm_sha256), so the golden
+values programmed are fixed bytes of the reviewed stock file.
+
+For evidence it logs, once per parse and per ILM/DLM, the header value and
+a big-endian recomputation ("BERLNA-TOUCH golden part=N header= computed-be=
+match|differ"). The recomputation decides nothing. No register, address,
+length, write size, clock or sequence changes. The header bytes read lie
+below 0x20; the parser refuses images under 0x40 bytes.
+
+--- a/drivers/input/touchscreen/nt36536/nt36xxx.c
++++ b/drivers/input/touchscreen/nt36536/nt36xxx.c
+@@ -94,6 +94,7 @@
+ 	.trim_read_only = true,
+ 	.reset_asis = true,
+ 	.fw_sha256 = nt36675_berlna_tm_sha256,
++	.hdr_crc = true,
+ };
+ 
+ /* Host commands and gesture ids as the stock driver uses them. */
+--- a/drivers/input/touchscreen/nt36536/nt36xxx_fw_update.c
++++ b/drivers/input/touchscreen/nt36536/nt36xxx_fw_update.c
+@@ -115,6 +115,49 @@
+ 	return data[0] | (data[1] << 8) | (data[2] << 16) | ((uint32_t)data[3] << 24);
+ }
+ 
++/*
++ * NT36675 hardware CRC (boot #15, berlna): the controller compares a CRC-32
++ * (poly 0x04C11DB7, MSB first, init ~0, no final xor) of big-endian words
++ * over size + 1 bytes against the golden value the driver programs. Crc32()
++ * above reads little-endian words, so on NT36675 it programmed 0x1A2721EB
++ * and 0x4D877119 for an image the controller computed, correctly, as the
++ * header's 0xC7D7FA8D and 0x30F08290, and the bootloader never started it.
++ * Stock (nova_0flash_mmi) programs the header values. Do the same; the
++ * big-endian recomputation is logged only, as evidence, and decides nothing.
++ * The caller has checked that (size + 4) & ~3 bytes from BIN_addr fit.
++ */
++static uint32_t nvt_crc32_be(const uint8_t *data, size_t len)
++{
++	uint32_t i, j;
++	uint32_t checksum = 0xFFFFFFFF;
++
++	len = (len + 4) / 4;
++
++	for (i = 0 ; i < len ; i++) {
++		checksum ^= (uint32_t)data[4 * i] << 24 | data[4 * i + 1] << 16 |
++			    data[4 * i + 2] << 8 | data[4 * i + 3];
++		for (j = 0; j < 32; j++) {
++			if (checksum & 0x80000000)
++				checksum = (checksum << 1) ^ 0x04C11DB7;
++			else
++				checksum = (checksum << 1);
++		}
++	}
++
++	return checksum;
++}
++
++static uint32_t nvt_berlna_hdr_crc(const uint8_t *fwdata, uint32_t list,
++				   uint32_t bin_addr, uint32_t size)
++{
++	uint32_t hdr = byte_to_word(&fwdata[0x18 + list * 4]);
++	uint32_t be = nvt_crc32_be(&fwdata[bin_addr], size);
++
++	pr_info("BERLNA-TOUCH golden part=%u header=0x%08X computed-be=0x%08X %s\n",
++		list, hdr, be, hdr == be ? "match" : "differ");
++	return hdr;
++}
++
+ /*******************************************************
+ Description:
+ 	Novatek touchscreen parsing bin header function.
+@@ -210,9 +253,11 @@
+ 			if ((u64)bin_map[list].BIN_addr +
+ 			    (((u64)bin_map[list].size + 4) & ~3ULL) > fwsize)
+ 				return -EINVAL;
+-			if (ts->hw_crc)
++			if (ts->hw_crc && ts->variant->hdr_crc)
++				bin_map[list].crc = nvt_berlna_hdr_crc(fwdata, list,
++						bin_map[list].BIN_addr, bin_map[list].size);
++			else if (ts->hw_crc)
+ 				bin_map[list].crc = Crc32((const u32 *)&fwdata[bin_map[list].BIN_addr], bin_map[list].size);
+-				//bin_map[list].crc = byte_to_word(&fwdata[0x18 + list*4]);
+ 			else { //ts->hw_crc
+ 				if (((u64)bin_map[list].BIN_addr + bin_map[list].size) < fwsize)
+ 					bin_map[list].crc = CheckSum(&fwdata[bin_map[list].BIN_addr], bin_map[list].size);
+--- a/drivers/input/touchscreen/nt36536/nt36xxx.h
++++ b/drivers/input/touchscreen/nt36536/nt36xxx.h
+@@ -55,6 +55,11 @@
+ 	bool reset_asis;
+ 	/* NULL: any firmware that parses. Else its SHA-256 must match. */
+ 	const uint8_t *fw_sha256;
++	/*
++	 * Hardware CRC: program the ILM/DLM golden values stored in the image
++	 * header (0x18, 0x1C), as the stock driver does, instead of Crc32().
++	 */
++	bool hdr_crc;
+ };
+ 
+ #if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 6, 0)

@@ -14,7 +14,7 @@ def check(path, mode):
     gate.ktap(path, mode)
     original = path.read_text(errors="replace")
     legacy = mode == "LEGACY"
-    diag = mode == "TOUCHDIAG"
+    diag = mode in ("TOUCHDIAG", "TOUCHCRC")
     first = ("not ok" if legacy else "ok") + (
         " 1 nvt_test_diag_clean" if diag else " 1 nvt_test_defer_without_panel")
     last = ("not ok" if legacy else "ok") + (

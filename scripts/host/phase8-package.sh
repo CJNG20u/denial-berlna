@@ -30,7 +30,7 @@
 #       network, RAM root and a 1800 s root wait (the only variant with them).
 #   P8-T1 is P8-G1 with the touch-diagnostic kernel Image (0006): the same
 #       cmdline, DTB and initramfs pins.
-#   P8_VARIANT=p8-1 (default), p8-1t, p8-1t-adc, p8-1t-gpio, p8-1t-adsp, p8-g1 or p8-t1 selects the pin file for both modes:
+#   P8_VARIANT=p8-1 (default), p8-1t, p8-1t-adc, p8-1t-gpio, p8-1t-adsp, p8-g1, p8-t1 or p8-t2 selects the pin file for both modes:
 #       kernel/phase8/p8-1.inputs or kernel/phase8/p8-1t.inputs (thermal layer
 #       and DSI refgen; packet sections 9 and 10). The package directory and image
 #       name carry the variant, so packaging P8-1T never touches the P8-1
@@ -55,8 +55,8 @@ mode=${1:-} run=${2:-}
 	die "usage: $0 validate RUN | package RUN REVIEW_RECORD"
 d="$REPO_ROOT/kernel/phase8"
 variant=${P8_VARIANT:-p8-1}
-[[ $variant == p8-1 || $variant == p8-1t || $variant == p8-1t-adc || $variant == p8-1t-gpio || $variant == p8-1t-adsp || $variant == p8-g1 || $variant == p8-t1 ]] ||
-	die "P8_VARIANT must be p8-1 or p8-1t or p8-1t-adc or p8-1t-gpio or p8-1t-adsp or p8-g1 or p8-t1"
+[[ $variant == p8-1 || $variant == p8-1t || $variant == p8-1t-adc || $variant == p8-1t-gpio || $variant == p8-1t-adsp || $variant == p8-g1 || $variant == p8-t1 || $variant == p8-t2 ]] ||
+	die "P8_VARIANT must be p8-1 or p8-1t or p8-1t-adc or p8-1t-gpio or p8-1t-adsp or p8-g1 or p8-t1 or p8-t2"
 inputs="$d/$variant.inputs"
 if [[ -n ${P8_INPUTS:-} ]]; then
 	[[ $mode == validate ]] || die "P8_INPUTS is for validate only; package uses P8_VARIANT (p8-1 or p8-1t or p8-1t-adc or p8-1t-gpio or p8-1t-adsp)"
@@ -82,7 +82,7 @@ if [[ $variant == p8-1t-adsp ]]; then
 	[[ $cmdfile == p8-1t-adsp.cmdline ]] || die "P8-1T-ADSP pins must name p8-1t-adsp.cmdline"
 fi
 # P8-T1 (touch diagnostics) is G1 with another kernel Image: same cmdline.
-if [[ $variant == p8-g1 || $variant == p8-t1 ]]; then
+if [[ $variant == p8-g1 || $variant == p8-t1 || $variant == p8-t2 ]]; then
 	[[ $cmdfile == p8-g1.cmdline ]] || die "P8-G1 and P8-T1 pins must name p8-g1.cmdline"
 fi
 if [[ $cmdfile == p8-1t-adsp.cmdline ]]; then
@@ -91,7 +91,7 @@ if [[ $cmdfile == p8-1t-adsp.cmdline ]]; then
 		die "only P8-1T-ADSP may name another command line"
 	[[ $cmdline == "$base $adsp_extra" ]] || die "p8-1t-adsp.cmdline must be p8-1.cmdline plus exactly: $adsp_extra"
 elif [[ $cmdfile == p8-g1.cmdline ]]; then
-	[[ $variant == p8-g1 || $variant == p8-t1 || ( -n ${P8_INPUTS:-} && $mode == validate ) ]] ||
+	[[ $variant == p8-g1 || $variant == p8-t1 || $variant == p8-t2 || ( -n ${P8_INPUTS:-} && $mode == validate ) ]] ||
 		die "only P8-G1 and P8-T1 may name p8-g1.cmdline"
 	[[ $cmdline == "$base $adsp_extra $g1_extra" ]] ||
 		die "p8-g1.cmdline must be p8-1t-adsp.cmdline plus exactly: $g1_extra"
