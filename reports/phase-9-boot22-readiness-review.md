@@ -108,3 +108,25 @@ The owner approval does not override the remaining execution conditions:
 The Kimi disposition is **ready to request owner approval**, not an execution
 GO. The owner’s conditional approval is recorded; execution remains blocked
 until the documentation and current preflight conditions are satisfied.
+
+## Follow-up documentation review
+
+- **Reviewer/model:** Kimi K3.1 Pro, `opencode-go/kimi-k3.1-pro`
+- **Session:** `ses_d7dc662e2ffeqp70fJyjQpHWwg`
+- **Reviewed commit:** `6e71c54f96b400f66973f26ec37c1f830e9fdb18`
+- **Disposition:** **Documentation reconciliation PASS** for the existing
+  conditional owner approval. No files or device state changed; no device
+  commands were run.
+
+Kimi confirmed the Phase 9 physical outcomes are distinguished correctly:
+#19 was a monitored abort after an unrecognized storage event with no
+inventory/refusal marker; #20 was `P9-REFUSED`; #21 was `table-location`
+after header validation and before entry-array reads. The stale Phase 4/5
+first-boot documents are clearly quarantined as historical, and the risk
+assessment now records physical Phase 9 discovery without implying complete
+inventory.
+
+**This is documentation readiness only**, not physical preflight or execution
+GO. Full restore, ABL-loss recovery and permanent modifications remain
+**NO-GO**. Current owner-side preflight and monitoring setup still must pass;
+the owner's existing conditional approval is not repeated or expanded.

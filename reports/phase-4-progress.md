@@ -1456,7 +1456,9 @@ operation review (`reports/phase-9-boot22-readiness-review.md`) says **READY TO
 REQUEST OWNER APPROVAL**, not authorization to execute. The owner has already
 given conditional approval for the exact r5 wrapper and acknowledged the
 listed residual risks. Fresh owner-side preflight remains unrecorded. No device
-operation was performed. Kimi's review at `8488ac5` found the current
+operation was performed. The Kimi documentation follow-up at
+`6e71c54f96b400f66973f26ec37c1f830e9fdb18` confirmed the recovery-scope
+reconciliation; it does not establish physical preflight or execution GO.
+Kimi's earlier review at `8488ac5` found the current
 `docs/risk-assessment.md` storage summary and Phase 5 runbook lacked current
-Phase 9 scope labels. These were corrected at `0bf1ec4`; a focused Kimi
-re-review of those changed documentation gates is pending.
+Phase 9 scope labels. These were corrected at `0bf1ec4`.
