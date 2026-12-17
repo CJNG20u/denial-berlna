@@ -1568,3 +1568,32 @@ its content hash and package-review hash are pinned in
 After the owner signs, the package gate must verify the record and all hashes
 before constructing the host-only v3 wrapper. Packaging approval will not
 authorize boot #23. No r6 physical access is authorized.
+
+### Phase 9 · boot #24 host candidate and persistent rescue
+
+**Verified** on 9958ff8 plus this change. [Operation delta and source
+evidence](phase-9-boot24-operation.md). Reproduced the archived isolated
+import failure. The replacement host bundle passed the isolated logger,
+FIFO and PTY lifecycle including late RTC rejection, refusal, silence
+and replay. The full private #23 capture remains rejected. The initial
+test harness placed a Python option after the script during a negative
+test. Corrected argument order and reran. The probe fixture now extracts
+the exact zstd frame before the FIT padding. ARM64 QEMU ran the r6 shell
+probe on synthetic sysfs with a changed disk letter. No phone components
+rebuilt. Local tests include test-phase9-monitor.py, test-phase9-events.py,
+phase9-discovery.c, check-phase9-probe.sh, check-phase9-releases.sh,
+check-phase9-rescue.sh and check-phase9-handoff.sh. No remote CI run.
+
+**Verified** in the ARM64 handoff fixture. A bootstrap containing independent
+pinned copies installed a miniature release into an empty stable directory
+and restored missing root, damaged second initramfs and missing kernel plus
+selector. Repaired images passed e2fsck and booted the second kernel and
+disk root with the home marker intact. A symlink target was rejected with
+the disk hash unchanged. This supersedes the earlier damaged-initramfs
+rescue refusal in phase-9-install.md. The fixture assumes a trusted intact
+outer filesystem and externally supplied bootstrap. It does not establish
+production image fit, actual Denial desktop recovery or laptop-free boot.
+
+**Inaccessible** — physical acceptance and write-target validation.
+Independent delta review and fresh owner approval are pending. No device
+interaction. Full recovery and persistent operations remain NO-GO.

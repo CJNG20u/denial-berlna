@@ -28,6 +28,7 @@ int main(void)
 	assert(!berlna_discovery_cdb(0x42, 0, 10, 1, 0)); /* UNMAP */
 	assert(!berlna_discovery_cdb(0x8a, 0, 16, 1, 0)); /* WRITE(16) */
 	assert(!berlna_discovery_query(4, 1, 0, 0)); /* WRITE_ATTR */
+	assert(!berlna_discovery_query(4, 15, 0, 0)); /* RTC SECONDS_PASSED */
 	for (unsigned int idn = 14; idn <= 16; idn++)
 		assert(!berlna_discovery_query(6, idn, 0, 0)); /* WriteBooster */
 	unsigned char cdb[] = {0x1b, 0, 0, 0, 0x30, 0};

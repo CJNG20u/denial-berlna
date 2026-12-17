@@ -1,7 +1,8 @@
 # Boot #23 · r6 result
 
-**Verified: one approved RAM-only attempt was executed. No retry or storage
-write occurred.** The wrapper SHA-256 matched
+**Verified** — one approved RAM-only attempt was executed. No retry or
+operator-directed partition write was recorded. Controller-internal changes
+are **Inaccessible**. See the [RTC write attempt analysis](phase-9-boot24-operation.md). The wrapper SHA-256 matched
 `e828341a4b6c06914df9061ecff25a7556cb43837c99da1ecfafaca42bf73072`;
 fastboot product was `berlna`; image transfer and boot command returned
 `OKAY`. The kernel, DTBs, firmware, and r6 inspector were not rebuilt.

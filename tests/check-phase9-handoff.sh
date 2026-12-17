@@ -29,7 +29,7 @@ cp "$image" disk/stable/Image
 (cd disk/stable && sha256sum Image second.gz) >init/pins
 aarch64-linux-gnu-gcc -static -Os -s -Wall -Wextra -Werror "$src/load.c" -o init/load
 mkdir init/rescue
-cp disk/stable/root.img init/rescue/
+cp disk/stable/{Image,second.gz,root.img} init/rescue/
 archive >first.gz
 echo retained >disk/home/data
 echo broken >disk/active
@@ -60,4 +60,26 @@ mv original.img disk/stable/root.img
 echo bad >>disk/stable/second.gz
 mkfs.ext4 -q -F -d disk bad.img 128M
 boot bad.img 0 DAMAGED
-boot bad.img 1 DAMAGED
+boot bad.img 1 REPAIRED
+e2fsck -fn bad.img
+boot bad.img 0 'DISK ROOT'
+rm disk/stable/Image disk/active
+mkfs.ext4 -q -F -d disk lost.img 128M
+boot lost.img 1 REPAIRED
+e2fsck -fn lost.img
+boot lost.img 0 'DISK ROOT'
+ln -s ../home/data disk/stable/Image
+mkfs.ext4 -q -F -d disk unsafe.img 128M
+sha256sum unsafe.img >unsafe.pin
+boot unsafe.img 1 INVALID
+sha256sum -c unsafe.pin
+[[ $(debugfs -R 'cat /home/data' unsafe.img 2>/dev/null) == retained ]]
+# Install from the independent seed into an empty release directory.
+mkdir -p fresh/stable fresh/home
+echo retained >fresh/home/data
+mkfs.ext4 -q -F -d fresh fresh.img 128M
+boot fresh.img 0 RESCUE
+boot fresh.img 1 REPAIRED
+e2fsck -fn fresh.img
+boot fresh.img 0 'DISK ROOT'
+grep -F 'P9 SECOND KERNEL' console
