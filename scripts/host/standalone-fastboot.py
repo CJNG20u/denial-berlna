@@ -119,7 +119,7 @@ def observation(old, directory):
     print('No proof of stored rollback indexes or persistent boot acceptance.')
 
 
-def remaining(out, old):
+def remaining(out, old, fresh=False):
     # The first session ended after getvar all. Never issue it here.
     from phase9_target import pinned
     captures = list(out.glob('private-r3-*'))
@@ -133,9 +133,15 @@ def remaining(out, old):
     require(tuple(k for k in PROBES if k not in fields)==keys,'unexpected evidence gap')
     serial = old['ro.serialno']
     require(serial == old['ro.boot.serialno'],'baseline')
-    directory = out/'private-r3b'
+    directory = out/('private-r3c' if fresh else 'private-r3b')
     directory.mkdir(mode=0o700)
     one_usb(r1.command([FB,'devices','-l']),serial)
+    if fresh:
+        current = query(directory,serial,'all')
+        check_all(current,old)
+        for key in ('sku','ro.build.fingerprint','running-bl-slot',*PROBES[3:]):
+            require(key in current,'missing session evidence')
+        keys = tuple(k for k in keys if k not in current)
     for key in keys:
         answer = query(directory,serial,key)
         require(key in answer,'missing report')
@@ -144,7 +150,8 @@ def remaining(out, old):
 
 
 def main():
-    continuation = sys.argv[1:] == ['--owner-approved-r3b']
+    fresh = sys.argv[1:] == ['--owner-approved-r3c']
+    continuation = fresh or sys.argv[1:] == ['--owner-approved-r3b']
     require(continuation or (sys.argv[1:] == ['--owner-approved-r3'] and sys.stdin.isatty()),
             'approval or tty')
     os.umask(0o077)
@@ -157,7 +164,7 @@ def main():
     old = r1.props((out/'device-backup/getprop.txt').read_bytes())
     serial = old['ro.serialno']
     if continuation:
-        return remaining(out,old)
+        return remaining(out,old,fresh)
     directory = Path(tempfile.mkdtemp(prefix='private-r3-',dir=out))
     adb = r1.transport(r1.command(['/usr/bin/adb','devices','-l']),serial)
     r1.identity(old,r1.props(r1.command(adb+['getprop'])),serial)

@@ -1771,3 +1771,11 @@ write or remote CI.
 rejected its flag. Corrected the gate and verified the noninteractive main
 entry point with mocked transports via python3 -I -B tests/test-standalone-fastboot.py.
 No device access or CI during this fix.
+
+**Independent Codex review at f85a904** cleared the [R3b](standalone-r3.md)
+launcher for requesting read-only approval only. No phone operation performed.
+
+**R3b at f85a904** — approved but never launched. Host USB registration
+changed after R3 and the phone advertised ADB. No queries issued.
+[Fresh session R3c](standalone-r3.md) passed mocked main tests including
+slot mismatch and duplicate refusal. No CI run.

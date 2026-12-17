@@ -57,7 +57,7 @@ Slot A reported successful yes, unbootable no and retry count 6.
 No stored rollback indexes were reported. This remains an incomplete
 preflight. The sensitive response is private.
 
-## R3b · pending separate approval
+## R3b · stopped before launch
 
 Only while the same XT2141-2 remains in the same manually entered fastboot
 session, owner present, exclusive USB. Use the reviewed R3b flag for
@@ -73,3 +73,29 @@ at most once, 10 seconds per command, stopping on error or mismatch.
 Keep results private. No ADB, repeat getvar all, boot, reboot, retry,
 partition content read, slot change or device write. Leave the phone in
 fastboot. No conclusion about RPMB, AVB acceptance or physical write safety.
+
+**Independent Codex review at f85a904055187251eb6822ba6185959fffb7599a**
+cleared the launcher finding for requesting R3b approval only. Mocked main
+passed success, wrong USB, wrong size and duplicate refusal tests.
+Use python3 -I -B scripts/host/standalone-fastboot.py --owner-approved-r3b
+with script SHA-256 73ee33141f774d355685f0099f3bb83890a8f07a576c0a24e85f772bbf6ed23d.
+
+**Verified at f85a904** — owner approved R3b. Before invocation the host
+USB node birth time was 322 seconds later than the saved R3 response.
+The matching phone advertised ff/42/01 (ADB), losing session continuity.
+No ADB or fastboot commands sent. R3b cannot be used in a new session.
+
+## R3c · proposed fresh manual fastboot session
+
+Owner present, same XT2141-2, known-good cable, exclusive USB, owner
+manually enters bootloader fastboot and confirms readiness. One invocation
+of python3 -I -B scripts/host/standalone-fastboot.py --owner-approved-r3c
+with SHA-256 b83f93824678c6bc1caee39176aba463c5a5e832361deb3bef66edb28457742c.
+Require the pinned original R3 capture and private baseline. One fastboot
+devices -l, then serial-bound getvar all once to recheck the new session,
+including identity, installed build, unlocked state, running and active
+slot A and slot health. Only if missing, the same three R3b variables
+once each with the same expected values. Private host capture only,
+ten seconds per command, stop on failure or mismatch. No ADB, automated
+mode change, partition content read, retry, image transfer, slot change
+or device write. Leave in fastboot. No persistent acceptance claim.
