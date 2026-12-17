@@ -3,10 +3,11 @@
 **Status is scope-specific.** Full restoration of the current Android
 installation, permanent boot/storage changes, and recovery after loss of ABL
 remain **NO-GO**. A bounded RAM-only discovery boot is a separate, non-writing
-trial class: boots #18–21 now provide verified return evidence, but do not
-prove that another boot is harmless or guarantee return. Boot #22 remains
-conditional on its operation record, required preflight, and the owner's
-existing exact written approval. This document grants no device authorization.
+trial class: boots #18–22 provide verified return evidence, but do not prove
+that another boot is harmless or guarantee return. Boot #22 was executed once
+under its exact conditional owner approval and returned after an entry
+refusal; that approval is spent. This document grants no further device
+authorization.
 
 Scope is XT2141-2 RETUS, berlna, installed Android 13 build
 `T1RM33.1-110-17-8-2`. This is a host-side assessment. An unlocked bootloader
@@ -179,49 +180,68 @@ boot” for the narrowly scoped, temporary RAM-only discovery trial. It does
 **not** declare full recovery ready and does **not** authorize a device
 operation.
 
-**Verified physical recovery evidence:** the owner/host reports for boots
-#18–21 record return to Android on slot A with matching vbmeta. Boot #18
+**Verified physical recovery evidence:** boots #18–22 returned to Android
+on slot A with matching vbmeta. Boot #18
 required owner power-key recovery after U-Boot fatal 56. Boot #19's monitor
 requested return after an **unrecognized storage event**; neither inventory
 nor refusal marker arrived. Boot #20 returned after `P9-REFUSED`; boot #21
 after `table-location` refusal. Boot #21 read both GPT headers on the first
-physical disk and stopped before the entry arrays. No partition write, flash,
-erase, format, slot change, or filesystem mount was reported. These four
-outcomes improve the evidence for the RAM-only return path; they are not a
-guarantee and do not rule out UFS controller or firmware state changes.
+physical disk and stopped before the entry arrays. Boot #22 read and
+CRC/mirror-validated both entry arrays on the first enumerated LUN, then
+refused at entry index 3. No full inventory or userdata offset was emitted.
+No partition write, flash, erase, format, slot change, or filesystem mount
+was reported. These outcomes improve the evidence for the RAM-only return
+path; they are not a guarantee and do not rule out UFS controller or firmware
+state changes.
 
-**Independent request-readiness review:** Kimi K3.1 Pro reviewed the packaged
-boot #22 operation and returned **READY TO REQUEST OWNER APPROVAL**, not
-permission to execute. See
+**Independent reviews:** Kimi K3.1 Pro returned
+**READY TO REQUEST OWNER APPROVAL** for the operation plan, then confirmed
+**PASS** for the recovery-document reconciliation. These reviews did not
+authorize execution. See
 [`phase-9-boot22-readiness-review.md`](../reports/phase-9-boot22-readiness-review.md)
 and the exact [operation record](../reports/phase-9-boot22-operation.md).
-The owner has supplied a conditional written approval for one RAM-only boot
-of wrapper SHA-256
+The owner supplied conditional written approval for one RAM-only boot of
+wrapper SHA-256
 `a271057658dd638bef3e22eff1ab19468f1e9c26dcfb65d5236640d38a7c59a6`, on
 XT2141-2, for read-only GPT inventory. It is not permission for retries,
 partition writes, installation, or unrelated device commands.
 
-**Still required before execution:** complete the focused documentation
-re-review; have the owner complete and report the fresh read-only preflight in
-the operation record; and satisfy the reviewed monitor/abort conditions. The
-owner has acknowledged the disclosed residual UFS, monitoring,
-unknown-geometry, and full-recovery risks. These are conditions on the
-existing conditional approval, not a request to repeat that approval. No
-agent has performed the preflight or accessed the phone.
+**Verified boot #22 outcome:** the read-only preflight passed. The monitor
+reached Linux and returned on `P9-REFUSED`, `stage=entry`, `index=3`, on the
+first enumerated LUN. Both GPT entry arrays had been read, mirrored, and CRC
+checked before entry validation rejected index 3; the refusal marker does not
+identify which entry predicate failed. No full inventory or userdata offset
+was produced. The exact 35-event UFS denial replay completed with no
+additional monitored warning/error or collector gap. No Linux thermal sample
+arrived before the refusal return. The monitor requested return, and read-only
+post-return checks verified Android on slot A with matching vbmeta and healthy
+battery. No partition write, flash, erase, format, slot change, mount, retry,
+ADB reboot, root, or pstore action occurred. See
+[boot #22](../reports/phase-9-boot22.md).
+
+**Status:** the one-time approval has been used and is spent. The owner
+acknowledged residual risks, the required preflight passed, and Android return
+was verified. The inventory attempt nevertheless refused at entry index 3.
+No further physical attempt is authorized by this approval. Any future attempt
+requires new independent review and exact fresh owner approval. Full restore
+and permanent modifications remain **NO-GO**.
 
 **Residual risk:** “read-only GPT inventory” does not mean a side-effect-free
 UFS probe. Device initialization and controller behavior may change internal
-state; asynchronous filtering may miss events; physical entry arrays and the
-userdata offset remain unknown. Full restore remains **NO-GO** because the
-exact installed-build boot, current `super`, device-unique data, and trusted
-blankflash/recovery path are missing. The owner's goal not to return to
+state; asynchronous filtering may miss events; complete physical inventory
+and the userdata offset remain unknown. The first LUN's arrays were read but
+not retained as a dump, and the entry predicate failure is unspecified. Full
+restore remains **NO-GO** because the exact installed-build boot, current
+`super`, device-unique data, and trusted blankflash/recovery path are missing.
+The owner's goal not to return to
 Android does not close those gaps.
 
-The boot #20 limits remain in force without relaxation: one attempt; private
-capture and packaged monitor/classifier verified before use; monitor invoked
-from the package's `monitor/` directory with Python assertions enabled;
-exclusive host control; cool gate; eight valid thermal zones; battery and GPU
-limits; 20-second handoff window; return target by 55 seconds after handoff;
-60-second operator deadline; immediate return on refusal, inventory, anomaly,
-or incomplete evidence; complete late-capture replay before accepting results.
-The detailed values and owner preflight fields are in the operation record.
+The boot #20 limits remain in force without relaxation for any future
+reviewed operation: one attempt; private capture and packaged
+monitor/classifier verified before use; monitor invoked from the package's
+`monitor/` directory with Python assertions enabled; exclusive host control;
+cool gate; eight valid thermal zones; battery and GPU limits; 20-second
+handoff window; return target by 55 seconds after handoff; 60-second operator
+deadline; immediate return on refusal, inventory, anomaly, or incomplete
+evidence; complete late-capture replay before accepting results. The detailed
+values are in the operation record.

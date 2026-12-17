@@ -1,9 +1,11 @@
 # Boot #22 · conditional operation record
 
-**Status: NOT EXECUTED.** The package is verified, but current physical
-preflight is not recorded. This document provides no executable device
-command line and grants no authorization beyond the owner's existing
-conditional approval.
+**Status: EXECUTED ONCE; no retry.** The reviewed r5 wrapper was booted once
+under the owner's conditional approval. See
+[`phase-9-boot22.md`](phase-9-boot22.md) for the read-only preflight, refusal,
+capture replay, and Android return verification. This document provides no
+executable device command line and grants no authorization for another
+operation.
 
 ## Operation identity
 
@@ -66,27 +68,38 @@ The Phase 4/5 checklist, procedure, and executable runbook are explicitly
 historical; their generic artifact and timing text must not be used for this
 operation.
 
-## Preconditions still to be completed
+## Physical result
 
-**Pending / not performed by the lead:** fresh owner-side read-only
-preflight confirming device/build identity, unlocked/orange state, slot A,
-unchanged vbmeta, battery health and temperature, known-good cable, and
-monitoring setup. The owner must report the result without committing raw
-device logs. No ADB reboot, root, pstore, or other out-of-scope device action
-is included.
+See the detailed [boot #22 result](phase-9-boot22.md). The monitor observed
+Linux handoff and one `P9-REFUSED` on the first enumerated LUN at
+`stage=entry index=3`; it returned via the reviewed ACM path with
+`RETURN storage abort`. Source order establishes that this stage follows both
+entry-array reads and their mirror/CRC checks. The output does not identify
+which entry predicate failed. No full inventory or userdata offset was
+produced; the inventory result is rejected.
 
-Before any operation, retain exclusive host control; invoke the packaged
-monitor from its `monitor/` directory with Python assertions enabled; confirm
-the packaged classifier is imported; arm private ACM and host USB capture;
-and have the owner present with physical power-key recovery available.
+The complete ACM replay contained all 35 expected UFS denials and no extra
+monitored storage error, warning, or collector-gap signature. No Linux
+thermal sample arrived before the immediate refusal return. The logger was
+stopped after return and capture replay; its host process received SIGTERM.
+No retry was attempted.
 
-The planned entry is owner-operated bootloader mode followed by the single
-RAM-only transfer of the named wrapper. On inventory, refusal, or abort, the
-packaged monitor requests Linux return over the ACM diagnostic shell. If no
-verified Linux console is available, the monitor sends no reboot request and
-the owner uses the physical power key. No ADB reboot, root, or pstore action
-is included. This return path is part of the one approved temporary trial;
-it does not authorize retries or additional device commands.
+## Preflight and return verification
+
+**Verified read-only preflight:** device/build, unlocked/orange, slot A,
+vbmeta baseline, HAB values, Android complete, battery health/level/temp,
+and direct Android thermal cool gate all passed. The owner confirmed physical
+presence and a known-good cable. The host monitor/classifier import, Python
+assertions, package hashes, and no-conflicting-serial-consumer checks passed.
+Raw output remains outside the repository.
+
+**Verified post-return:** Android completed on the expected device/build,
+slot A and vbmeta matched the private baseline, battery health was good and
+charging. No device ID or vbmeta digest is recorded.
+
+The Linux monitor required eight thermal zones and did not receive a thermal
+sample before the refusal. That missing Linux-session evidence is recorded;
+the monitor returned immediately and did not accept the inventory.
 
 ## Limits and immediate abort
 
@@ -107,7 +120,8 @@ it does not authorize retries or additional device commands.
 - After return, replay the full capture before accepting inventory and verify
   Android completion, identity, slot, vbmeta, battery and health.
 
-No partition-content read, mount, slot change, flash, erase, format, write,
-installation, or repair is authorized. The owner’s existing approval is
-conditional: if preflight, monitoring, recovery, or review conditions fail,
-do not boot.
+The only partition-level reads were the bounded GPT metadata arrays for the
+requested inventory; no partition payload was read or mounted. No slot change,
+flash, erase, format, write, installation, or repair was authorized. The
+owner's one-boot approval is spent; any later physical attempt needs new
+independent review and exact owner approval.

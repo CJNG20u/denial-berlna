@@ -1432,9 +1432,9 @@ pins and Git provenance. No artifacts were changed. The review-report/pin
 documentation commit `1f34082` used `[skip ci]`; no hosted CI result is
 claimed.
 
-### Phase 9 · recovery-readiness scope reconciliation for boot #22
+### Phase 9 · recovery-readiness scope reconciliation for boot #22 (preflight checkpoint)
 
-**Verified:** the earlier blanket **NO-GO to any experimental boot** was
+**At this checkpoint, verified:** the earlier blanket **NO-GO to any experimental boot** was
 broader than the later Phase 8A distinction and the physical evidence from
 boots #18–21. All four returned to Android on slot A with matching vbmeta
 records; #18 required owner power-key recovery. Boot #19's monitor requested
@@ -1450,15 +1450,43 @@ boot, current `super`, device-unique data and trusted blankflash remain
 unavailable. The RAM-only results do not guarantee the next return or prove a
 side-effect-free UFS probe.
 
-The recovery documents now separate those scopes and mark the Phase 4/5
+The recovery documents then separated those scopes and marked the Phase 4/5
 first-boot material and executable runbook historical. Kimi's independent
-operation review (`reports/phase-9-boot22-readiness-review.md`) says **READY TO
-REQUEST OWNER APPROVAL**, not authorization to execute. The owner has already
-given conditional approval for the exact r5 wrapper and acknowledged the
-listed residual risks. Fresh owner-side preflight remains unrecorded. No device
-operation was performed. The Kimi documentation follow-up at
+operation review (`reports/phase-9-boot22-readiness-review.md`) said **READY TO
+REQUEST OWNER APPROVAL**, not authorization to execute. The owner gave
+conditional approval for the exact r5 wrapper. Kimi's documentation
+follow-up at
 `6e71c54f96b400f66973f26ec37c1f830e9fdb18` confirmed the recovery-scope
-reconciliation; it does not establish physical preflight or execution GO.
+reconciliation; it did not establish physical preflight or execution GO.
 Kimi's earlier review at `8488ac5` found the current
 `docs/risk-assessment.md` storage summary and Phase 5 runbook lacked current
 Phase 9 scope labels. These were corrected at `0bf1ec4`.
+
+### Boot #22 · r5 entry refusal, Android return verified
+
+**Verified on the host/device in the one owner-approved trial** — exact r5
+wrapper SHA-256
+`a271057658dd638bef3e22eff1ab19468f1e9c26dcfb65d5236640d38a7c59a6`.
+Preflight matched XT2141-2/berlna, installed build, unlocked/orange, slot A,
+vbmeta baseline, and battery health. Battery was 100% at 22 °C; charger
+24.88 °C and XO 24.53 °C. All four direct Android thermal channels passed
+the reviewed range/cool gate. Host ACM capture was armed and no competing
+serial consumer was found.
+
+Linux handoff occurred. The inspector emitted one `P9-REFUSED` on the first
+enumerated LUN (`stage=entry index=3`). The r5 code reaches this check only
+after both GPT arrays are read and mirror/CRC checks pass; the marker does
+not identify which entry predicate failed. No full inventory or userdata
+offset was produced. Capture replay counted all 35 expected UFS denials and
+found no additional monitored warning/error or collector gap. The monitor
+returned immediately; no Linux thermal samples arrived before refusal.
+
+**Verified post-return** — monitor confirmed console return; read-only ADB
+checks confirmed Android complete, same identity/build, slot A, matching
+vbmeta baseline and healthy battery at 100%, 25 °C. No partition write,
+flash, erase, format, slot change, filesystem mount, retry, ADB reboot, root
+or pstore operation occurred. Raw capture remains outside Git.
+
+The one-boot approval is spent. Full restoration, ABL-loss recovery,
+permanent installation and storage writes remain **NO-GO**. No further
+physical attempt is authorized by boot #22.

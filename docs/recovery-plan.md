@@ -57,16 +57,20 @@ See `boot-blockers.md` P3 and [Phase 9 UFS investigation](phase-9-ufs.md).
 
 ## 5. Recovery from a failed temporary (RAM) boot
 
-The Phase 4 procedure is historical. Physical boots #18–21 returned to
+The Phase 4 procedure is historical. Physical boots #18–22 returned to
 Android; #18 required owner power-key recovery after U-Boot fatal 56. Boot
 #19's monitor requested return after an **unrecognized storage event**; no
 inventory or refusal marker arrived. Boot #20 returned after `P9-REFUSED`,
-and #21 after the `table-location` refusal. The reports record slot A and
-unchanged vbmeta after return. Boot #21 reached only the two GPT
-headers, not either entry array. These results **evidence** a return path but
-do not guarantee the next return, prove no UFS/controller side effects, or
-establish full restoration. See the [Phase 9 boot #22 operation
-record](../reports/phase-9-boot22-operation.md).
+and #21 after the `table-location` refusal. Boot #22 returned after
+`P9-REFUSED` at `stage=entry index=3`: both entry arrays on the first
+enumerated LUN had passed mirror/CRC checks before an entry validator
+refused. No complete inventory or userdata offset was emitted. The reports
+record slot A and unchanged vbmeta after each return. Boot #22 returned
+after a monitored ACM reboot request and post-return ADB checks. No Linux
+thermal sample arrived before its immediate refusal return. These results
+**evidence** prior return behavior but do not guarantee the next return, prove
+no UFS/controller side effects, or establish full restoration. See the
+[Phase 9 boot #22 operation record](../reports/phase-9-boot22-operation.md).
 
 **Full restore and permanent storage/bootloader modifications remain
 NO-GO.** No physical operation is authorized by this plan. A bounded
@@ -147,15 +151,13 @@ conditional owner approval, Kimi's request-readiness disposition, known UFS
 side effects and monitoring limits, required preflight, and immediate-return
 criteria.
 
-**Status:** return to Android has been observed on boots #18–21, but the
-operation-specific gate is not satisfied until the documentation reconciliation
-is committed, the owner supplies the listed current preflight results, and
-the reviewed monitor/abort conditions are met. The owner has acknowledged the
-residual risk. The owner's existing approval is conditional on these gates;
-do not request
-duplicate approval for the same artifact and operation. It does not authorize
-retries, partition changes, permanent installation, or unrelated device
-commands.
+**Status:** the existing conditional approval was used for one boot. The
+owner-side preflight and risk acknowledgment were recorded; the reviewed
+monitor returned on the entry refusal and Android post-return checks passed.
+The inventory remains incomplete. Do not retry under the spent approval.
+Any future physical attempt requires independent review and a new exact owner
+approval. No permanent installation, partition changes, or unrelated device
+commands are authorized.
 
 No agent may perform device preflight unless the owner's written approval
 explicitly covers those read-only operations. Full recovery readiness remains

@@ -4,11 +4,16 @@
 
 **Verified** — [boot #17](../reports/phase-8-boot17.md) established
 hardware rendering and short-session thermals. Physical discovery later
-reached UFS on boots #19–21. Boot #19 aborted on an unrecognized storage
+reached UFS on boots #19–22. Boot #19 aborted on an unrecognized storage
 event; #20 refused with `P9-REFUSED`; #21 validated both GPT headers on the
-first enumerated disk and refused before reading either entry array. See
-[boot #19](../reports/phase-9-boot19.md), [#20](../reports/phase-9-boot20.md),
-and [#21](../reports/phase-9-boot21.md).
+first enumerated disk and refused before reading either entry array. Boot
+#22 read and CRC/mirror-validated both entry arrays on the first enumerated
+LUN, then refused at entry index 3. No full inventory or userdata offset was
+produced; the exact failing entry predicate is unknown. Boot #22 returned to
+Android with slot A and vbmeta matching the private baseline; no Linux thermal
+sample was captured before the immediate refusal return. See
+[#19](../reports/phase-9-boot19.md), [#20](../reports/phase-9-boot20.md),
+[#21](../reports/phase-9-boot21.md), and [#22](../reports/phase-9-boot22.md).
 
 **Inaccessible** — complete physical GPT inventory, entry-array contents on
 the phone, userdata offset, UFS/controller side effects, device-specific
@@ -80,7 +85,7 @@ first download's effect on the display.
 | # | Blocker | Resolution path |
 |---|---|---|
 | B1 | DTB/board-id selection by Moto ABL for a mainline DTB (header v3, DTB in `vendor_boot`) | Study the Edge 30 mainline port's boot packaging (pmaports `device-motorola-dubai`, Val Packett's notes). Ask upstream |
-| B2 | `fastboot boot` behaviour with header v3 | **Observed for the exact wrapper family used in boots #18–21.** See the Phase 9 reports; this does not establish support for arbitrary v3 images or authorize another operation. |
+| B2 | `fastboot boot` behaviour with header v3 | **Observed for the exact wrapper family used in boots #18–22.** See the Phase 9 reports; this does not establish support for arbitrary v3 images or authorize another operation. |
 | B3 | No verified stock firmware package / backup of current images | Recovery checklist |
 | B4 | Host lacks `lld`, `bc` (`dtc`, `aarch64-linux-gnu-gcc` optional) | Owner approves `pacman -S` |
 | B5 | Production `qcom,board-id` and full reserved-memory map | Downstream DTS at tag `MMI-T1RM33.1-110-17-8-2`; root read of `/proc/device-tree` would confirm (needs approval) |
