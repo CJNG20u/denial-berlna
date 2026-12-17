@@ -6,7 +6,11 @@ umask 077
 mode=${3:-installed}
 [[ $mode == installed || $mode == qualtrial ]]
 root=$(realpath -e "${1:?private standalone root}")
-template=$(realpath -e "${2:?17-12 Software Fix GPT template}")
+if [[ ${2:-} == --escape && $# == 2 ]]; then
+    mode=emergency
+else
+    template=$(realpath -e "${2:?17-12 Software Fix GPT template}")
+fi
 fit=("$OUT_DIR"/p9-fit-r6.*)
 [[ ${#fit[@]} == 1 && -f $root/root.img && ! -L $root/root.img ]]
 (cd "$fit" && sha256sum -c --quiet "$REPO_ROOT/kernel/phase9/discovery-r6.sha256" &&
@@ -24,14 +28,18 @@ w=$(mktemp -d "$OUT_DIR/standalone-fit.XXXXXXXX")
 echo "$w"
 cd "$w"
 src=$REPO_ROOT/tools/standalone
-python3 -I -B "$REPO_ROOT/scripts/host/standalone-inputs.py" "$OUT_DIR" "$fit" "$root" "$template" "$mode"
+if [[ $mode == emergency ]]; then
+    python3 -I -B "$REPO_ROOT/scripts/host/standalone-escape.py" "$OUT_DIR" "$root" "$src"
+else
+    python3 -I -B "$REPO_ROOT/scripts/host/standalone-inputs.py" "$OUT_DIR" "$fit" "$root" "$template" "$mode"
+    flags=(-I . -Wall -Wextra -Werror -Os "$src/target.c")
+    if [[ $mode == qualtrial ]]; then flags+=(-DQUALIFY); fi
+    cc -DTARGET_TEST "${flags[@]}" -o target-check
+    ./target-check
+    aarch64-linux-gnu-gcc -static -s "${flags[@]}" -o target
+fi
 [[ $(fdtget -ts payload.dtb /chosen bootargs) == "$(cat cmdline)" ]]
 sh -n init
-flags=(-I . -Wall -Wextra -Werror -Os "$src/target.c")
-if [[ $mode == qualtrial ]]; then flags+=(-DQUALIFY); fi
-cc -DTARGET_TEST "${flags[@]}" -o target-check
-./target-check
-aarch64-linux-gnu-gcc -static -s "${flags[@]}" -o target
 python3 -I -B - "$fit" "$src" <<'PY'
 from pathlib import Path
 import sys
@@ -80,7 +88,9 @@ zstd -q -6 -T1 --zstd=wlog=21 -c <archive.cpio >frame.zst
 zstd -q -dc frame.zst | cmp - archive.cpio
 size=$(stat -c %s "$fit/ramdisk.cpio.zst")
 pad=$((size-$(stat -c %s frame.zst)))
-((pad >= 0 && pad <= 131072)) || die "unexpected padding: $pad"
+limit=131072
+if [[ $mode == emergency ]]; then limit=786432; fi
+((pad >= 0 && pad <= limit)) || die "unexpected padding: $pad"
 cp frame.zst ramdisk.cpio.zst
 truncate -s "$size" ramdisk.cpio.zst
 cp "$fit/kernel.gz" .

@@ -25,9 +25,10 @@ to select the destination.
   both installed targets. The preserved #17 RAM image has UFS disabled.
   It can establish a console but cannot repair the store. The external
   qualification FIT can use a host-supplied pinned Denial root with the
-  current Android boot digest. It needs a separately reviewed post-install
-  variant before changing boot_a. Test that rescue also starts with a
-  missing store or corrupt boot_a. A recovery path that first requires the
+  current Android boot digest. The separate standalone-fit.sh ROOT
+  --escape candidate disables UFS and omits that dependency. Its scope
+  is independent startup only. A separate repair environment is required.
+  Test that rescue also starts with a missing store or corrupt boot_a. A recovery path that first requires the
   installed boot digest to match would fail precisely when needed.
 - Loss of ABL or USB defeats both RAM paths. Restoring Android boot cannot
   fix that failure. There is no demonstrated independent service recovery

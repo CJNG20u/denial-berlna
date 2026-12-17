@@ -1719,3 +1719,14 @@ negative test missed EREMOTEIO. Initial shutdown denied cache sync.
 Limiting the virtual writable disk to LU 4 and permitting one scoped
 post-close PM drain fixed the latter. Production activation stays disabled.
 R2 fixture tests passed. No phone access or CI run.
+
+**Verified at 66c97fe plus emergency FIT delta** — independent Codex
+review cleared requesting [R2](standalone-r2.md) only. The new private
+storage-disabled escape FIT SHA-256 is
+6eb84a026cf8a52b2635da96cf53ab84b6352e824ef7c72424fec0abfa98384c.
+Reused #17 hardware DT with changed boot arguments, r6 kernel and pinned
+root. Both UFS nodes disabled, inspector replaced with refusal stub. The
+USB transfer through handoff, BusyBox and root helper matched the tested
+external trial byte for byte. check-standalone-bootstrap.sh confirmed
+no-media admission refusal without a shell. Placement GUARDED. No
+wrapper, physical acceptance, writable emergency repair or remote CI.

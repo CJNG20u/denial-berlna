@@ -21,3 +21,10 @@ or disconnect. No retry.
 
 **Limit** — preliminary binding only. The final checked descriptor and
 both GPTs must be revalidated at the point of any future authorized write.
+
+**Independent Codex verdict** — READY TO REQUEST OWNER APPROVAL for R2
+only at 66c97fe5b77e3a1837ad12524ea34c4c35a0c226 versus 954f8b3.
+The reviewer ran tests/test-standalone-identity.py on the archived
+commit, checked reference nodes, capacities and patched boot digest,
+and confirmed the read and retention scope. No device access.
+Script SHA-256 e2b271cd326572a3e16b33d0e22db683278c3ded4690e63a5416fe4a6e9d9b2e.
