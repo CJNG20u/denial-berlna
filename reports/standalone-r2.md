@@ -1,6 +1,6 @@
 # R2 · Android read-only target identity
 
-**Pending owner approval** for one XT2141-2 berlna, RETUS 17-8-2, slot A.
+**Complete, approval spent** for one XT2141-2 berlna, RETUS 17-8-2, slot A.
 Use scripts/host/standalone-identity.py with the explicit R2 flag. Require
 owner present, exclusive USB, the existing authorized Android transport
 and existing superuser access. No privilege changes or new grant. Android
@@ -28,3 +28,12 @@ The reviewer ran tests/test-standalone-identity.py on the archived
 commit, checked reference nodes, capacities and patched boot digest,
 and confirmed the read and retention scope. No device access.
 Script SHA-256 e2b271cd326572a3e16b33d0e22db683278c3ded4690e63a5416fe4a6e9d9b2e.
+
+**Verified** — executed once at d162633 with the unchanged reviewed script.
+Both primary GPT CRC checks and repeated Android transport, geometry,
+identity and battery checks passed. LUN 3 entry 19 (boot_a) was
+100663296 bytes, LBAs 163552–188127. Its digest matched the patched
+backup. LUN 4 entry 27 (userdata) was 237371371520 bytes, LBAs
+3903744–61855738, with the same private UUID as boot #24. No retry,
+mount, reboot, userdata content read or phone write. Backup GPTs were
+outside R2 scope.

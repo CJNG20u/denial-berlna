@@ -6,6 +6,7 @@ import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import phase9_target as target
+from standalone_binding import r2_binding
 
 out, fit, root, template = map(Path, sys.argv[1:5])
 mode = sys.argv[5]
@@ -15,8 +16,9 @@ capture = target.pinned(out/'milestone-boot24/acm.log', target.CAPTURE)
 reference = target.pinned(out/'device-backup/partitions.txt', target.REFERENCE)
 target.verify(capture, target.pinned(template, target.TEMPLATE), reference)
 guid = target.observation(capture)
-Path('target.h').write_text('static const unsigned char expected_uuid[16] = {' +
-                            ','.join(map(str, guid))+'};\n')
+with Path('target.h').open('x') as header:
+    for key, value in [('expected_uuid',guid), ('boot_uuid',r2_binding(out,guid))]:
+        print('static const unsigned char '+key+'[16] = {'+','.join(map(str,value))+'};', file=header)
 with Path('inventory.h').open('x') as f:
     print('static const struct entry reference[] = {', file=f)
     for line in reference.decode('ascii').splitlines():

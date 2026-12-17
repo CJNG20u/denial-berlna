@@ -10,7 +10,7 @@ Do not repeat discovery as a separate trial unless evidence invalidates it.
 | Object | Scope and required validation |
 |---|---|
 | userdata | Only filesystem destination. UFS controller 1d84000, LUN 4, entry 27. Parent 253361127424 bytes, logical sector 4096 bytes, byte interval [15989735424, 253361106944). Compare the private #24 UUID in GPT byte order. |
-| boot_a | Only proposed bootstrap destination. Reference size 100663296 bytes. Confirm independently against the active device before a separate operation. Its physical binding was outside #24's userdata probe. |
+| boot_a | Only proposed bootstrap destination. R2 verified LUN 3, entry 19, LBAs 163552–188127, 100663296 bytes and the archived patched image digest. Revalidate its private UUID and both GPTs before a separate operation. |
 | Other 75 partitions | No changes. This includes super, metadata, boot_b, vendor_boot, vbmeta, bootloader firmware, calibration and identity. Preserve both GPTs and the active slot. |
 
 **Verified** — the last allowed userdata LBA is 61855738. LBA 3903743

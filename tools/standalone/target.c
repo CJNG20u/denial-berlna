@@ -20,7 +20,7 @@ static int boot_bound(const struct part *parts)
 	const struct part *p = parts + 18;
 	return p->first == 163552 && p->last == 188127 &&
 		parts[17].last + 1 == p->first && p->last + 1 == parts[19].first &&
-		memcmp(p->guid, expected_uuid, 16) && memcmp(p->guid, (char[16]){0}, 16);
+		!memcmp(p->guid, boot_uuid, 16);
 }
 
 #ifndef TARGET_TEST
@@ -151,8 +151,13 @@ int main(void)
 	assert(!boot_bound(parts));
 	memcpy(p->guid, expected_uuid, 16);
 	assert(!boot_bound(parts));
-	p->guid[0] ^= 1;
+	memcpy(p->guid, boot_uuid, 16);
 	assert(boot_bound(parts));
+	for (int i = 0; i < 16; i++) {
+		p->guid[i] ^= 1;
+		assert(!boot_bound(parts));
+		p->guid[i] ^= 1;
+	}
 	parts[17].last--;
 	assert(!boot_bound(parts));
 	parts[17].last++;

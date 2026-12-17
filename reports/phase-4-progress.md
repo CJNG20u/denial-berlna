@@ -1730,3 +1730,17 @@ USB transfer through handoff, BusyBox and root helper matched the tested
 external trial byte for byte. check-standalone-bootstrap.sh confirmed
 no-media admission refusal without a shell. Placement GUARDED. No
 wrapper, physical acceptance, writable emergency repair or remote CI.
+
+## R2 target binding
+
+**Verified at d162633** — the single owner-approved [R2](standalone-r2.md)
+passed. Approval spent. Host delta binds both UUIDs from the private
+record, rejects modified evidence and retains the earlier kernel, DTs,
+init and root. Six-LUN QEMU checks rejected wrong identifiers, PCI on
+the production checker and modified boot content. Both FITs passed the
+envelope test with placement GUARDED. No remote CI or physical boot.
+
+| R2 FIT | SHA-256 |
+|---|---|
+| Combined read-only trial | 2b4584c315a0c3510dc5b19556c8f7d4c83a254d7f7bc63c19918381eedb8c77 |
+| Installed-root read-only trial | 94b1ec80e196c0187b5936d5179c1f8c22a3af68755f86f379c915ba66839386 |

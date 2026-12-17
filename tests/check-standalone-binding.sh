@@ -34,9 +34,11 @@ from pathlib import Path
 repo, out, template = map(Path, sys.argv[1:])
 sys.path.insert(0, str(repo/'scripts/host'))
 import phase9_target as t
+from standalone_binding import r2_binding
 layout = list(t.template_entries(t.pinned(template,t.TEMPLATE)))
 ref = t.pinned(out/'device-backup/partitions.txt',t.REFERENCE)
 unique = t.observation(t.pinned(out/'milestone-boot24/acm.log',t.CAPTURE))
+boot = r2_binding(out,unique)
 sizes = {n:int(s) for n,_,s in (r.split() for r in ref.decode().splitlines())}
 for lun in range(6):
     size = sizes['sd'+chr(97+lun)]
@@ -48,6 +50,8 @@ for lun in range(6):
         guid = bytes([i,l+1])
         if name == 'userdata':
             last, guid = end-5, unique
+        if name == 'boot_a':
+            guid = boot
         struct.pack_into('<16s16sQQQ72s',table,(i-1)*128,b'type',guid,start,last,0,name.encode('utf-16-le'))
     with open(str(lun),'xb') as f:
         f.truncate(size)
@@ -78,9 +82,12 @@ Path('pci.c').write_text((repo/'tools/standalone/target.c').read_text().replace(
     '/sys/devices/platform/4010000000.pcie/pci0000:00/0000:00:01.0/'))
 PY
 aarch64-linux-gnu-gcc -I "$fit" -DQUALIFY -static -Wall -Werror -Os -s pci.c -o init/pci
-mkdir negative
-echo 'static const unsigned char expected_uuid[16] = {0x01};' >negative/target.h
-aarch64-linux-gnu-gcc -I negative -I "$fit" -DQUALIFY -static -Wall -Werror -Os -s pci.c -o init/refuse
+for key in expected_uuid boot_uuid; do
+    mkdir "$key"
+    sed "/ $key\[/s/{.*}/{0}/" "$fit/target.h" >"$key/target.h"
+    ! cmp -s "$fit/target.h" "$key/target.h" || exit 1
+    aarch64-linux-gnu-gcc -I "$key" -I "$fit" -DQUALIFY -static -Wall -Werror -Os -s pci.c -o "init/$key"
+done
 if [[ $# == 4 ]]; then
     # Copy allocated ranges only to a freshly synthesized virtual GPT, never
     # open the preserved image for writing or pass it directly to the guest.
@@ -159,7 +166,7 @@ mount -t sysfs sysfs /sys
 mount -t proc proc /proc
 insmod /pci.ko
 sleep 4
-if /physical || /refuse; then echo 'P10 UNSAFE'; else
+if /physical || /expected_uuid || /boot_uuid; then echo 'P10 UNSAFE'; else
     if /pci >/result && [ "$(tail -n 1 /result)" = '0d0d2d7602e2f3d38e28dade70d75215a2ef97e2f228c77efc0caaaaabc2d774  -' ]; then
         echo 'P10 MATCH'
     else

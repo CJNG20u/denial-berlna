@@ -55,8 +55,8 @@ check((start,n,end) == (925696,28683921,len(accepted)) and footer(ram) is None a
       '3825d5b1cc970fec4e710726fd21e2bab67d7809857eb3e4abae3cee701baae6','r6')
 check(len(sys.argv)==3,'supply external and installed trial directories')
 for root,digest in zip(map(Path,sys.argv[1:]),(
-        'bed1282eba0f087db0b88df9ee30d7b839c39e3e4e37dcc715e4a294a9776e88',
-        'b1b2e429ecea319b3e9c3ed664448b30082a1a234a69d07d5d4ec68bdcde30de')):
+        '2b4584c315a0c3510dc5b19556c8f7d4c83a254d7f7bc63c19918381eedb8c77',
+        '94b1ec80e196c0187b5936d5179c1f8c22a3af68755f86f379c915ba66839386')):
     body = read(root/'payload.itb',digest)
     tree = Fdt(body)
     verify_fit_hashes(tree, parse_fit(tree))
