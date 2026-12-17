@@ -1245,3 +1245,36 @@ Full restore remains NO-GO per [recovery readiness](../docs/recovery-readiness.m
 UFS discovery under a separate review, prove a rescue path before writes,
 then persistent root, independent boot and recoverable kernel updates.
 Preserve the boot #16 fallback. Peripheral work can wait.
+
+### 2026-12-17 UTC · Boot #17 · native GPU execution verified
+
+**Verified** on berlna, checkout 4ca714a, r4 package from f2a3ef2 above.
+The owner approved the listed operations for one RAM trial. ADB initially
+missed the device. Restarting the host server restored access. The first
+cool check failed (30735/30191 m°C). At reboot the charger/XO readings
+were 29580/29197 m°C, battery 100%, 25 °C. Identity, vbmeta and slot A
+matched. One bootloader reboot and one temporary boot on slot A.
+No flash, slot change or UFS enablement. No CI run for this physical test.
+
+**Verified** from private ACM capture, USB server log and ADB checks.
+
+- Rootfs SHA-256 verified. Root ready at 02:01:45.762, GPU-PROBE PASS
+  at 02:01:46.384, switch at 02:01:46.528. Guard ready at kernel
+  uptime 50.05 s, within both §9 deadlines. Chip 0x06030500, 524288 B
+  GMEM. CP_MEM_WRITE readback 0xb0d1e5ed, fence 336 µs, fault delta zero.
+- Early DPU log said no GPU found. Later deniald fd 39 pointed to
+  /dev/dri/renderD128 (msm client 6). Reading that single fdinfo counter
+  during touch IRQ growth from 1333 to 5035 showed drm-engine-gpu
+  rising from 5414297247 to 12818187065 ns. Final reading 29504567127 ns
+  with 9667 NVT interrupts. This proves GPU work by the compositor.
+  No renderer string was returned by the journal filter.
+- Eight zones at readiness. Through guard t=190 s sampled GPU peaks
+  were 38.0/36.8 °C, falling to 34.9/33.7 °C. Observed 315 and 450 MHz.
+  Battery peaked at 28 °C in guard samples. No devcd entry at inspection.
+  This short run does not establish sustained stability.
+- Linux reboot returned to Android, boot completed, same device, slot
+  and vbmeta, battery 100%, 29 °C. Private milestone-boot17 package,
+  signature, pins and RAM rootfs preserved read-only with verified hashes.
+
+**Inaccessible from telemetry** — visual correctness and perceived latency
+require owner confirmation. [Storage follow-up](phase-9-ufs.md).
