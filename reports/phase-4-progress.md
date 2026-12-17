@@ -1193,3 +1193,32 @@ software session, with the render device pinned to the KMS card.
     in 7 min.
 - **Next:** independent Codex review, then the owner's signature, packaging,
   and a boot only with fresh written approval.
+
+### 2026-12-17 · P8-G2 r2–r4: review findings closed; re-review GO (host only)
+
+- **Reviews:** r1 ([verbatim](phase-8-p8-g2-r1-independent-review.md)), r2
+  ([verbatim](phase-8-p8-g2-r2-independent-review.md)) and r3
+  ([verbatim](phase-8-p8-g2-r3-independent-review.md)) each gave packaging
+  GO and boot NO-GO. The r4 re-review
+  ([verbatim](phase-8-p8-g2-r4-independent-review.md)) gave **GO for
+  packaging and for one temporary RAM-only diagnostic boot**, with no
+  blocking findings.
+- **Fixes (packet §10):**
+  - a symbolic DTB checker;
+  - cancel checks around the probe;
+  - no software fallback: every unsuccessful GPU probe refuses the switch
+    and keeps the shell;
+  - a sentinel-bracketed, fail-closed kernel-record scan (GMU watchdog,
+    error-level GPU records, SMMU faults, hangcheck, devcoredump);
+  - a G2-only gap-aware collector, so records that kmsg overwrote unread
+    refuse instead of passing silently;
+  - fault-counter read checks in `msm-gpu-diag`.
+- **Pins (Verified):**
+  - kernel Image and G2 DTB from run
+    `20261217T012611Z-1e6f22d1e95c-thermal-glink-gpu`;
+  - initramfs r4 `80457d38…`, reproducible;
+  - payload.itb `82f33f2e…`.
+  - `validate` passes. `check-phase8-g2.sh` (52 probe cases, host and
+    initramfs BusyBox) and `check-phase8-g1.sh` pass.
+- **Next:** the owner signs the review record; then verification, packaging
+  and hash checks. The boot needs separate fresh written owner approval.

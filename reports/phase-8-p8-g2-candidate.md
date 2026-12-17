@@ -1,6 +1,8 @@
 # P8-G2 candidate: Adreno 642L GPU acceleration (host only)
 
-**Status 2026-12-17: r4; awaiting a focused re-review.**
+**Status 2026-12-17: r4; independent re-review GO for host packaging and
+one temporary RAM-only diagnostic boot. No blocking findings. Awaiting the
+owner-signed review record; the boot needs separate owner approval.**
 - **r1 review** ([verbatim](phase-8-p8-g2-r1-independent-review.md)):
   packaging GO, boot NO-GO on B1–B3.
 - **r2 re-review** ([verbatim](phase-8-p8-g2-r2-independent-review.md)): B1
@@ -11,7 +13,10 @@
   kmsg overwrote unread.
 - **r4** changes only the initramfs again: a gap-aware collector, a stricter
   scan, and tests that drive the real collector. §10 maps every finding to
-  its fix.
+  its fix. Its re-review
+  ([verbatim](phase-8-p8-g2-r4-independent-review.md)) closed B2b, found no
+  new blocking findings, and gave GO for packaging and for one temporary
+  RAM-only diagnostic boot.
 No device authorization. P8-G2 is the P8-T2 image (boot #16: display, touch,
 stock ADSP, PMIC GLINK battery and the thermal layer all working) plus the
 Phase 6F GPU candidate and GPU thermal protection. It changes the kernel Image
@@ -151,8 +156,10 @@ is the G1 `--glink` build (still reproduces G1 r2 `19827fbe…` exactly) plus:
      refuses.
   4. The `probe-end NONCE` sentinel was written and reached `/run/kwatch`
      within 10 s, in boot-watch's exact `K[ts] <4> BERLNA-G2: …` form. Both
-     sentinels appear exactly once, in order, and the nonce appears in no
-     other form. kmsg is sequence-ordered, so no clock is involved.
+     sentinels appear exactly once and in order. Any other probe-sentinel
+     record carrying this nonce (a malformed or wrong-level copy) refuses.
+     Unrelated records that happen to contain the nonce are not checked.
+     kmsg is sequence-ordered, so no clock is involved.
   5. There is no `BERLNA-KWATCH gap` record between the sentinels, so every
      record in the interval was collected (r4). Every record parses. None
      names the GPU (any case-insensitive `gpu`), GMU, ZAP or SMMU, or the
@@ -352,10 +359,26 @@ the OPPs. The review found them nonblocking and asked to keep the pins.
 | **B2b** both sentinels survive while records between them were overwritten unread | Fixed. [boot-watch-g2.patch](../tools/g2/boot-watch-g2.patch) records every forward sequence gap, before filtering, as `BERLNA-KWATCH gap`; the scan refuses an interval containing one. Replays still dedup. Tested through the real collector: a gap in the interval refuses, a gap before it and a replay without loss pass |
 | Tests bypassed the real collector | Fixed. All probe cases go through the patched `kwatch_filter` over raw kmsg records, under the host shell and the initramfs BusyBox |
 | Missing start with surviving end; repeated sentinels | Tested; both refuse |
-| Sentinel structure | Exact `K[ts] <4> BERLNA-G2: probe-… NONCE` form required; the nonce in any other form refuses |
+| Sentinel structure | Exact `K[ts] <4> BERLNA-G2: probe-… NONCE` form required; another probe-sentinel record of the nonce in any other form refuses |
 | devcoredump class availability | Required (`scan=2` without it); tested |
 | "GPU did not recover" and DRM prefixes | Fixture added; any case-insensitive `gpu` now counts as a GPU identifier (conservative) |
 | Misleading `faults_delta` after a failed read | Prints `unavailable` |
 | §9 marker text and the 60 s deadline | Corrected |
 | Asynchronous recovery work after the end sentinel | Not covered by the bracket (Assumption in the review). The final admission and the guard keep watching temperatures, and the stop criteria cover later GPU faults |
 | Individual `MSM_PARAM_FAULTS` ioctl failures | Not unit-tested on hardware paths. The C change was verified by the review and compiles with `-Werror` for host and aarch64 |
+
+**r4 re-review:** GO for packaging and for one temporary RAM-only diagnostic
+boot; B2b closed; no new blocking findings. Nonblocking notes, kept as-is
+for this candidate:
+- The nonce rule covers only malformed probe-sentinel records; §4 now says
+  so.
+- The replay fixture repeats benign records, and the lost-start and
+  repeated-start fixtures assert the generic `scan=2` rather than sentinel
+  counts.
+- The fake kernel does not reproduce live `EPIPE` timing; the review
+  covered that by reading the source.
+- The archive check takes the expected `boot-watch` mode from the archive
+  itself.
+- The fault scan sees only the records the collector keeps; asynchronous
+  faults after the end sentinel stay with the guard and the §9 stop
+  criteria.
