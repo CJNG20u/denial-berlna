@@ -48,6 +48,7 @@ static uint32_t crc32(const void *buf, size_t len)
 /* Only fixed labels and bounded ordinals may reach the diagnostic console. */
 static const char *stage = "unknown";
 static unsigned slot;
+static char placement[112];
 
 static int reject(const char *why, unsigned index)
 {
@@ -87,9 +88,28 @@ static int tables(int fd, uint64_t bytes, struct part *parts)
 	if (memcmp(a.disk, b.disk, 16) || a.first != b.first || a.last != b.last ||
 	    a.first > a.last || a.count != b.count || a.table_crc != b.table_crc)
 		return reject("header-pair", 0);
-	if (a.start != 2 || b.start != end - blocks || a.first < 2 + blocks ||
-	    a.last >= b.start)
-		return reject("table-location", 0);
+	/* Never search for a table. Follow only the CRC-checked header LBAs.
+	 * Require 16 KiB reserved at each end. Limit reads to the first
+	 * and last 32 sectors, outside the usable range and the headers.
+	 * Check bounds before subtraction or conversion to byte offsets. */
+	const char *why = NULL;
+	if (a.first < 6 || a.last >= end - 4)
+		why = "reserved-space";
+	else if (a.start < 2 || a.start > 32 - blocks || a.start > a.first - blocks)
+		why = "primary-location";
+	else if (b.start <= a.last || b.start > end - blocks ||
+		 (end >= 32 && b.start <= end - 32))
+		why = "backup-location";
+	if (why) {
+		/* 33 means outside the diagnostic window, including invalid LBAs. */
+		snprintf(placement, sizeof(placement),
+			 " entries=%u primary=%u first=%u last-gap=%u backup-gap=%u",
+			 a.count, a.start <= 32 ? (unsigned)a.start : 33,
+			 a.first <= 32 ? (unsigned)a.first : 33,
+			 a.last <= end && end - a.last <= 32 ? (unsigned)(end - a.last) : 33,
+			 b.start <= end && end - b.start <= 32 ? (unsigned)(end - b.start) : 33);
+		return reject(why, 0);
+	}
 	if (pread(fd, parts, n, a.start * sector) != n ||
 	    pread(fd, mirror, n, b.start * sector) != n)
 		return reject("table-read", 0);
@@ -234,7 +254,7 @@ int main(void)
 	uint64_t offset = 0;
 	for (char d = 'a'; d <= 'f'; d++)
 		if (!inspect(d, &seen, &offset)) {
-			printf("lun=%c stage=%s index=%u\n", d, stage, slot);
+			printf("lun=%c stage=%s index=%u%s\n", d, stage, slot, placement);
 			return 1;
 		}
 	if (seen != 63 || !offset || !access("/sys/class/block/sdg", F_OK)) {

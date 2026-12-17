@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Host-only discovery r3 or r4. Match the last successful FIT length by changing
+# Host-only discovery r3 or r5. Match the last successful FIT length by changing
 # the initramfs. No U-Boot guard modifications.
 source "$(dirname "$0")/../lib.sh"
 assert_no_device_ops
@@ -19,7 +19,7 @@ done <kernel/phase8/p8-g2.inputs
 rev=r3
 archive=$base/ramdisk.cpio.gz
 if [[ $# == 2 ]]; then
-    rev=r4
+    rev=r5
     inputs=$(realpath -e "$2")
     (cd "$inputs" && sha256sum -c --quiet SHA256SUMS)
     for file in ufs.dtb payload.dtb cmdline; do cmp "$inputs/$file" "$base/$file"; done

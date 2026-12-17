@@ -1377,3 +1377,10 @@ Owner signature and physical consent are separate gates.
 **Verified** — signed r4 package for boot #21 passed eleven-pin, v3
 unpack, saved checksum, monitor and offline RAM recovery checks. No
 physical operation during packaging. Awaiting explicit trial approval.
+
+**Verified** — [boot #21 and r5 placement tests](phase-9-boot21.md)
+at `9a392c2`. First physical UFS disk passed both GPT header checks.
+Array location refused before inventory. Android recovery confirmed.
+Reproduced one possible explanation offline. Four synthetic layouts,
+20 fault cases and QEMU virtual UFS and refusal tests passed. No CI
+run. Host-only r5 awaits review. No further device approval.

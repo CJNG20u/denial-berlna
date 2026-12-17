@@ -26,7 +26,14 @@ assert all(0 <= i <= 128 for _, i, _, _ in entries)
 def fixture(path, fault, disk="e"):
     size = next(n for d, i, _, n in entries if d == disk and i == 0)
     end = size // 4096 - 1
-    table = bytearray(16384)
+    count = 32 if fault in ("compact", "compact-gap") else 128
+    table = bytearray(count * 128)
+    first, last, primary, backup = 6, end-5, 2, end-4
+    if fault == "shifted":
+        first, last, primary, backup = 32, end-32, 28, end-31
+    elif fault == "compact":
+        primary = 5
+
     pos = 64
     for d, i, name, n in sorted(entries):
         if d != disk or not i:
@@ -55,12 +62,27 @@ def fixture(path, fault, disk="e"):
         mbr[510:] = b"\x55\xaa"
         f.write(mbr)
         table_crc = zlib.crc32(table)
-        for at, other, start in ((1, end, 2), (end, 1, end-4)):
+        for at, other, start in ((1, end, primary), (end, 1, backup)):
+            claimed = start
+            if at == 1:
+                claimed = {"primary-header": 1, "primary-data": 3,
+                           "primary-wrap": 2**64-1, "primary-window": 29}.get(fault, start)
+            else:
+                claimed = {"backup-header": end-3, "backup-data": end-5,
+                           "backup-wrap": 2**64-1, "backup-window": end-32}.get(fault, start)
+            if fault == "primary-window":
+                first = 33
+            if fault == "backup-window":
+                last = end-33
+            if fault == "low":
+                first = 5
+            if fault == "high":
+                last = end-4
             if at == end and fault == "mirror":
                 table[0] ^= 1
             header = bytearray(struct.pack("<8sIIIIQQQQ16sQIII", b"EFI PART", 65536,
-                               92, 0, 0, at, other, 6, end-5, b"test", start,
-                               129 if fault == "count" else 128, 128, table_crc))
+                               92, 0, 0, at, other, first, last, b"test", claimed,
+                               129 if fault == "count" else count, 128, table_crc))
             struct.pack_into("<I", header, 16, zlib.crc32(header))
             if fault == "header" and at == end:
                 header[0] ^= 1
@@ -81,23 +103,28 @@ with tempfile.TemporaryDirectory() as tmp:
         print("};", file=out)
     flags = ["-I", tmp, "-Wall", "-Wextra", "-Werror", "-O2", str(source)]
     subprocess.run(["cc", "-DFIXTURE", *flags, "-o", work/"inspect"], check=True)
-    for fault in ("", "header", "mirror", "label", "overlap", "size", "bounds",
-                  "missing", "guid", "count", "crc"):
+    cases = {
+        "": "", "compact": "", "compact-gap": "", "shifted": "",
+        "header": "header-layout", "mirror": "table-pair",
+        "label": "partition-label", "overlap": "overlap-or-guid",
+        "size": "partition-size", "bounds": "entry", "missing": "partition-size",
+        "guid": "overlap-or-guid", "count": "entry-format", "crc": "table-crc",
+        "low": "reserved-space", "high": "reserved-space",
+    }
+    for side in ("primary", "backup"):
+        for fault in ("header", "data", "wrap", "window"):
+            cases[f"{side}-{fault}"] = f"{side}-location"
+    for fault, expected in cases.items():
         fixture(work/"disk", fault)
         result = subprocess.run([work/"inspect", work/"disk"], capture_output=True, text=True)
-        expected = {"": "", "header": "header-layout", "mirror": "table-pair",
-                    "label": "partition-label", "overlap": "overlap-or-guid",
-                    "size": "partition-size", "bounds": "entry", "missing": "partition-size",
-                    "guid": "overlap-or-guid", "count": "entry-format", "crc": "table-crc"}
-        rc = result.returncode
-        if rc != int(bool(fault)) or result.stdout.strip() != expected[fault]:
-            sys.exit(f"unexpected parser result {fault=} {rc=}")
-    print("PASS GPT fixture and 10 refusals")
+        if result.returncode != int(bool(expected)) or result.stdout.strip() != expected:
+            sys.exit(f"unexpected parser result {fault=} {result.returncode=} {result.stdout=}")
+    print("PASS four GPT layouts and 20 refusals")
     if len(sys.argv) == 4 and sys.argv[3] == "--qemu-fixtures":
         target = Path(sys.argv[2])
         target.mkdir()
         for disk in "abcdef":
-            fixture(target / disk, "", disk)
+            fixture(target / disk, "compact-gap" if disk == "a" else "", disk)
         # Only change the transport path check in the emulated inspector.
         text = source.read_text().replace('"/1d84000.ufshc/"', '"/pci0000:00/"')
         (work/"pci.c").write_text(text)
