@@ -6,6 +6,9 @@
 #include <sys/sysmacros.h>
 #include "target.h"
 #include <sys/mount.h>
+#ifdef RESCUE_SHADOW
+#include "rescue-shadow.h"
+#endif
 
 static int bound(const struct part *parts)
 {
@@ -35,7 +38,12 @@ static int opened(char disk, int partition, uint64_t bytes)
 	else
 		snprintf(name, sizeof(name), "sd%c", disk);
 	snprintf(path, sizeof(path), "/dev/%s", name);
-	int fd = open(path, O_RDONLY | O_NOFOLLOW | O_CLOEXEC);
+	int flags = O_RDONLY | O_NOFOLLOW | O_CLOEXEC;
+#ifdef RESCUE_SHADOW
+	if (partition)
+		flags |= O_EXCL;
+#endif
+	int fd = open(path, flags);
 	if (fd < 0)
 		return -1;
 	if (fstat(fd, &st) || !S_ISBLK(st.st_mode) ||
@@ -61,7 +69,11 @@ int main(void)
 {
 	if (inspect_all())
 		return 1;
+#ifdef RESCUE_SHADOW
+	struct held_target held[2] = {0};
+#else
 	int boot = -1, data = -1;
+#endif
 	unsigned seen = 0;
 	for (char disk = 'a'; disk <= 'f'; disk++) {
 		char path[128], resolved[PATH_MAX], expected[256];
@@ -96,12 +108,25 @@ int main(void)
 		    !matches('a' + lun, capacity, parts) ||
 		    !(lun == 3 ? boot_bound(parts) : bound(parts)))
 			return 1;
+#ifdef RESCUE_SHADOW
+		struct held_target *h = &held[lun-3];
+		*h = (struct held_target){ .disk = fd, .part = part, .letter = disk };
+		if (ioctl(fd, BLKGETDISKSEQ, &h->seq) || !same_media(h))
+			return 1;
+#else
 		close(fd);
 		if (lun == 3)
 			boot = part;
 		else
 			data = part;
+#endif
 	}
+#ifdef RESCUE_SHADOW
+	if (seen != 63 || !shadow(held))
+		return 1;
+	puts("exclusive paired targets RO descriptor geometry WP0 shadow passed");
+	return 0;
+#else
 	if (seen != 63 || boot < 0 || data < 0)
 		return 1;
 #ifdef QUALIFY
@@ -117,6 +142,7 @@ int main(void)
 	snprintf(source, sizeof(source), "/proc/self/fd/%d", data);
 	return mount(source, "/store", "ext4", MS_RDONLY | MS_NOSUID | MS_NODEV | MS_NOEXEC,
 		     "noload") != 0;
+#endif
 #endif
 }
 #else

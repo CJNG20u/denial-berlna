@@ -5,7 +5,13 @@ assert_no_device_ops
 umask 077
 fit=$(realpath -e "${1:?combined trial directory}")
 template=$(realpath -e "${2:?pinned GPT template}")
-(cd "$fit" && sha256sum -c --quiet SHA256SUMS && grep -q 'berlna.qualtrial=1' cmdline)
+shadow=0
+if [[ $# == 3 && $3 == --rescue-shadow ]]; then
+    shadow=1
+    (cd "$fit" && sha256sum -c --quiet SHA256SUMS && grep -q 'berlna.discovery=1' cmdline)
+else
+    (cd "$fit" && sha256sum -c --quiet SHA256SUMS && grep -q 'berlna.qualtrial=1' cmdline)
+fi
 base=("$OUT_DIR"/p9-fit-r6.*)
 (cd "$base" && sha256sum -c --quiet "$REPO_ROOT/kernel/phase9/discovery-r6.sha256")
 build=("$OUT_DIR"/p9-discovery.*)
@@ -23,7 +29,7 @@ if [[ $# == 4 || $# == 5 ]]; then
     fi
     w=$(mktemp -d "$OUT_DIR/durable-test.XXXXXXXX")
 else
-    [[ $# == 2 ]]
+    [[ $# == 2 || $shadow == 1 ]]
     w=$(mktemp -d)
 fi
 trap 'rm -rf "$w"' EXIT
@@ -87,6 +93,49 @@ Path('pci.c').write_text((repo/'tools/standalone/target.c').read_text().replace(
     '../../kernel/phase9/inspect.c','inspect.c').replace('/sys/devices/platform/soc@0/1d84000.ufshc/',
     '/sys/devices/platform/4010000000.pcie/pci0000:00/0000:00:01.0/'))
 PY
+if [[ $shadow == 1 ]]; then
+    cp "$REPO_ROOT/tools/standalone/"{rescue-shadow.h,write-window.h} .
+    aarch64-linux-gnu-gcc -I "$fit" -DRESCUE_SHADOW -Wall -Wextra -Werror -static -Os -s pci.c -o init/pci
+    # No installed filesystem and unusable boot_a on a simulated disk.
+    python3 -I -c 'f=open("3","r+b"); f.seek(163552*4096); f.write(b"!"); f.close()'
+    mkdir init/run
+    cp "$fit/init" init/seed
+    cpio -i --quiet --to-stdout usr/lib/berlna/rootfs-step <"$fit/archive.cpio" |
+        sed 's|/init|/seed|g; s|/usr/bin/inspect-ufs|/pci|g' >init/fixture
+    cat >init/init <<'SHADOW'
+#!/bin/sh
+export PATH=/bin
+/bin/busybox --install -s /bin
+stop() { echo "SHADOW STOP $*"; poweroff -f; sleep 10; }
+mount -t devtmpfs devtmpfs /dev && mount -t proc proc /proc &&
+    mount -t sysfs sysfs /sys && insmod /pci.ko || stop setup
+mount -t tmpfs -o mode=0755,size=16m tmpfs /run || stop tmpfs
+touch /run/usb-ready
+cmdline_has() { [ "$1" = berlna.discovery=1 ]; }
+marker() { echo "BERLNA-DIAG: $*"; }
+sleep 3
+if /physical; then stop platform-accepted; fi
+. /fixture
+echo bad >/seed
+if rescue_fixture; then stop corrupt-accepted; fi
+echo 'SHADOW PASS'
+poweroff -f
+SHADOW
+    chmod 755 init/init
+    (cd init && find . | cpio -o --quiet -H newc) >fixture
+    args=()
+    for i in {0..5}; do
+        args+=(-drive "file=$i,format=raw,if=none,id=d$i,readonly=on" -device "ufs-lu,drive=d$i,bus=ufs0,lun=$i")
+    done
+    timeout -k 3 45 qemu-system-aarch64 -M virt -cpu max -smp 2 -m 1536 -nic none -nographic -no-reboot \
+        -kernel "$base/Image" -initrd fixture -device ufs,id=ufs0 "${args[@]}" \
+        -append 'console=ttyAMA0 rdinit=/init panic=-1' >log 2>&1 ||
+        { tail -8 log; exit 1; }
+    grep -aE 'SHADOW |^BERLNA-DIAG: P9-|^cat:|^/init:|Power down' log
+    grep -aq '^BERLNA-DIAG: P9-RESCUE tmpfs restored exclusive RO WP0 shadow userdata_offset=15989735424' log || exit 1
+    grep -aq '^SHADOW PASS' log && grep -aq 'Power down' log || exit 1
+    exit 0
+fi
 aarch64-linux-gnu-gcc -I "$fit" -DQUALIFY -static -Wall -Werror -Os -s pci.c -o init/pci
 for key in expected_uuid boot_uuid; do
     mkdir "$key"

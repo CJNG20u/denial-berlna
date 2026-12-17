@@ -1831,3 +1831,10 @@ fault regression suite then passed. The guard limit is only a marker.
 Systemd transition supervision and independent return evidence are still
 missing. A 90 s guest fixture exceeds §9's 55 s return target on its own.
 No physical request, no CI.
+
+**Host delta from 2f4cab8** — [R4](standalone-rescue.md) replaces the
+overlong physical proposal with initramfs-only rescue rehearsal. Pinned
+R2 headers, unchanged r6 hardware inputs. Corrected a multiline inspector
+result before final FIT. Integrated virtual UFS fixture, corrupt seed
+refusal, guard placement, isolated ACM PTY and replay cases passed.
+Projected wrapper only. No phone access, remote CI or persistent approval.

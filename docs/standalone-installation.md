@@ -40,6 +40,14 @@ to select the destination.
   Neither local Motorola package matches the installed boot descriptor.
   The full-recovery requirement in §7 remains in force for any write.
 
+**Confinement limit** — the pinned kernel's include/ufs/ufs.h and
+drivers/ufs/core/ufs-sysfs.c expose bLUWriteProtect per logical unit.
+LUN 4 also contains super. No verified hardware mechanism in this project
+protects adjacent partitions while allowing userdata writes. The tested
+kernel filter is software enforcement on virtual PCI UFS. R4 keeps the
+physical transport read-only. Neither backup bytes nor RAM acceptance
+demonstrate a working restore path or a persistent ABL load.
+
 ## Qualification sequence
 
 1. **Full recovery gate.** Complete and record [§7](recovery-plan.md#7-recovery-readiness-checklist-for-full-recovery-and-modifying-operations).
@@ -50,19 +58,12 @@ to select the destination.
    verified private backup of unique data, owner data disposition, and
    recovery if ABL or USB is lost. Resolve outstanding rollback, review,
    human and power/cable checks. Stop at any missing item.
-2. **One combined qualification trial when separately reviewed and
-   approved.** Use the [R2 primary identity record](../reports/standalone-r2.md)
-   to bind both private UUIDs. Combine the private bootloader variable and
-   rollback review with manual fastboot entry for this trial. Use an
-   independent RAM rescue bootstrap with the release
-   supplied from a verified external source. Keep internal media read-only.
-   Exercise the exact target checker, storage protections, external rescue
-   source authentication, root handoff, touchscreen, accelerated desktop,
-   eight-zone thermal admission, watchdog and clean shutdown in one
-   session where timing permits. Exercise repair on a disposable RAM
-   fixture only. This requires a new reviewed payload and operation limits.
-   The installed FIT expects an existing store. Use the separate external RAM candidate for
-   qualification only. The #24 approval and monitor timings are spent.
+2. **Split qualification.** [R4](../reports/standalone-rescue.md)
+   covers independent RAM rescue, exclusive read-only binding and a
+   simulated request window under the #24 gate. It may precede full
+   recovery readiness. The 90-second desktop fixture is host-only.
+   Reserve installed-root handoff and cold boot for their own operations
+   after verified storage, recovery, review and authorization.
 3. **Persistent userdata operation, separately gated.** Immediately
    before any authorized write, require the private #24 capture pin,
    unique matching controller and LUN, fresh dual GPT CRCs, equal mirrors,

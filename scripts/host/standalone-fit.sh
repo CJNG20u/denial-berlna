@@ -4,19 +4,23 @@ source "$(dirname "$0")/../lib.sh"
 assert_no_device_ops
 umask 077
 mode=${3:-installed}
+if [[ $# == 2 && $2 == --rescue-shadow ]]; then mode=shadow; fi
 if [[ $# == 4 ]]; then
     [[ $mode == qualtrial ]]
     previous=$(realpath -e "$4")
 fi
-[[ $mode == installed || $mode == qualtrial ]]
+[[ $mode == installed || $mode == qualtrial || $mode == shadow ]]
 root=$(realpath -e "${1:?private standalone root}")
-if [[ ${2:-} == --escape && $# == 2 ]]; then
+if [[ $mode == shadow ]]; then
+    [[ $# == 2 && $2 == --rescue-shadow ]]
+elif [[ ${2:-} == --escape && $# == 2 ]]; then
     mode=emergency
 else
     template=$(realpath -e "${2:?17-12 Software Fix GPT template}")
 fi
 fit=("$OUT_DIR"/p9-fit-r6.*)
-[[ ${#fit[@]} == 1 && -f $root/root.img && ! -L $root/root.img ]]
+[[ ${#fit[@]} == 1 ]]
+[[ $mode == shadow || ( -f $root/root.img && ! -L $root/root.img ) ]]
 (cd "$fit" && sha256sum -c --quiet "$REPO_ROOT/kernel/phase9/discovery-r6.sha256" &&
     echo 'a170a847204c8af63a0e54acb456ae31dedacfb8373d50f7aaffa30319ac9cf9  archive.cpio' | sha256sum -c --quiet - &&
     echo '580ecbb58b759411f2d729cbc70097fd2006d0cd5122412612f39865dcddf6e9  payload.its' | sha256sum -c --quiet -)
@@ -32,7 +36,19 @@ w=$(mktemp -d "$OUT_DIR/standalone-fit.XXXXXXXX")
 echo "$w"
 cd "$w"
 src=$REPO_ROOT/tools/standalone
-if [[ $mode == emergency ]]; then
+step=$src/root-store
+if [[ $mode == shadow ]]; then
+    # Reuse the R2 headers and r6 init, kernel and FDT without boot content dependencies.
+    cp "$root"/{target.h,inventory.h} .
+    echo 'b1d023474580f05254b1c9d071d4e41473f1cadca4973f431fc32e24521385fe  inventory.h' | sha256sum -c --quiet -
+    echo '5f737eba3e47596d321981de3167631f0039a6711de8725496d16f17251573b9  target.h' | sha256sum -c --quiet -
+    cp "$fit"/{payload.dtb,cmdline} .
+    cpio -i --quiet --to-stdout init <"$fit/archive.cpio" >init
+    echo '7180920e65104a168bcdb3e709d3d1f31021c93909f27e8231f39494cd28e706  init' | sha256sum -c --quiet -
+    step=$src/rescue-step
+    sh -n "$step"
+    aarch64-linux-gnu-gcc -I . -DRESCUE_SHADOW -Wall -Wextra -Werror -static -Os -s "$src/target.c" -o target
+elif [[ $mode == emergency ]]; then
     python3 -I -B "$REPO_ROOT/scripts/host/standalone-escape.py" "$OUT_DIR" "$root" "$src"
 else
     python3 -I -B "$REPO_ROOT/scripts/host/standalone-inputs.py" "$OUT_DIR" "$fit" "$root" "$template" "$mode"
@@ -53,12 +69,12 @@ else
 fi
 [[ $(fdtget -ts payload.dtb /chosen bootargs) == "$(cat cmdline)" ]]
 sh -n init
-python3 -I -B - "$fit" "$src" <<'PY'
+python3 -I -B - "$fit" "$step" <<'PY'
 from pathlib import Path
 import sys
-fit, src = map(Path, sys.argv[1:])
+fit, step = map(Path, sys.argv[1:])
 changes = {b'init': Path('init'), b'usr/bin/inspect-ufs': Path('target'),
-           b'usr/lib/berlna/rootfs-step': src/'root-store'}
+           b'usr/lib/berlna/rootfs-step': step}
 data = (fit/'archive.cpio').read_bytes()
 pos = 0
 out = bytearray()
@@ -96,7 +112,7 @@ PY
 cpio -i --quiet --to-stdout usr/lib/berlna/boot-watch <archive.cpio | cmp - boot-watch
 cpio -i --quiet --to-stdout init <archive.cpio | cmp - init
 cpio -i --quiet --to-stdout usr/bin/inspect-ufs <archive.cpio | cmp - target
-cpio -i --quiet --to-stdout usr/lib/berlna/rootfs-step <archive.cpio | cmp - "$src/root-store"
+cpio -i --quiet --to-stdout usr/lib/berlna/rootfs-step <archive.cpio | cmp - "$step"
 zstd -q -6 -T1 --zstd=wlog=21 -c <archive.cpio >frame.zst
 zstd -q -dc frame.zst | cmp - archive.cpio
 size=$(stat -c %s "$fit/ramdisk.cpio.zst")
@@ -128,8 +144,9 @@ python3 -I -B "$REPO_ROOT/scripts/firmware/memory_contract.py" \
     --fit payload.itb --initramfs ramdisk.cpio.zst --uboot-config "${part[ubootcf]}" \
     --runtime-reloc-guard >contract.log 2>&1 || { tail -12 contract.log; exit 1; }
 tail -1 contract.log
-cp "$root/root.pin" .
-sha256sum payload.itb kernel.gz payload.dtb cmdline ramdisk.cpio.zst archive.cpio target init root.pin >SHA256SUMS
+extra=()
+if [[ $mode != shadow ]]; then cp "$root/root.pin" .; extra=(root.pin); fi
+sha256sum payload.itb kernel.gz payload.dtb cmdline ramdisk.cpio.zst archive.cpio target init "${extra[@]}" >SHA256SUMS
 sha256sum -c --quiet SHA256SUMS
 head -1 SHA256SUMS
 echo "PASS private read-only $mode FIT input only. Not signed or approved for hardware."

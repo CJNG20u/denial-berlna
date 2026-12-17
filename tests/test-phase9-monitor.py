@@ -13,7 +13,14 @@ import threading
 import time
 
 host = Path(__file__).resolve().parents[1] / 'scripts/host'
-if len(sys.argv) == 2:
+shadow = len(sys.argv)==3 and sys.argv[2]=='--rescue-shadow'
+if shadow:
+    sys.path.insert(0,str(host))
+    import rescue_monitor
+    host = Path(sys.argv[1]).resolve()
+    for filename,expected in rescue_monitor.files():
+        assert (host/filename).read_bytes() == expected
+elif len(sys.argv) == 2:
     staged = Path(sys.argv[1]).resolve()
     for filename in ('acm-log.py', 'monitor.py', 'phase9_events.py'):
         assert (staged/filename).read_bytes() == (host/filename).read_bytes()
@@ -134,6 +141,11 @@ with tempfile.TemporaryDirectory() as tmp:
         'e0287a845fb0ad0ec304465da31d511c412a3125e34bad3e99606802cfa51708')
     good = lifecycle(root, 'good')
     replay(root, good, True)
+    if shadow:
+        for old,new in ((rescue_monitor.NEW,rescue_monitor.OLD),('0:0:0:4/','0:0:0:3/'),
+                        ('WP0','WP1'),(monitor.SUPPLIES[1],'missing')):
+            assert old in good
+            replay(root, good.replace(old,new))
     if len(sys.argv) == 1:
         cmd.remove('-B')
         replay(root, good, True)
