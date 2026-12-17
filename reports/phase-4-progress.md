@@ -1934,3 +1934,35 @@ three standalone targets but omits active auxiliary partitions
 `apdp/connsec/limits/limits-cdsp/misc/pad4/qmcs/ssd/tzsc/metadata` and
 whole-disk images, which the standalone design leaves untouched. No
 physical recovery was run.
+
+**Host-only bounded multi-request installer** — Replaced the physical
+single-request policy with `tools/standalone/install-window.h`: bounded
+userdata range `[3903744, 61855739)`, 4 MiB maximum request, per-session
+byte/request/time ceilings, fresh thermal witness deadline, exact
+controller/partition/diskseq/generation/request checks, refusal latch
+closing the session, auto-close on full accepted span, flush gating after
+acceptance, and existing reset/error/suspend/resume/shutdown removal of
+the window. Physical activation remains disabled: `physical-window.h`
+has no sysfs/debugfs/module-param/command-line/exported arming path and
+its thermal witness remains stale. Rebuilt the physical candidate:
+`p9-physical.WDhR5AR6` `UNREVIEWED-Image` SHA-256
+`3f1a0fec325b9f1c7ba4073789b45f1cfad6d2fe34c3a3219fcffadb9f7cdffe`,
+`ufshcd.o` `59859781...`, `sd.o` `f824723a...`, config unchanged.
+No physical image was packaged, signed, booted or approved.
+
+Added the installation stream implementation: host
+`scripts/host/standalone_install.py` verifies the existing store table
+and wire pins (`0bd5f437...`, `d1257687...`, `2284248106` wire bytes) and
+serves only `/table` and `/stream`; ARM64 static installer
+`tools/standalone/install.c` plus `install-core.c`/`sha256.c` verifies
+the pinned 45-byte frame table, per-frame payload digests, explicit zero
+runs, target geometry/UUID-facing sysfs binding, sequential frame writes,
+progress, fsync and full readback verification, and refuses on any
+mismatch or write failure. Host server check-only and HTTP table/stream
+header test passed; `tests/install-window.c` passed with UBSan;
+`tests/install-core.c` passed with UBSan including SHA-256 test vector;
+static ARM64 installer compiled (`f000bd06141a9bdc45268858e852cd2fc5a4d455dd508fcdda00142f873c9d95`).
+The existing `standalone-fit --escape` image still has UFS disabled in
+the r6 kernel config and payload DTB and contains no installer, so it
+cannot support persistent repair through this mechanism; it remains the
+non-persistent RAM emergency path. No device access or write occurred.

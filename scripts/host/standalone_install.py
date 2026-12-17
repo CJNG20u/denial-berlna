@@ -1,0 +1,126 @@
+#!/usr/bin/env python3
+"""Host-only authenticated sparse-store stream server for the RAM installer.
+
+Serves only the pinned 45-byte-per-frame table at /table and the matching
+dense frame stream at /stream. It never opens a device or writes storage.
+"""
+import argparse
+import hashlib
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import os
+from pathlib import Path
+import stat
+import sys
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import standalone_index as idx
+from standalone_stream import CHUNK, SIZE, PIN, HEADER, ZERO, check
+
+TABLE_PIN = idx.TABLE_PIN
+WIRE_PIN = idx.WIRE_PIN
+WIRE_BYTES = 2284248106
+
+
+class Store:
+    def __init__(self, path: Path):
+        info = path.lstat()
+        check(stat.S_ISREG(info.st_mode) and not path.is_symlink())
+        self.fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+        st = os.fstat(self.fd)
+        check(stat.S_ISREG(st.st_mode) and st.st_size == SIZE)
+        self.table, self.wire_bytes, self.wire_hex = idx.index(self.fd, SIZE)
+        check(hashlib.sha256(self.table).hexdigest() == TABLE_PIN)
+        check(self.wire_bytes == WIRE_BYTES and self.wire_hex == WIRE_PIN)
+        self.path = path
+
+    def close(self):
+        os.close(self.fd)
+
+    def frames(self):
+        """Yield (header, payload or b'') authenticated against the pinned table."""
+        cursor = 0
+        sent = 0
+        for frame in range(0, len(self.table), HEADER.size):
+            header = self.table[frame:frame + HEADER.size]
+            offset, length, kind, digest = HEADER.unpack(header)
+            check(offset == cursor < SIZE and length == min(CHUNK, SIZE - cursor))
+            check(kind in (0, 1))
+            if kind:
+                data = os.pread(self.fd, length, offset)
+                check(len(data) == length and hashlib.sha256(data).digest() == digest)
+            else:
+                data = b''
+            yield header, data
+            cursor += length
+            sent += len(header) + len(data)
+        check(cursor == SIZE and sent == WIRE_BYTES)
+
+
+def server(store_dir: Path, bind: str, port: int, check_only: bool):
+    store_file, = store_dir.glob('userdata.ext4')
+    check(not store_dir.is_symlink())
+    store = Store(store_file)
+    print(f'PASS authenticated table and wire pins, bytes={store.wire_bytes}', flush=True)
+    if check_only:
+        store.close()
+        return
+    table = store.table
+
+    class Handler(BaseHTTPRequestHandler):
+        protocol_version = 'HTTP/1.0'
+
+        def log_message(self, fmt, *args):
+            sys.stderr.write('serve: ' + fmt % args + '\n')
+
+        def do_GET(self):
+            if self.path == '/table':
+                self.send_response(200)
+                self.send_header('Content-Type', 'application/octet-stream')
+                self.send_header('Content-Length', str(len(table)))
+                self.end_headers()
+                self.wfile.write(table)
+                self.wfile.flush()
+                return
+            if self.path != '/stream':
+                self.send_error(404)
+                return
+            self.send_response(200)
+            self.send_header('Content-Type', 'application/octet-stream')
+            self.end_headers()
+            sent = 0
+            next_report = 0
+            try:
+                for header, data in store.frames():
+                    self.wfile.write(header)
+                    if data:
+                        self.wfile.write(data)
+                    sent += len(header) + len(data)
+                    if sent >= next_report:
+                        sys.stderr.write(f'serve: bytes={sent} wire_bytes={WIRE_BYTES}\n')
+                        sys.stderr.flush()
+                        next_report = sent + (64 << 20)
+                self.wfile.flush()
+                sys.stderr.write(f'serve: complete bytes={sent} wire_bytes={WIRE_BYTES}\n')
+            except (BrokenPipeError, ConnectionResetError):
+                sys.stderr.write(f'serve: client closed bytes={sent}\n')
+
+    httpd = ThreadingHTTPServer((bind, port), Handler)
+    print(f'SERVING table_bytes={len(table)} wire_bytes={WIRE_BYTES} bind={bind}:{port}', flush=True)
+    try:
+        httpd.serve_forever()
+    finally:
+        httpd.server_close()
+        store.close()
+
+
+if __name__ == '__main__':
+    ap = argparse.ArgumentParser()
+    ap.add_argument('store_dir', type=Path)
+    ap.add_argument('--bind', default='172.16.42.2')
+    ap.add_argument('--port', type=int, default=8080)
+    ap.add_argument('--check-only', action='store_true')
+    args = ap.parse_args()
+    try:
+        server(args.store_dir, args.bind, args.port, args.check_only)
+    except (ValueError, OSError) as exc:
+        sys.exit(f'STOP installer stream refused: {exc}')

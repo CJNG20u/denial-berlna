@@ -1,0 +1,331 @@
+/* SPDX-License-Identifier: GPL-2.0-only */
+/* Physical RAM-initramfs userdata installer. No activation interface: it
+ * relies on the reviewed kernel confinement session being armed externally. */
+#define _GNU_SOURCE
+#include "install-core.h"
+#include "sha256.h"
+#include "install-pins.h"
+#include <arpa/inet.h>
+#include <errno.h>
+#include <fcntl.h>
+#include <limits.h>
+#include <linux/fs.h>
+#include <netinet/in.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/ioctl.h>
+#include <sys/socket.h>
+#include <sys/stat.h>
+#include <time.h>
+#include <unistd.h>
+
+#define TABLE_BYTES (((BERLNA_INSTALL_SIZE + BERLNA_INSTALL_CHUNK - 1) / \
+		      BERLNA_INSTALL_CHUNK) * INSTALL_HEADER_SIZE)
+
+struct conn {
+	int fd;
+	uint8_t buf[65536];
+	size_t pos, len;
+};
+
+struct target {
+	int fd;
+	int last_phase;
+	uint64_t last_report;
+	uint64_t last_ms;
+};
+
+static int sys_text(const char *path, char *out, size_t size)
+{
+	int fd = open(path, O_RDONLY | O_CLOEXEC | O_NOFOLLOW);
+	ssize_t n = fd < 0 ? -1 : read(fd, out, size - 1);
+	if (fd >= 0)
+		close(fd);
+	if (n <= 0 || (size_t)n >= size)
+		return -1;
+	out[n] = 0;
+	while (n && (out[n-1] == '\n' || out[n-1] == '\r'))
+		out[--n] = 0;
+	return 0;
+}
+
+static int sys_u64(const char *path, uint64_t *value)
+{
+	char text[64], *end;
+	if (sys_text(path, text, sizeof(text)))
+		return -1;
+	errno = 0;
+	unsigned long long v = strtoull(text, &end, 10);
+	if (errno || end == text || *end)
+		return -1;
+	*value = v;
+	return 0;
+}
+
+static int http_open(const char *host, const char *port, const char *path,
+		     struct conn *c, long long expected)
+{
+	struct sockaddr_in sa = { .sin_family = AF_INET };
+	char req[256], hdr[4096];
+	size_t hlen = 0;
+	if (inet_pton(AF_INET, host, &sa.sin_addr) != 1 ||
+	    (sa.sin_port = htons((unsigned)atoi(port))) == 0)
+		return -1;
+	c->fd = socket(AF_INET, SOCK_STREAM | SOCK_CLOEXEC, 0);
+	if (c->fd < 0 || connect(c->fd, (struct sockaddr *)&sa, sizeof(sa)))
+		return -1;
+	int n = snprintf(req, sizeof(req), "GET %s HTTP/1.0\r\nHost: %s\r\n\r\n",
+			 path, host);
+	if (n <= 0 || send(c->fd, req, n, 0) != n)
+		return -1;
+	while (hlen < sizeof(hdr) - 1) {
+		ssize_t got = recv(c->fd, hdr + hlen, sizeof(hdr) - 1 - hlen, 0);
+		if (got <= 0)
+			return -1;
+		hlen += got;
+		hdr[hlen] = 0;
+		char *end = strstr(hdr, "\r\n\r\n");
+		if (!end)
+			continue;
+		if (strncmp(hdr, "HTTP/1.", 7) || !strstr(hdr, " 200"))
+			return -1;
+		char *cl = strstr(hdr, "Content-Length:");
+		if (cl) {
+			long long length = strtoll(cl + 15, NULL, 10);
+			if (expected >= 0 && length != expected)
+				return -1;
+		} else if (expected >= 0) {
+			return -1;
+		}
+		size_t hdr_len = (size_t)(end + 4 - hdr);
+		c->len = hlen - hdr_len;
+		if (c->len > sizeof(c->buf))
+			return -1;
+		memcpy(c->buf, hdr + hdr_len, c->len);
+		c->pos = 0;
+		return 0;
+	}
+	return -1;
+}
+
+static int conn_read(void *ctx, void *buf, size_t len)
+{
+	struct conn *c = ctx;
+	uint8_t *out = buf;
+	while (len) {
+		if (c->pos < c->len) {
+			size_t n = c->len - c->pos;
+			if (n > len)
+				n = len;
+			memcpy(out, c->buf + c->pos, n);
+			c->pos += n; out += n; len -= n;
+			continue;
+		}
+		ssize_t got = recv(c->fd, out, len, 0);
+		if (got <= 0)
+			return -1;
+		out += got; len -= (size_t)got;
+	}
+	return 0;
+}
+
+static void conn_close(struct conn *c)
+{
+	if (c->fd >= 0)
+		close(c->fd);
+	c->fd = -1;
+}
+
+static int http_download(const char *host, const char *port, const char *path,
+			 uint8_t *buf, size_t len)
+{
+	struct conn c = { .fd = -1 };
+	if (http_open(host, port, path, &c, (long long)len) ||
+	    conn_read(&c, buf, len)) {
+		conn_close(&c);
+		return -1;
+	}
+	conn_close(&c);
+	return 0;
+}
+
+static int pwrite_full(int fd, const void *buf, size_t len, uint64_t offset)
+{
+	const uint8_t *p = buf;
+	while (len) {
+		ssize_t n = pwrite(fd, p, len, (off_t)offset);
+		if (n < 0 && errno == EINTR)
+			continue;
+		if (n <= 0)
+			return -1;
+		p += n; offset += n; len -= (size_t)n;
+	}
+	return 0;
+}
+
+static int pread_full(int fd, void *buf, size_t len, uint64_t offset)
+{
+	uint8_t *p = buf;
+	while (len) {
+		ssize_t n = pread(fd, p, len, (off_t)offset);
+		if (n < 0 && errno == EINTR)
+			continue;
+		if (n <= 0)
+			return -1;
+		p += n; offset += n; len -= (size_t)n;
+	}
+	return 0;
+}
+
+static int target_write(void *ctx, uint64_t offset, const void *buf, size_t len)
+{
+	struct target *t = ctx;
+	return pwrite_full(t->fd, buf, len, offset) ? -1 : 0;
+}
+
+static int target_read(void *ctx, uint64_t offset, void *buf, size_t len)
+{
+	struct target *t = ctx;
+	return pread_full(t->fd, buf, len, offset) ? -1 : 0;
+}
+
+static int target_flush(void *ctx)
+{
+	struct target *t = ctx;
+	return fsync(t->fd) ? -1 : 0;
+}
+
+static uint64_t monotonic_ms(void)
+{
+	struct timespec ts;
+	clock_gettime(CLOCK_MONOTONIC, &ts);
+	return (uint64_t)ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
+}
+
+static void progress(void *ctx, int phase, uint64_t bytes, uint64_t frames)
+{
+	struct target *t = ctx;
+	uint64_t now = monotonic_ms();
+	if (phase != t->last_phase || bytes == BERLNA_INSTALL_SIZE ||
+	    now - t->last_ms >= 1000 || bytes - t->last_report >= (64ULL << 20)) {
+		printf("P10 INSTALL %s bytes=%llu frames=%llu\n",
+		       phase == INSTALL_PHASE_WRITE ? "progress" : "readback",
+		       (unsigned long long)bytes, (unsigned long long)frames);
+		fflush(stdout);
+		t->last_phase = phase;
+		t->last_report = bytes;
+		t->last_ms = now;
+	}
+}
+
+static int open_target(const char *device, struct target *t)
+{
+	char name[32], path[PATH_MAX], resolved[PATH_MAX], disk[32], text[128];
+	uint64_t size, start, diskseq, parent_seq, block;
+	int sector, ro;
+	if (strncmp(device, "/dev/", 5) ||
+	    snprintf(name, sizeof(name), "%s", device + 5) <= 0 ||
+	    strlen(name) != 5 || strncmp(name, "sd", 2) ||
+	    name[2] < 'a' || name[2] > 'f' || strcmp(name + 3, "27"))
+		return -1;
+	snprintf(path, sizeof(path), "/sys/class/block/%s", name);
+	if (!realpath(path, resolved) ||
+	    !strstr(resolved, "/sys/devices/platform/soc@0/1d84000.ufshc/") ||
+	    !strstr(resolved, ":0:0:4/block/"))
+		return -1;
+	snprintf(path, sizeof(path), "/sys/class/block/%s/partition", name);
+	if (sys_u64(path, &start) || start != 27)
+		return -1;
+	snprintf(path, sizeof(path), "/sys/class/block/%s/start", name);
+	if (sys_u64(path, &start) || start != 31229952)
+		return -1;
+	snprintf(path, sizeof(path), "/sys/class/block/%s/size", name);
+	if (sys_u64(path, &size) || size != BERLNA_INSTALL_SIZE / 512)
+		return -1;
+	snprintf(disk, sizeof(disk), "sd%c", name[2]);
+	snprintf(path, sizeof(path), "/sys/class/block/%s/diskseq", disk);
+	if (sys_u64(path, &parent_seq) || !parent_seq)
+		return -1;
+	snprintf(path, sizeof(path), "/sys/class/block/%s/queue/logical_block_size", disk);
+	if (sys_u64(path, &block) || block != 4096)
+		return -1;
+	snprintf(path, sizeof(path), "/sys/class/block/%s/ro", disk);
+	if (sys_text(path, text, sizeof(text)) || strcmp(text, "0"))
+		return -1;
+	snprintf(path, sizeof(path), "/sys/class/block/%s/ro", name);
+	if (sys_text(path, text, sizeof(text)) || strcmp(text, "0"))
+		return -1;
+	t->fd = open(device, O_RDWR | O_DIRECT | O_DSYNC | O_EXCL | O_NOFOLLOW | O_CLOEXEC);
+	if (t->fd < 0)
+		return -1;
+	struct stat st;
+	if (fstat(t->fd, &st) || !S_ISBLK(st.st_mode) ||
+	    ioctl(t->fd, BLKGETSIZE64, &size) || size != BERLNA_INSTALL_SIZE ||
+	    ioctl(t->fd, BLKSSZGET, &sector) || sector != 4096 ||
+	    ioctl(t->fd, BLKROGET, &ro) || ro != 0 ||
+	    ioctl(t->fd, BLKGETDISKSEQ, &diskseq) || diskseq != parent_seq) {
+		close(t->fd);
+		t->fd = -1;
+		return -1;
+	}
+	return 0;
+}
+
+int main(int argc, char **argv)
+{
+	if (argc != 4) {
+		fprintf(stderr, "usage: install DEVICE HOST PORT\n");
+		return 2;
+	}
+	struct target target = { .fd = -1, .last_phase = 0 };
+	if (open_target(argv[1], &target)) {
+		fprintf(stderr, "P10 INSTALL refused binding\n");
+		return 3;
+	}
+	uint8_t *table = malloc(TABLE_BYTES);
+	if (!table) {
+		fprintf(stderr, "P10 INSTALL refused memory\n");
+		close(target.fd);
+		return 4;
+	}
+	if (http_download(argv[2], argv[3], "/table", table, TABLE_BYTES)) {
+		fprintf(stderr, "P10 INSTALL refused table-transfer\n");
+		close(target.fd); free(table);
+		return 5;
+	}
+	struct conn stream = { .fd = -1 };
+	if (http_open(argv[2], argv[3], "/stream", &stream, -1)) {
+		fprintf(stderr, "P10 INSTALL refused stream-open\n");
+		close(target.fd); free(table);
+		return 6;
+	}
+	struct install_pins pins = {
+		.size = BERLNA_INSTALL_SIZE,
+		.chunk = BERLNA_INSTALL_CHUNK,
+		.table_hex = BERLNA_INSTALL_TABLE_PIN,
+		.wire_hex = BERLNA_INSTALL_WIRE_PIN,
+		.image_hex = BERLNA_INSTALL_IMAGE_PIN,
+	};
+	struct install_ops ops = {
+		.stream_read = conn_read, .target_write = target_write,
+		.target_read = target_read, .target_flush = target_flush,
+		.progress = progress,
+	};
+	int rc = install_run(&pins, &target, &ops, table, TABLE_BYTES, 1);
+	conn_close(&stream);
+	if (rc) {
+		fprintf(stderr, "P10 INSTALL refused failed\n");
+	} else {
+		printf("P10 INSTALL verified bytes=%llu frames=%llu\n",
+		       (unsigned long long)BERLNA_INSTALL_SIZE,
+		       (unsigned long long)((BERLNA_INSTALL_SIZE +
+					    BERLNA_INSTALL_CHUNK - 1) / BERLNA_INSTALL_CHUNK));
+		fflush(stdout);
+	}
+	free(table);
+	if (close(target.fd))
+		rc = -1;
+	return rc ? 7 : 0;
+}
