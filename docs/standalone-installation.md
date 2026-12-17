@@ -19,6 +19,26 @@ The Software Fix template corroborates the starting LBA only. Never use
 its UUID, its open-ended length, a Linux disk letter or a package recipe
 to select the destination.
 
+## Recovery for standalone operation
+
+- With ABL still reachable, emergency startup must work independently of
+  both installed targets. The preserved #17 RAM image has UFS disabled.
+  It can establish a console but cannot repair the store. The external
+  qualification FIT can use a host-supplied pinned Denial root with the
+  current Android boot digest. It needs a separately reviewed post-install
+  variant before changing boot_a. Test that rescue also starts with a
+  missing store or corrupt boot_a. A recovery path that first requires the
+  installed boot digest to match would fail precisely when needed.
+- Loss of ABL or USB defeats both RAM paths. Restoring Android boot cannot
+  fix that failure. There is no demonstrated independent service recovery
+  on this unit. The operation must leave the loader, USB return path,
+  partition tables and slot metadata untouched.
+- Exact Android restoration is outside the standalone objective. The
+  archived patched boot preserves the earlier running configuration.
+  Restoring it alone after userdata replacement cannot recover Android.
+  Neither local Motorola package matches the installed boot descriptor.
+  The full-recovery requirement in §7 remains in force for any write.
+
 ## Qualification sequence
 
 1. **Full recovery gate.** Complete and record [§7](recovery-plan.md#7-recovery-readiness-checklist-for-full-recovery-and-modifying-operations).
@@ -30,7 +50,10 @@ to select the destination.
    recovery if ABL or USB is lost. Resolve outstanding rollback, review,
    human and power/cable checks. Stop at any missing item.
 2. **One combined qualification trial when separately reviewed and
-   approved.** Use an independent RAM rescue bootstrap with the release
+   approved.** Use the [R2 primary identity record](../reports/standalone-r2.md)
+   to bind both private UUIDs. Combine the private bootloader variable and
+   rollback review with manual fastboot entry for this trial. Use an
+   independent RAM rescue bootstrap with the release
    supplied from a verified external source. Keep internal media read-only.
    Exercise the exact target checker, storage protections, external rescue
    source authentication, root handoff, touchscreen, accelerated desktop,
@@ -49,8 +72,8 @@ to select the destination.
    reset, re-enumeration, transport error, loss of thermal evidence or
    timeout must close the write window. Require default-deny transport
    enforcement even for raw parent requests. Test cache flush and power
-   loss before use. The offline C predicate does not enforce these rules
-   on hardware. No discard, partition-table adjustment, or whole-disk
+   loss before use. Only virtual PCI UFS has exercised the kernel filter. Physical
+   activation remains disabled. No discard, partition-table adjustment, or whole-disk
    transfer. A sparse host file is not a transfer protocol. Define and
    verify all logical bytes, including holes, before selecting a method.
 4. **Verify before changing boot.** With writes closed, independently

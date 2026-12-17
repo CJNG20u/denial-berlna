@@ -9,7 +9,17 @@ template=$(realpath -e "${2:?pinned GPT template}")
 base=("$OUT_DIR"/p9-fit-r6.*)
 (cd "$base" && sha256sum -c --quiet "$REPO_ROOT/kernel/phase9/discovery-r6.sha256")
 build=("$OUT_DIR"/p9-discovery.*)
-w=$(mktemp -d)
+if [[ $# == 4 ]]; then
+    bound=$(realpath -e "$3")
+    store=$(realpath -e "$4")
+    (cd "$bound" && sha256sum -c --quiet SHA256SUMS)
+    cmp "$fit/root.pin" "$store/root.pin"
+    [[ -f $store/userdata.ext4 && ! -L $store/userdata.ext4 && $(stat -c %s "$store/userdata.ext4") == 237371371520 ]]
+    w=$(mktemp -d "$OUT_DIR/durable-test.XXXXXXXX")
+else
+    [[ $# == 2 ]]
+    w=$(mktemp -d)
+fi
 trap 'rm -rf "$w"' EXIT
 cd "$w"
 export TMPDIR="$w"
@@ -71,6 +81,75 @@ aarch64-linux-gnu-gcc -I "$fit" -DQUALIFY -static -Wall -Werror -Os -s pci.c -o 
 mkdir negative
 echo 'static const unsigned char expected_uuid[16] = {0x01};' >negative/target.h
 aarch64-linux-gnu-gcc -I negative -I "$fit" -DQUALIFY -static -Wall -Werror -Os -s pci.c -o init/refuse
+if [[ $# == 4 ]]; then
+    # Copy allocated ranges only to a freshly synthesized virtual GPT, never
+    # open the preserved image for writing or pass it directly to the guest.
+    python3 -I - "$store/userdata.ext4" <<'COPY'
+import errno, os, sys
+with open(sys.argv[1],'rb') as src, open('4','r+b') as dst:
+    pos=0
+    while pos<237371371520:
+        try:
+            pos=os.lseek(src.fileno(),pos,os.SEEK_DATA)
+        except OSError as e:
+            if e.errno == errno.ENXIO:
+                break
+            raise
+        end=os.lseek(src.fileno(),pos,os.SEEK_HOLE)
+        while pos<end:
+            count=os.copy_file_range(src.fileno(),dst.fileno(),min(64<<20,end-pos),pos,15989735424+pos)
+            if not count:
+                raise RuntimeError('short copy')
+            pos+=count
+COPY
+    cp "$fit/root.pin" init/
+    install -m755 "$REPO_ROOT/tests/standalone-durable-init" init/init
+    aarch64-linux-gnu-gcc -static -Wall -Werror -Os -s "$REPO_ROOT/tests/standalone-deny.c" -o init/deny
+    (cd init && find . | cpio -o --quiet -H newc) >fixture
+    protected() {
+        python3 -I - <<'CHECK'
+import hashlib, os
+for lun in range(6):
+    with open(str(lun),'rb') as f:
+        h = hashlib.sha256()
+        length = os.fstat(f.fileno()).st_size
+        ranges = [(0,15989735424),(253361106944,length)] if lun == 4 else [(0,length)]
+        for start,end in ranges:
+            f.seek(start)
+            while f.tell() < end:
+                data = f.read(min(4<<20,end-f.tell()))
+                if not data:
+                    raise RuntimeError('short disk')
+                h.update(data)
+        print(lun, length, h.hexdigest())
+CHECK
+    }
+    protected >baseline
+    for mode in 1 0; do
+        if [[ $mode == 1 ]]; then kernel=$bound/obj/arch/arm64/boot/Image; expect='LEASE CLOSED'
+        else kernel=$base/Image; expect='DURABLE HOME'; fi
+        args=()
+        for i in {0..5}; do
+            args+=(-drive "file=$i,format=raw,if=none,id=d$i" -device "ufs-lu,drive=d$i,bus=ufs0,lun=$i")
+        done
+        timeout -k 3 160 qemu-system-aarch64 -M virt -cpu max -smp 4 -m 2048 -nic none -nographic -no-reboot \
+            -kernel "$kernel" -initrd fixture -device ufs,id=ufs0 "${args[@]}" \
+            -append "console=ttyAMA0 rdinit=/init panic=-1 virtual.write=$mode" >log 2>&1 ||
+            { tail -12 log; exit 1; }
+        grep -aE 'P10 |Power down|Synchronize Cache|^stage=|^lun=|: not found|^mount:|^blockdev:|EXT4-fs error|^/init:' log || :
+        if [[ $mode == 1 ]]; then
+            grep -aq 'P10 block flush admitted' log && grep -aq 'P10 final cache drain' log || exit 1
+            [[ $(grep -ac 'P10 denied errno=121' log) == 3 ]] || exit 1
+        fi
+        grep -aq "^P10 $expect" log && grep -aq 'Power down' log &&
+            ! grep -aE 'BUG:|WARNING:|Kernel panic|EXT4-fs error|journal abort|Synchronize Cache.*failed' log ||
+            { tail -16 log; exit 1; }
+    done
+    protected >after
+    cmp baseline after
+    echo 'PASS six protected disk regions including both GPTs and all 76 non-userdata partitions'
+    exit 0
+fi
 cat >init/init <<'INIT'
 #!/bin/sh
 export PATH=/bin

@@ -1707,3 +1707,15 @@ write. Approval spent. The host verifier in this delta confirmed the four
 active super AVB trees after correcting the lpunpack option and temporary
 space issue. Offline negative tests passed. [Evidence](standalone-recovery-capture.md).
 No remote CI result. Full recovery and permanent installation remain blocked.
+
+## Standalone UFS qualification after 954f8b3
+
+**Verified** — tests/check-standalone-binding.sh with the bound QEMU
+kernel and disposable full store exercised all six LUNs, private UUID,
+partition-only write window, unmount, revoke, cache drain, then readback
+under the original r6 kernel. The root pin and new home marker survived.
+All bytes outside userdata matched across six virtual disks. Initial
+negative test missed EREMOTEIO. Initial shutdown denied cache sync.
+Limiting the virtual writable disk to LU 4 and permitting one scoped
+post-close PM drain fixed the latter. Production activation stays disabled.
+R2 fixture tests passed. No phone access or CI run.

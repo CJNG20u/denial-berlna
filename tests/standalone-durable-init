@@ -1,0 +1,45 @@
+#!/bin/sh
+# QEMU init only. No platform variant, phone device or external media.
+export PATH=/bin
+/bin/busybox --install -s /bin
+stop() { echo "P10 STOP $*"; poweroff -f; sleep 5; }
+mount -t devtmpfs devtmpfs /dev && mount -t sysfs sysfs /sys &&
+    mount -t proc proc /proc && insmod /pci.ko || stop setup
+sleep 4
+set -- /sys/class/block/sd?27
+[ "$#" = 1 ] || stop count
+case "$(readlink -f "$1")" in
+    /sys/devices/platform/4010000000.pcie/pci0000:00/*/host*/target*:0:0/*:0:0:4/block/sd?/sd?27) ;;
+    *) stop transport ;;
+esac
+node=/dev/${1##*/}
+parent=${node%27}
+if grep -qw virtual.write=1 /proc/cmdline; then
+    for d in /dev/sd?; do blockdev --setro "$d" || stop ro; done
+fi
+/pci >/result && [ "$(tail -n1 /result)" = '0d0d2d7602e2f3d38e28dade70d75215a2ef97e2f228c77efc0caaaaabc2d774  -' ] ||
+    { head -1 /result; stop binding; }
+echo "P10 VERIFIED SIX"
+mkdir /store
+if grep -qw virtual.write=1 /proc/cmdline; then
+    set -- /sys/module/*/parameters/qemu_sequence
+    gate=$1
+    [ -e "$gate" ] || stop gate
+    seq=$(cat /sys/class/block/"${parent##*/}"/diskseq) || stop seq
+    blockdev --setrw "$parent" || stop rw
+    /deny "$node" 0 || stop closed-$?
+    echo "$seq" >"$gate" || stop lease
+    /deny "$parent" 3903744 || stop parent-$?
+    mount -t ext4 -o nodiscard,nosuid,nodev,noexec "$node" /store || stop mount
+    echo durable >/store/home/trial && sync && umount /store || stop publish
+    echo 0 >"$gate" || stop revoke
+    /deny "$node" 0 || stop open-$?
+    if echo "$seq" >"$gate"; then stop reopen; fi
+    echo 'P10 LEASE CLOSED'
+else
+    mount -t ext4 -o ro,noload,nosuid,nodev,noexec "$node" /store || stop remount
+    [ "$(cat /store/home/trial)" = durable ] && [ "$(cat /store/active)" = stable ] &&
+        (cd /store/stable && sha256sum -c /root.pin) && umount /store || stop readback
+    echo 'P10 DURABLE HOME'
+fi
+poweroff -f
