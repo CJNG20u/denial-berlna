@@ -4,7 +4,7 @@ p9_inspect() {
     cmdline_has berlna.discovery=1 || return 1
     i=0
     while [ ! -b /dev/sdf ] || [ ! -e /run/usb-ready ]; do
-        [ "$i" -lt 30 ] || return 1
+        [ "$i" -lt 30 ] || { echo "stage=readiness"; return 1; }
         sleep 1
         i=$((i+1))
     done
@@ -14,5 +14,5 @@ p9_inspect() {
 if result=$(p9_inspect); then
     marker "P9-INVENTORY $result"
 else
-    marker "P9-REFUSED missing console, incomplete or inconsistent storage"
+    marker "P9-REFUSED ${result:-stage=execution}"
 fi

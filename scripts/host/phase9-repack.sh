@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Host-only discovery r3. Match the last successful FIT length by changing
-# only the outer encoding of the initramfs. No U-Boot guard modifications.
+# Host-only discovery r3 or r4. Match the last successful FIT length by changing
+# the initramfs. No U-Boot guard modifications.
 source "$(dirname "$0")/../lib.sh"
 assert_no_device_ops
 umask 077
@@ -16,7 +16,18 @@ while read -r key file hash; do
             part[$key]=$OUT_DIR/$file ;;
     esac
 done <kernel/phase8/p8-g2.inputs
-w=$(mktemp -d "$OUT_DIR/p9-fit-r3.XXXXXXXX")
+rev=r3
+archive=$base/ramdisk.cpio.gz
+if [[ $# == 2 ]]; then
+    rev=r4
+    inputs=$(realpath -e "$2")
+    (cd "$inputs" && sha256sum -c --quiet SHA256SUMS)
+    for file in ufs.dtb payload.dtb cmdline; do cmp "$inputs/$file" "$base/$file"; done
+    archive=$inputs/ramdisk.cpio.gz
+elif [[ $# != 1 ]]; then
+    die "expected r2 FIT directory and optional updated discovery inputs"
+fi
+w=$(mktemp -d "$OUT_DIR/p9-fit-$rev.XXXXXXXX")
 echo "$w"
 cd "$w"
 cp "$base"/{Image,kernel.gz,ufs.dtb,payload.dtb,cmdline} .
@@ -24,7 +35,7 @@ target=$(stat -c %s "$OUT_DIR/milestone-boot17/package/payload.itb")
 old=$(stat -c %s "$base/payload.itb")
 size=$(stat -c %s "$base/ramdisk.cpio.gz")
 [[ $old == 29063597 && $target == 28683921 ]] || die "unexpected FIT geometry"
-zcat "$base/ramdisk.cpio.gz" >archive.cpio
+zcat "$archive" >archive.cpio
 zstd -q -5 -T1 --zstd=wlog=21 -c <archive.cpio >frame.zst
 zstd -q -dc frame.zst | cmp - archive.cpio
 # Linux init/initramfs.c accepts NULs after a compressed archive.

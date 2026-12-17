@@ -1362,3 +1362,9 @@ run. No further boot or permanent write authorized.
 at `fe01f84` cleared one temporary diagnostic subject to fresh owner
 approval. Seven offline monitor cases passed. Unchanged signed r3 image
 and eleven inputs verified. No device access or CI run for this checkpoint.
+
+**Verified** — [boot #20 and r4 diagnostics](phase-9-boot20.md) at
+`bae9183` with one temporary r3 boot. All 35 expected denials matched.
+The inspector refused before inventory. Android returned on slot A
+with matching vbmeta. New offline r4 FIT passed GPT fault, virtual UFS
+and missing-storage tests. No CI run. Physical GPT validation pending.

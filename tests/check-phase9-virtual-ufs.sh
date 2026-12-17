@@ -26,7 +26,7 @@ for disk in a b c d e f; do
     args+=(-drive "file=disks/$disk,format=raw,if=none,id=$disk"
            -device "ufs-lu,drive=$disk,bus=ufs0,lun=$((${#args[@]} / 4))")
 done
-log=$build/virtual-ufs.log
+log=$w/virtual-ufs.log
 timeout -k 5 100 qemu-system-aarch64 -M virt -cpu max -smp 2 -m 1536 -nic none \
     -nographic -no-reboot -kernel "$build/UNREVIEWED-Image" -initrd init.gz \
     -device ufs,id=ufs0 "${args[@]}" -append 'console=ttyAMA0 rdinit=/init panic=-1' >"$log" 2>&1 ||
@@ -34,6 +34,7 @@ timeout -k 5 100 qemu-system-aarch64 -M virt -cpu max -smp 2 -m 1536 -nic none \
 grep -E '^P9|dual-GPT' "$log" || tail -15 "$log"
 grep -q '^P9-VIRTUAL-UFS PASS' "$log"
 grep -q '^P9 PCI REFUSED' "$log"
+grep -q "^lun=a stage=transport index=0" "$log"
 if grep -E 'START_STOP failed|WARNING:|BUG:|I/O error|Kernel panic' "$log"; then
     die "UFS or shutdown failure"
 fi

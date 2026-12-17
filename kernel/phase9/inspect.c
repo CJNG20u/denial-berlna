@@ -45,16 +45,32 @@ static uint32_t crc32(const void *buf, size_t len)
 	return ~c;
 }
 
+/* Only fixed labels and bounded ordinals may reach the diagnostic console. */
+static const char *stage = "unknown";
+static unsigned slot;
+
+static int reject(const char *why, unsigned index)
+{
+	stage = why;
+	slot = index;
+	return 0;
+}
+
 static int header_ok(int fd, struct header *h, uint64_t at, uint64_t other)
 {
 	if (pread(fd, h, 92, at * sector) != 92)
-		return 0;
+		return reject("header-read", at == 1 ? 1 : 2);
+	unsigned copy = at == 1 ? 1 : 2;
 	uint32_t saved = h->crc;
 	h->crc = 0;
-	return !memcmp(h->sig, "EFI PART", 8) && h->revision == 0x10000 &&
-		h->len == 92 && !h->reserved && h->current == at && h->other == other &&
-		h->count && h->count <= maxparts && h->width == sizeof(struct part) &&
-		memcmp(h->disk, (char[16]){0}, 16) && crc32(h, 92) == saved;
+	if (memcmp(h->sig, "EFI PART", 8) || h->revision != 0x10000 ||
+	    h->len != 92 || h->reserved || h->current != at || h->other != other)
+		return reject("header-layout", copy);
+	if (!h->count || h->count > maxparts || h->width != sizeof(struct part))
+		return reject("entry-format", copy);
+	if (!memcmp(h->disk, (char[16]){0}, 16))
+		return reject("disk-guid", copy);
+	return crc32(h, 92) == saved || reject("header-crc", copy);
 }
 
 static int tables(int fd, uint64_t bytes, struct part *parts)
@@ -62,31 +78,37 @@ static int tables(int fd, uint64_t bytes, struct part *parts)
 	struct header a, b;
 	struct part mirror[maxparts];
 	if (bytes < 12 * sector || bytes % sector || bytes > (1ULL << 40))
-		return 0;
+		return reject("capacity", 0);
 	uint64_t end = bytes / sector - 1;
 	if (!header_ok(fd, &a, 1, end) || !header_ok(fd, &b, end, 1))
 		return 0;
 	ssize_t n = a.count * sizeof(*parts);
 	uint64_t blocks = (n + sector - 1) / sector;
 	if (memcmp(a.disk, b.disk, 16) || a.first != b.first || a.last != b.last ||
-	    a.first > a.last || a.count != b.count || a.table_crc != b.table_crc ||
-	    a.start != 2 || b.start != end - blocks || a.first < 2 + blocks ||
-	    a.last >= b.start || pread(fd, parts, n, a.start * sector) != n ||
-	    pread(fd, mirror, n, b.start * sector) != n ||
-	    memcmp(parts, mirror, n) || crc32(parts, n) != a.table_crc)
-		return 0;
+	    a.first > a.last || a.count != b.count || a.table_crc != b.table_crc)
+		return reject("header-pair", 0);
+	if (a.start != 2 || b.start != end - blocks || a.first < 2 + blocks ||
+	    a.last >= b.start)
+		return reject("table-location", 0);
+	if (pread(fd, parts, n, a.start * sector) != n ||
+	    pread(fd, mirror, n, b.start * sector) != n)
+		return reject("table-read", 0);
+	if (memcmp(parts, mirror, n))
+		return reject("table-pair", 0);
+	if (crc32(parts, n) != a.table_crc)
+		return reject("table-crc", 0);
 	for (unsigned i = 0; i < a.count; i++) {
 		struct part *p = parts + i;
 		if (!memcmp(p, &(struct part){0}, sizeof(*p)))
 			continue;
 		if (!memcmp(p->type, (char[16]){0}, 16) || !memcmp(p->guid, (char[16]){0}, 16) ||
 		    !p->name[0] || p->first < a.first || p->last > a.last || p->first > p->last)
-			return 0;
+			return reject("entry", i+1);
 		for (unsigned j = 0; j < i; j++) {
 			struct part *q = parts + j;
 			if (q->first && (!memcmp(p->guid, q->guid, 16) ||
 			    (p->first <= q->last && p->last >= q->first)))
-				return 0;
+				return reject("overlap-or-guid", i+1);
 		}
 	}
 	return 1;
@@ -111,13 +133,13 @@ static int matches(char disk, uint64_t bytes, const struct part *parts)
 		expected++;
 		const struct part *p = &parts[e->index - 1];
 		if (!p->first || (p->last - p->first + 1) * sector != e->bytes)
-			return 0;
+			return reject("partition-size", e->index);
 		size_t len = strlen(e->name);
 		for (size_t j = 0; j < 36; j++)
 			if (p->name[j] != (j < len ? e->name[j] : 0))
-				return 0;
+				return reject("partition-label", e->index);
 	}
-	return capacity && expected == present;
+	return (capacity && expected == present) || reject("partition-count", 0);
 }
 
 #ifdef FIXTURE
@@ -126,8 +148,10 @@ int main(int argc, char **argv)
 	struct part parts[maxparts] = {0};
 	struct stat st;
 	int fd = argc == 2 ? open(argv[1], O_RDONLY | O_NOFOLLOW) : -1;
-	return !(fd >= 0 && !fstat(fd, &st) && S_ISREG(st.st_mode) &&
-		 tables(fd, st.st_size, parts) && matches('e', st.st_size, parts));
+	int ok = fd >= 0 && !fstat(fd, &st) && S_ISREG(st.st_mode) &&
+		 tables(fd, st.st_size, parts) && matches('e', st.st_size, parts);
+	if (!ok) puts(stage);
+	return !ok;
 }
 #else
 static int sysvalue(char letter, int number, const char *field, uint64_t value)
@@ -147,38 +171,61 @@ static int inspect(char letter, unsigned *seen, uint64_t *offset)
 {
 	char node[] = "/dev/sda", sys[] = "/sys/class/block/sda", path[PATH_MAX];
 	node[sizeof(node)-2] = sys[sizeof(sys)-2] = letter;
-	if (!realpath(sys, path) || !strstr(path, "/1d84000.ufshc/"))
-		return 0;
+	if (!realpath(sys, path))
+		return reject("sysfs-path", 0);
+	if (!strstr(path, "/1d84000.ufshc/"))
+		return reject("transport", 0);
 	int fd = open(node, O_RDONLY | O_NOFOLLOW | O_CLOEXEC), ro, block;
 	uint64_t bytes;
 	struct stat st;
 	struct part parts[maxparts] = {0};
-	if (fd < 0 || fstat(fd, &st) || !S_ISBLK(st.st_mode) ||
-	    ioctl(fd, BLKROGET, &ro) || ro != 1 || ioctl(fd, BLKSSZGET, &block) ||
-	    block != sector || ioctl(fd, BLKGETSIZE64, &bytes) || !tables(fd, bytes, parts))
+	if (fd < 0 || fstat(fd, &st) || !S_ISBLK(st.st_mode))
+		return reject("block-node", 0);
+	if (ioctl(fd, BLKROGET, &ro) || ro != 1)
+		return reject("read-only", 0);
+	if (ioctl(fd, BLKSSZGET, &block) || block != sector)
+		return reject("logical-sector", 0);
+	if (ioctl(fd, BLKGETSIZE64, &bytes))
+		return reject("disk-size", 0);
+	if (!tables(fd, bytes, parts))
 		return 0;
 	close(fd);
+	/* Compare only like-sized references. Preserve each mismatch when
+	 * two LUNs have equal capacity but different partition maps. */
+	char reasons[192] = {0};
 	for (char d = 'a'; d <= 'f'; d++) {
-		if (!matches(d, bytes, parts))
+		int candidate = 0;
+		for (size_t j = 0; j < sizeof(reference)/sizeof(*reference); j++)
+			if (reference[j].disk == d && !reference[j].index && reference[j].bytes == bytes)
+				candidate = 1;
+		if (!candidate)
 			continue;
+		if (!matches(d, bytes, parts)) {
+			size_t n = strlen(reasons);
+			snprintf(reasons+n, sizeof(reasons)-n, " %c=%s-%u", d, stage, slot);
+			continue;
+		}
 		unsigned bit = 1U << (d - 'a');
 		if (*seen & bit)
-			return 0;
+			return reject("duplicate-lun", 0);
 		*seen |= bit;
 		for (int i = 0; i < maxparts; i++) {
 			const struct part *p = &parts[i];
 			if (!p->first)
 				continue;
-			if (!sysvalue(letter, i+1, "ro", 1) ||
-			    !sysvalue(letter, i+1, "start", p->first * 8) ||
-			    !sysvalue(letter, i+1, "size", (p->last - p->first + 1) * 8))
-				return 0;
+			if (!sysvalue(letter, i+1, "ro", 1))
+				return reject("partition-ro", i+1);
+			if (!sysvalue(letter, i+1, "start", p->first * 8))
+				return reject("partition-start", i+1);
+			if (!sysvalue(letter, i+1, "size", (p->last - p->first + 1) * 8))
+				return reject("sysfs-size", i+1);
 		}
 		if (d == 'e')
 			*offset = parts[26].first * sector;
 		return 1;
 	}
-	return 0;
+	printf("reference%s ", reasons);
+	return reject("no-match", 0);
 }
 
 int main(void)
@@ -186,10 +233,14 @@ int main(void)
 	unsigned seen = 0;
 	uint64_t offset = 0;
 	for (char d = 'a'; d <= 'f'; d++)
-		if (!inspect(d, &seen, &offset))
+		if (!inspect(d, &seen, &offset)) {
+			printf("lun=%c stage=%s index=%u\n", d, stage, slot);
 			return 1;
-	if (seen != 63 || !offset || !access("/sys/class/block/sdg", F_OK))
+		}
+	if (seen != 63 || !offset || !access("/sys/class/block/sdg", F_OK)) {
+		puts("stage=lun-set");
 		return 1;
+	}
 	printf("6 LUNs 77 partitions RO dual-GPT match userdata_offset=%llu\n",
 	       (unsigned long long)offset);
 	return 0;

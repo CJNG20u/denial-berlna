@@ -54,19 +54,20 @@ def fixture(path, fault, disk="e"):
         struct.pack_into("<II", mbr, 454, 1, end)
         mbr[510:] = b"\x55\xaa"
         f.write(mbr)
+        table_crc = zlib.crc32(table)
         for at, other, start in ((1, end, 2), (end, 1, end-4)):
             if at == end and fault == "mirror":
                 table[0] ^= 1
             header = bytearray(struct.pack("<8sIIIIQQQQ16sQIII", b"EFI PART", 65536,
                                92, 0, 0, at, other, 6, end-5, b"test", start,
-                               129 if fault == "count" else 128, 128, zlib.crc32(table)))
+                               129 if fault == "count" else 128, 128, table_crc))
             struct.pack_into("<I", header, 16, zlib.crc32(header))
             if fault == "header" and at == end:
                 header[0] ^= 1
             f.seek(4096 * at)
             f.write(header)
             f.seek(4096 * start)
-            if fault == "crc":
+            if fault == "crc" and at == 1:
                 table[0] ^= 1
             f.write(table)
 
@@ -83,8 +84,13 @@ with tempfile.TemporaryDirectory() as tmp:
     for fault in ("", "header", "mirror", "label", "overlap", "size", "bounds",
                   "missing", "guid", "count", "crc"):
         fixture(work/"disk", fault)
-        rc = subprocess.run([work/"inspect", work/"disk"]).returncode
-        if rc != int(bool(fault)):
+        result = subprocess.run([work/"inspect", work/"disk"], capture_output=True, text=True)
+        expected = {"": "", "header": "header-layout", "mirror": "table-pair",
+                    "label": "partition-label", "overlap": "overlap-or-guid",
+                    "size": "partition-size", "bounds": "entry", "missing": "partition-size",
+                    "guid": "overlap-or-guid", "count": "entry-format", "crc": "table-crc"}
+        rc = result.returncode
+        if rc != int(bool(fault)) or result.stdout.strip() != expected[fault]:
             sys.exit(f"unexpected parser result {fault=} {rc=}")
     print("PASS GPT fixture and 10 refusals")
     if len(sys.argv) == 4 and sys.argv[3] == "--qemu-fixtures":
