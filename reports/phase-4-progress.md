@@ -1624,3 +1624,34 @@ The staged privacy scan passed. The full-tree scanner rejected the
 unchanged 1,676,347-byte Phase 7 home screenshot under its 1 MiB rule
 (identical at 9958ff8). No remote CI result claimed. The push uses
 `[skip ci]` to avoid rebuilding unchanged components.
+
+### Boot #24 · conditional approval and Android preflight
+
+**Verified** at e4a490c, confirmed on origin/main. The owner approved
+one conditional r6 RAM inventory under the reviewed #24 scope. On
+2026-12-17 at 16:00 UTC the approved read-only Android preflight matched
+the private device baseline, build, HAB, unlocked/orange state, slot A
+and vbmeta. Battery healthy and full at 26.0 °C, charger 30.075 °C,
+XO 29.489 °C. Fresh wrapper and manifest checks and staged PTY rehearsal
+passed. The phone remained in Android pending owner entry into the
+bootloader and cable confirmation. Temporary host listeners were stopped.
+No boot attempted, no attempt consumed, no new inventory. Recheck
+freshness and rearm private capture before proceeding. No persistent
+operation authorized.
+
+### Boot #24 · accepted, approval spent
+
+**Verified** at e4a490c. The owner entered fastboot and directed proceeding.
+Private capture was rearmed and the single exact r6 operation completed.
+[Live and replay evidence, recovery and physical placement](phase-9-boot24.md).
+Six LUNs, 77 partitions, 35 denials, four thermal samples, return requested
+40 ms after the marker. Android completed on slot A with unchanged build
+and vbmeta, healthy battery at 100% and 27 °C. No retry or persistent
+operation. Raw evidence archived privately with verified checksums.
+
+**Verified host delta** — the new offline comparator matched the Motorola
+17-12 template's userdata start, index and LUN, all 77 labels and 76
+fixed sizes. The template cannot supply the installed GUID or capacity.
+Target mutation tests, layout regressions and the offline escape kit
+passed locally. No remote CI run for this delta. Physical writes, writable
+rescue and standalone cold boot remain unverified and unauthorized.

@@ -257,3 +257,13 @@ handoff window; return target by 55 seconds after handoff; 60-second operator
 deadline; immediate return on refusal, inventory, anomaly, or incomplete
 evidence; complete late-capture replay before accepting results. The detailed
 values are in the operation record.
+
+### Boot #24 outcome
+
+**Verified** — the [single approved r6 inventory](../reports/phase-9-boot24.md)
+passed live monitoring, replay and Android return checks. This supersedes
+the earlier inaccessible physical mapping status for discovery. The private
+sysfs mapping and Software Fix template agree on placement. The template
+does not authenticate the installed PARTUUID. No physical write target
+has been qualified for use. Approval is spent and full recovery remains
+NO-GO under [§7](recovery-plan.md#7-recovery-readiness-checklist-for-full-recovery-and-modifying-operations).
