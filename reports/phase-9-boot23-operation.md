@@ -107,11 +107,11 @@ console is present, it sends no reboot request and the owner uses the physical
 Power key. No retry, peripheral troubleshooting, root, pstore, or ADB reboot.
 
 After return, replay the full capture before accepting inventory. Require
-`sys.boot_completed=1`, expected XT2141-2/berlna identity and installed
-build, slot `_a`, unchanged vbmeta digest and size against the private
-baseline, and a healthy battery with level above 60% and temperature below
-40 °C. If any check fails or cannot be verified, reject the inventory and
-stop. Raw logs remain outside Git.
+`sys.boot_completed=1`, XT2141-2/berlna identity, build
+`T1RM33.1-110-17-8-2`, slot `_a`, unchanged vbmeta digest and size against
+the private baseline, and battery health `good`, level above 60%, and
+temperature below 40 °C. If any check fails or cannot be verified, reject
+the inventory and stop. Raw logs remain outside Git.
 
 If r6 reports inventory, that is still not authorization to write userdata:
 physical LUN identity, complete inventory, and userdata offset must be
