@@ -1698,3 +1698,12 @@ temporary v3 OS fields differ. Physical ABL acceptance remains unknown.
 findings and cleared requesting owner consent for the read-only capture
 alone. [Scope and evidence](standalone-recovery-capture.md). No device
 access, destructive authorization or CI run.
+
+## R1 physical recovery capture
+
+**Verified at 570836c** — one owner-approved read-only R1 completed,
+23 of 23 images verified, 16732524544 bytes. No retry, boot or partition
+write. Approval spent. The host verifier in this delta confirmed the four
+active super AVB trees after correcting the lpunpack option and temporary
+space issue. Offline negative tests passed. [Evidence](standalone-recovery-capture.md).
+No remote CI result. Full recovery and permanent installation remain blocked.

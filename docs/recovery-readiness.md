@@ -121,7 +121,7 @@ Phase 9 later adds evidence for the former in §9.
 | Question | Evidence | Status |
 |---|---|---|
 | Can a RAM-only trial return to the installed Android? | Phase 4/5 history is listed below. Phase 9 adds four physical returns: #18 returned after owner power-key recovery from U-Boot fatal 56; #19's monitor requested return after an unrecognized storage event (no inventory or refusal marker); #20 returned after `P9-REFUSED`; #21 after `table-location` refusal. The reports record slot A and unchanged vbmeta on #18–21; #19–21 reached Linux/UFS, while #21 validated both headers on the first physical disk but stopped before entry arrays. See [#18](../reports/phase-9-boot18.md), [#19](../reports/phase-9-boot19.md), [#20](../reports/phase-9-boot20.md), and [#21](../reports/phase-9-boot21.md). | **Return demonstrated, not guaranteed.** This evidence supports a separate bounded-trial assessment; it does not prove zero UFS/controller side effects or ensure #22 will return. |
-| Can a damaged Android installation be restored to its current state? | Backup: both slots of the 19-partition boot chain, including the Magisk-patched `boot_a` that is running now. With the bootloader unlocked (`orange`), that image restores the current boot exactly. The missing stock 17-8-2 `boot` matters only to remove Magisk or relock. **Missing:** the installed 17-8-2 `super` (system/vendor), device-unique partitions (persist, modem state, calibration; excluded by design), userdata, and any trusted blankflash. The official 17-12 package restores a working Android but raises rollback 34 → 37, with no way back to 17-8-2. | **NO-GO** (unchanged). The Phase 9 RAM-only returns do not exercise full restoration. |
+| Can a damaged Android installation be restored to its current state? | The Phase 3.6 archive and [R1](../reports/standalone-recovery-capture.md) contain 61 partition images including patched boot_a, super, active radio firmware and device-specific data. No user file backup or tested restore. Exact stock boot and a trusted recovery path after ABL loss remain missing. | **NO-GO** |
 
 **Legitimate exact-firmware sources, re-checked.** A web search on
 2026-12-15 found no Motorola- or Lenovo-hosted download of `T1RM33.1-110-17-8-2`.
@@ -164,14 +164,8 @@ It does not change the full-restore verdict.
   `.mbn`, firehose or single-image file. Its `super` is 17-12 (the
   `phase5e-super` extraction), not the installed 17-8-2. The third-party
   17-8 package is a different build (17-8, not 17-8-2) and stays untrusted.
-- Device-unique partitions (persist, modem state, calibration) exist only on
-  the phone. Reading them is a device operation that needs root and `dd`
-  against `/dev/block`, which AGENTS.md §1 reserves for a separate written
-  owner approval. No host material can close this gap.
-
-So the full-restore gaps are unchanged and cannot be closed from the host:
-the 17-8-2 `super`, the device-unique partitions and a trusted blankflash.
-None of them is on the RAM-only return path, which writes nothing.
+- R1 supersedes the earlier gaps for installed super and device-specific
+  partitions. A trusted recovery path after loss of ABL remains missing.
 
 ## 9. Phase 9 RAM-only discovery gate (boot #23)
 
@@ -245,8 +239,7 @@ UFS probe. Device initialization and controller behavior may change internal
 state; asynchronous filtering may miss events. Boot #23's marker reports a
 userdata offset, but the raw entry arrays were not retained, and physical LUN
 identity/write-target mapping remains **Inaccessible**. Full restore remains
-**NO-GO** because the exact installed-build boot, current `super`,
-device-unique data, and trusted blankflash/recovery path are missing.
+**NO-GO** because the exact stock boot and trusted emergency recovery after ABL loss remain missing.
 
 The boot #20 limits remain in force without relaxation for any future
 reviewed operation: one attempt; private capture and packaged
