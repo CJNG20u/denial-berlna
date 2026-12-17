@@ -1,0 +1,93 @@
+#!/bin/sh
+# Dedicated RAM-boot physical installer / emergency store repair bootstrap.
+# No shell, no persistence outside the bounded UFS installer session.
+export PATH=/bin:/sbin:/usr/bin:/usr/sbin
+stop() {
+    echo "DENIAL STOP $*" >/dev/console
+    echo "P10 STOP $*" >/dev/ttyGS0 2>/dev/null
+    poweroff -f
+    while :; do sleep 1; done
+}
+marker() {
+    echo "BERLNA-DIAG: $*" >>/run/markers
+    echo "BERLNA-DIAG: $*" >/dev/kmsg
+    [ -e /run/usb-ready ] && echo "P10 $*" >/dev/ttyGS0
+}
+mount -t devtmpfs devtmpfs /dev || stop dev
+mount -t proc proc /proc && mount -t sysfs sysfs /sys || stop sys
+mkdir -p /run /tmp /dev/pts
+mount -t tmpfs -o mode=0755,size=32m tmpfs /run &&
+    mount -t tmpfs -o mode=1777,size=16m tmpfs /tmp &&
+    mount -t devpts devpts /dev/pts && mount -t debugfs -o mode=0700 debugfs /sys/kernel/debug ||
+    stop early
+grep -qw berlna.installer=1 /proc/cmdline || stop mode
+grep -q 'berlna.physical_gate=' /proc/cmdline || stop gate
+tries=0
+until [ -c /dev/berlna_physical ]; do
+    tries=$((tries + 1)); [ "$tries" -lt 10 ] || stop physical-gate
+    sleep 1
+done
+tries=0
+until [ -b /dev/sdf ]; do
+    tries=$((tries + 1)); [ "$tries" -lt 30 ] || stop ufs
+    sleep 1
+done
+timeout -s KILL 10 /usr/bin/inspect-ufs >/run/target || stop binding
+grep -q '^P10 BINDING six LUNs GPT and userdata UUID verified$' /run/target || stop binding-line
+node=
+tries=0
+while :; do
+    node=
+    for sys in /sys/class/block/sd?27; do
+        [ -e "$sys" ] || continue
+        case "$(readlink -f "$sys")" in
+            /sys/devices/platform/soc@0/1d84000.ufshc/*/target*:0:0/*:0:0:4/block/sd?/sd?27)
+                [ -z "$node" ] || stop duplicate
+                [ -b "/dev/${sys##*/}" ] && node=/dev/${sys##*/} ;;
+            *) stop transport ;;
+        esac
+    done
+    [ -n "$node" ] && break
+    tries=$((tries + 1)); [ "$tries" -lt 20 ] || stop partition
+    sleep 1
+done
+G=/sys/kernel/config/usb_gadget/berlna
+mount -t configfs configfs /sys/kernel/config && mkdir -p "$G" &&
+    echo 0x1d6b >"$G/idVendor" && echo 0x0104 >"$G/idProduct" &&
+    mkdir -p "$G/configs/c.1" "$G/functions/acm.usb0" "$G/functions/ncm.usb0" &&
+    ln -s "$G/functions/acm.usb0" "$G/configs/c.1/" &&
+    ln -s "$G/functions/ncm.usb0" "$G/configs/c.1/" || stop gadget
+set -- /sys/class/udc/*
+[ "$#" = 1 ] && [ -d "$1" ] && echo "${1##*/}" >"$G/UDC" || stop controller
+ifname=$(cat "$G/functions/ncm.usb0/ifname") &&
+    ip link set "$ifname" up && ip addr add 172.16.42.1/24 dev "$ifname" || stop link
+timeout -s KILL 20 sh -c 'until [ "$(cat /sys/class/udc/*/state)" = configured ]; do sleep 1; done' ||
+    stop host
+touch /run/usb-ready
+timeout -s KILL 5 sh -c 'cat /run/markers >/dev/ttyGS0' || stop monitor
+(sleep 4500; stop deadline) &
+/usr/bin/thermal-witness >/dev/ttyGS0 2>&1 &
+w=$!
+sleep 1
+kill -0 "$w" 2>/dev/null || stop witness
+marker "INSTALL READY bounded-userdata"
+/usr/bin/install "$node" 172.16.42.2 8080 >/dev/ttyGS0 2>&1 &
+ipid=$!
+while kill -0 "$ipid" 2>/dev/null; do
+    if ! kill -0 "$w" 2>/dev/null; then
+        kill "$ipid" 2>/dev/null
+        wait "$ipid" 2>/dev/null
+        stop thermal
+    fi
+    sleep 1
+done
+wait "$ipid"
+status=$?
+kill "$w" 2>/dev/null
+wait "$w" 2>/dev/null
+echo "P10 INSTALL STATUS $status" >/dev/ttyGS0
+sync
+[ "$status" = 0 ] || stop install-"$status"
+marker "INSTALL COMPLETE readback=verified"
+poweroff -f
+while :; do sleep 1; done

@@ -5,6 +5,8 @@
 #include "install-core.h"
 #include "sha256.h"
 #include "install-pins.h"
+#include "physical-abi.h"
+#include "physical-gate.h"
 #include <arpa/inet.h>
 #include <errno.h>
 #include <fcntl.h>
@@ -32,6 +34,7 @@ struct conn {
 
 struct target {
 	int fd;
+	uint64_t diskseq;
 	int last_phase;
 	uint64_t last_report;
 	uint64_t last_ms;
@@ -270,36 +273,77 @@ static int open_target(const char *device, struct target *t)
 		t->fd = -1;
 		return -1;
 	}
+	t->diskseq = diskseq;
 	return 0;
+}
+
+static void arm_token(char token[BERLNA_PHYSICAL_GATE_LEN])
+{
+	memcpy(token, BERLNA_PHYSICAL_GATE_TOKEN, BERLNA_PHYSICAL_GATE_LEN);
+}
+
+static int arm_physical(struct target *t, int *misc_fd)
+{
+	int fd = open("/dev/berlna_physical", O_RDWR | O_CLOEXEC);
+	if (fd < 0)
+		return -1;
+	struct berlna_physical_arm arm = {
+		.version = BERLNA_PHYSICAL_ABI_VERSION,
+		.target_fd = t->fd,
+		.diskseq = t->diskseq,
+		.first_lba = BERLNA_PHYSICAL_FIRST_LBA,
+		.last_lba = BERLNA_PHYSICAL_LAST_LBA,
+		.max_requests = BERLNA_PHYSICAL_LAST_LBA - BERLNA_PHYSICAL_FIRST_LBA,
+		.deadline_ms = BERLNA_PHYSICAL_MAX_SESSION_MS,
+	};
+	arm_token(arm.gate_token);
+	if (ioctl(fd, BERLNA_PHYSICAL_IOC_ARM, &arm)) {
+		close(fd);
+		return -1;
+	}
+	*misc_fd = fd;
+	return 0;
+}
+
+static void disarm_physical(int fd)
+{
+	if (fd >= 0) {
+		ioctl(fd, BERLNA_PHYSICAL_IOC_DISARM, 0);
+		close(fd);
+	}
 }
 
 int main(int argc, char **argv)
 {
+	int misc_fd = -1, rc = 7;
+	uint8_t *table = NULL;
+	struct conn stream = { .fd = -1 };
+	struct target target = { .fd = -1, .last_phase = 0 };
+
 	if (argc != 4) {
 		fprintf(stderr, "usage: install DEVICE HOST PORT\n");
 		return 2;
 	}
-	struct target target = { .fd = -1, .last_phase = 0 };
 	if (open_target(argv[1], &target)) {
 		fprintf(stderr, "P10 INSTALL refused binding\n");
 		return 3;
 	}
-	uint8_t *table = malloc(TABLE_BYTES);
+	table = malloc(TABLE_BYTES);
 	if (!table) {
 		fprintf(stderr, "P10 INSTALL refused memory\n");
-		close(target.fd);
-		return 4;
+		goto out;
 	}
 	if (http_download(argv[2], argv[3], "/table", table, TABLE_BYTES)) {
 		fprintf(stderr, "P10 INSTALL refused table-transfer\n");
-		close(target.fd); free(table);
-		return 5;
+		goto out;
 	}
-	struct conn stream = { .fd = -1 };
+	if (arm_physical(&target, &misc_fd)) {
+		fprintf(stderr, "P10 INSTALL refused arm-or-thermal\n");
+		goto out;
+	}
 	if (http_open(argv[2], argv[3], "/stream", &stream, -1)) {
 		fprintf(stderr, "P10 INSTALL refused stream-open\n");
-		close(target.fd); free(table);
-		return 6;
+		goto out;
 	}
 	struct install_pins pins = {
 		.size = BERLNA_INSTALL_SIZE,
@@ -313,19 +357,23 @@ int main(int argc, char **argv)
 		.target_read = target_read, .target_flush = target_flush,
 		.progress = progress,
 	};
-	int rc = install_run(&pins, &target, &ops, table, TABLE_BYTES, 1);
-	conn_close(&stream);
+	rc = install_run(&pins, &target, &ops, table, TABLE_BYTES, 1);
 	if (rc) {
 		fprintf(stderr, "P10 INSTALL refused failed\n");
+		rc = 7;
 	} else {
 		printf("P10 INSTALL verified bytes=%llu frames=%llu\n",
 		       (unsigned long long)BERLNA_INSTALL_SIZE,
 		       (unsigned long long)((BERLNA_INSTALL_SIZE +
 					    BERLNA_INSTALL_CHUNK - 1) / BERLNA_INSTALL_CHUNK));
 		fflush(stdout);
+		rc = 0;
 	}
+out:
+	conn_close(&stream);
+	disarm_physical(misc_fd);
 	free(table);
-	if (close(target.fd))
-		rc = -1;
-	return rc ? 7 : 0;
+	if (target.fd >= 0 && close(target.fd))
+		rc = 7;
+	return rc;
 }

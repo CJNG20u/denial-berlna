@@ -1966,3 +1966,44 @@ The existing `standalone-fit --escape` image still has UFS disabled in
 the r6 kernel config and payload DTB and contains no installer, so it
 cannot support persistent repair through this mechanism; it remains the
 non-persistent RAM emergency path. No device access or write occurred.
+
+**Approval-gated interface, thermal witness and RAM installer image** —
+Added `physical-abi.h` and `thermal-witness.c`: the misc device
+`/dev/berlna_physical` is registered only when the exact compiled
+64-hex gate token is present as `berlna.physical_gate=` on the kernel
+command line; arming requires the same token, an exclusively opened
+verified userdata handle and fresh kernel-validated eight-zone thermal
+heartbeat (3 s staleness, board/battery/GPU/pm7325 limits and rising-GPU
+4-sample latch). Reset/error/refusal closes and latches the session;
+clean disarm/restart supports interruption recovery before completion.
+The physical kernel candidate compiled at `p9-physical.QNybiACE`:
+`UNREVIEWED-Image` `e953d2b4...`, `ufshcd.o` `cfd7d482...`,
+`sd.o` `ff0924b7...`, config unchanged; the gate token file is private
+outside Git. Added `tools/standalone/installer-init` and
+`scripts/host/standalone-installer-image.sh`, which reuse the r6
+inputs/DT/U-Boot/mkbootimg toolchain and the unchanged verified store
+pins to build the dedicated RAM installer/repair image candidate.
+Package `../denial-berlna-out/UNSAFE-standalone-installer` has
+`installer.img` 29,732,864 bytes SHA-256
+`cf0f5771476576fd3faa544768780b1ae176892b608468e0e0054888fc2ad96d`,
+`payload.itb` `5262a6db...`, `kernel.gz` `083dedd1...`, `payload.dtb`
+`6fe2f85c...`, `cmdline` `233e585c...`, `ramdisk.cpio.zst`
+`ba77f5d0...`, `archive.cpio` `7d53528b...`, `contract.log`
+`9c252ff0...` (contract GUARDED; placement runtime guard required as
+before). The image verifies six LUN GPTs/userdata UUID, starts the
+thermal witness, arms the bounded userdata session, streams the
+authenticated sparse-store table/stream, writes only userdata, flushes,
+readback-verifies every frame and powers off; no approval or operation
+exists yet. Built ARM64 installer `fea35e65...` and witness
+`88669df9...`. Tests passed with UBSan: `install-window`, `install-core`,
+`install-end-to-end` (interrupted stream restart, bounded writes,
+readback, protected-range preservation) and host server actual table/wire
+pins. Duration model (Assumption, no physical write measured): 237.37 GB
+logical write at 100–400 MB/s = 9.9–39.6 min; readback at 200–400 MB/s =
+9.9–19.8 min; 2.284 GB wire transfer ~46–114 s; kernel session max
+3600 s, init wall-clock 4500 s. No physical activation, boot or write.
+
+**Exact physical qualification request** — prepared
+[`standalone-installer-operation.md`](standalone-installer-operation.md)
+for independent review and owner approval; §7 recovery readiness items
+remain to be explicitly satisfied/recorded before any physical write.

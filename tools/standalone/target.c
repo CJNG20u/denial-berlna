@@ -136,6 +136,13 @@ int main(void)
 		return 1;
 	execl("/bin/busybox", "busybox", "sha256sum", (char *)NULL);
 	return 1;
+#elif defined(INSTALL_BIND)
+	/* Installer binding: both target GPT identities and all six LUNs must
+	 * match before the installer may open the exclusive userdata device. */
+	close(boot);
+	close(data);
+	puts("P10 BINDING six LUNs GPT and userdata UUID verified");
+	return 0;
 #else
 	// Keep the validated descriptor alive until mount resolves its dev_t.
 	char source[64];

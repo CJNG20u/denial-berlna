@@ -3,7 +3,7 @@
 @@ -34,0 +35 @@
 +#include "physical-window.h"
 @@ -749,0 +751 @@
-+	berlna_physical_revoke();
++	berlna_physical_fault();
 @@ -3100,0 +3103,10 @@
 +static_assert(IS_ENABLED(CONFIG_SCSI_UFSHCD) &&
 +              IS_ENABLED(CONFIG_SCSI_UFSHCD_PLATFORM) &&
@@ -20,11 +20,11 @@
 +	if (!berlna_physical_command(hba, cmd) &&
 +	    !berlna_discovery_cdb(cmd->cmnd[0], cmd->cmnd[1], cmd->cmd_len,
 @@ -7064,0 +7078 @@
-+	berlna_physical_revoke();
++	berlna_physical_fault();
 @@ -8287,0 +8302 @@
-+	berlna_physical_revoke();
++	berlna_physical_fault();
 @@ -8393,0 +8409 @@
-+	berlna_physical_revoke();
++	berlna_physical_fault();
 @@ -10762,0 +10779,2 @@
 +	if (!hba->shutting_down)
 +		berlna_physical_revoke();

@@ -4,6 +4,9 @@
 source "$(dirname "$0")/../lib.sh"
 assert_no_device_ops
 umask 077
+gate=$(realpath -e "${1:?private 64-hex approval gate token file}")
+[[ -f $gate && ! -L $gate && $(stat -c %s "$gate") == 64 ]]
+[[ $(tr -d '0-9a-f' <"$gate" | wc -c) == 0 ]]
 base=("$OUT_DIR"/p9-discovery.*)
 [[ ${#base[@]} == 1 ]]
 (cd "$base" && sha256sum -c --quiet SHA256SUMS)
@@ -26,26 +29,33 @@ for path in [*Path('obj').rglob('*.cmd'), Path('obj/Makefile')]:
         os.utime(path, ns=(st.st_atime_ns, st.st_mtime_ns))
 PY
 core=src/drivers/ufs/core
-cp "$REPO_ROOT"/tools/standalone/{write-window.h,ufs-bound.h,install-window.h} "$core/"
+cp "$REPO_ROOT"/tools/standalone/{write-window.h,ufs-bound.h,install-window.h,physical-abi.h} "$core/"
 cp "$REPO_ROOT/kernel/phase9/physical-window.h" "$core/"
 patch -s --batch --fuzz=0 -d src -p1 <"$REPO_ROOT/kernel/phase9/physical-confinement.patch"
 grep -q 'berlna_physical_command(hba, cmd)' "$core/ufshcd.c"
-grep -q 'berlna_physical_revoke();' "$core/ufshcd.c"
+grep -q 'berlna_physical_fault();' "$core/ufshcd.c"
 if grep -vE '^[[:space:]]*(/\*|\*|//)' "$REPO_ROOT/kernel/phase9/physical-window.h" |
-        grep -Eq 'module_param|sysfs|debugfs|command.line|EXPORT_SYMBOL'; then
-    die "physical activation interface present"
+        grep -Eq 'module_param|sysfs|debugfs|EXPORT_SYMBOL'; then
+    die "ungated physical activation interface present"
 fi
-grep -q 'max_requests = INSTALL_LAST_LBA - INSTALL_FIRST_LBA' "$REPO_ROOT/kernel/phase9/physical-window.h"
-python3 -I -B - "$REPO_ROOT" "$OUT_DIR" "$core" <<'GEN'
+grep -q '__setup("berlna.physical_gate="' "$REPO_ROOT/kernel/phase9/physical-window.h"
+grep -q 'misc_register(&berlna_physical_device)' "$REPO_ROOT/kernel/phase9/physical-window.h"
+grep -q 'BERLNA_PHYSICAL_IOC_ARM' "$REPO_ROOT/kernel/phase9/physical-window.h"
+python3 -I -B - "$REPO_ROOT" "$OUT_DIR" "$core" "$gate" <<'GEN'
 import sys
 from pathlib import Path
-repo, out, core = map(Path, sys.argv[1:])
+repo, out, core, gate = map(Path, sys.argv[1:])
 sys.path.insert(0, str(repo / 'scripts/host'))
 import phase9_target as t
 guid = t.observation(t.pinned(out / 'milestone-boot24/acm.log', t.CAPTURE))
 (core / 'target.h').write_text(
     'static const unsigned char expected_uuid[16] = {' +
     ','.join(map(str, guid)) + '};\n')
+token = gate.read_text()
+assert len(token) == 64 and all(c in '0123456789abcdef' for c in token)
+(core / 'physical-gate.h').write_text(
+    '#define BERLNA_PHYSICAL_GATE_TOKEN "' + token + '"\n')
+print('gate_token_sha256', __import__('hashlib').sha256(token.encode()).hexdigest())
 GEN
 export ARCH=arm64 LLVM=1 KBUILD_BUILD_USER=berlna KBUILD_BUILD_HOST=offline
 export KBUILD_BUILD_TIMESTAMP='2026-12-17 00:00:00 UTC'
@@ -55,8 +65,11 @@ grep -E 'CC .*ufshcd\.o|CC .*sd\.o|Image$' build.log
 cmp "$base/obj/.config" obj/.config
 nm obj/drivers/ufs/core/ufshcd.o >window.syms
 grep -q 'berlna_physical_window' window.syms
-grep -q 'berlna_physical_revoke' window.syms
+grep -q 'berlna_physical_fault' window.syms
+grep -q 'berlna_physical_ioctl' window.syms
+nm -u obj/drivers/ufs/core/ufshcd.o >window.undef
+grep -q 'misc_register' window.undef
 cp obj/arch/arm64/boot/Image UNREVIEWED-Image
 sha256sum UNREVIEWED-Image obj/drivers/ufs/core/ufshcd.o obj/drivers/scsi/sd.o obj/.config >SHA256SUMS
 cat SHA256SUMS
-echo "PASS unactivated physical multi-request confinement candidate compiled. No boot or device payload."
+echo "PASS approval-gated physical installer kernel candidate compiled. No boot or device payload."
