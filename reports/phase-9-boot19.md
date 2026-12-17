@@ -54,3 +54,34 @@ with the bounded classifier on complete lines and require finish before
 accepting inventory. Stop on any additional error or incomplete group.
 Retain every other r3 abort limit and require fresh owner authorization.
 No boot #20 or persistent writes authorized.
+
+## Independent disposition for boot #20
+
+**Verified** — one independent read-only review of
+`fe01f840476aadcd0f84b934ac570489f47a4800` gave GO for one temporary
+diagnostic on the identical r3 image subject to fresh owner approval.
+The reviewer traced the denials to the pre-submission filter and
+confirmed that the WriteBooster caller only updates enabled state on
+success. The private monitor feeds complete lines, requires all 35
+denials before the full inventory marker and stops on differences.
+Offline integration replay with transmission disabled passed synthetic
+inventory, altered opcode, absent records, refusal, additional error,
+collector gap and high temperature cases.
+
+**Verified** — the existing owner signature, eleven pins, package
+manifest, v3 image bytes and boot #17 header and U-Boot comparison
+passed again. No rebuild or repack. Private host files in p9-monitor-20
+must match these SHA-256 values before use from the repository root
+with Python assertions enabled.
+
+| Input | SHA-256 |
+|---|---|
+| Monitor | `e1a514721e57f7f7bf883b5252efb9d55def0b1857f718242a1725afd21af871` |
+| Repository classifier | `e0287a845fb0ad0ec304465da31d511c412a3125e34bad3e99606802cfa51708` |
+| RAM image | `ef1ef2192e177a7f4f5d11d06e14019616ee53368dc19f1a7e12c1d3200a73fe` |
+
+**Limits** — retain [r3 trial limits](phase-9-boot18.md) and exclusive
+host control. Return immediately on result, refusal or abort. Check the
+retained capture for late errors before accepting inventory. Filtering
+and asynchronous delivery leave kernel event coverage incomplete.
+Physical UFS validation and independent boot remain pending.
