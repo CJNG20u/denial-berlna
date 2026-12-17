@@ -232,7 +232,9 @@ if ((glink)); then
 	dtbs="$dtbs display-touch-thermal-glink"
 	if ((gpu)); then
 		dts "$d/display-touch-thermal-glink-gpu.dts" display-touch-thermal-glink-gpu
-		python3 -I -B scripts/host/phase8-gpu-dtb.py "$work/display-touch-thermal-glink.dtb" \
+		# r2: literal comparison of the symbolic sources, each proven to compile to its DTB.
+		python3 -I -B scripts/host/phase8-gpu-dtb.py "$work/display-touch-thermal-glink.pp" \
+			"$work/display-touch-thermal-glink.dtb" "$work/display-touch-thermal-glink-gpu.pp" \
 			"$work/display-touch-thermal-glink-gpu.dtb" | tee "$logs/dtb-gpu.check" || die "the G2 DTB delta"
 		dtbs="$dtbs display-touch-thermal-glink-gpu"
 	fi

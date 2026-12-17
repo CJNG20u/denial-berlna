@@ -1,6 +1,6 @@
 --- g1-admission
 +++ g1-admission
-@@ -16,6 +16,13 @@
+@@ -16,6 +16,14 @@
  # qcom-battmgr-bat is the ADSP fuel gauge's battery temperature (m degC,
  # power_supply thermal zone). It reads ERR until the charger service answers;
  # after its first valid reading it must stay valid.
@@ -9,12 +9,13 @@
 +# GPU zones (gpuss0/gpuss1, SoC die sensors near the Adreno, m degC; kodiak
 +# trips 95 C passive and 110 C critical unchanged). Each THERM row and the
 +# live zones then hold exactly 8 zones; both GPU zones must read 10000 to
-+# GPU_LIMIT (default 80000, the running limit; entry admission passes 55000).
++# GPU_LIMIT (default 79999: like the session guard, 80 C and above stop;
++# entry admission passes 55000).
 +# Any other TSENS zone still refuses admission.
  
  g1_valid_gpio2='type=10 subtype=11 mode=00 pull=04 enable=00'
  
-@@ -42,18 +49,18 @@
+@@ -42,18 +50,18 @@
  	}' /run/kwatch
  }
  
@@ -24,7 +25,7 @@
  	since=$(g1_chgskin_since) || return 1
  	read -r now rest </proc/uptime || return 1
 -	awk -v now="$now" -v limit="${1:-40960}" -v blimit="${2:-40000}" -v since="$since" '
-+	awk -v now="$now" -v limit="${1:-40960}" -v blimit="${2:-40000}" -v glimit="${3:-80000}" -v since="$since" '
++	awk -v now="$now" -v limit="${1:-40960}" -v blimit="${2:-40000}" -v glimit="${3:-79999}" -v since="$since" '
  	function board(v) { return v ~ /^[1-9][0-9][0-9][0-9][0-9]$/ && v + 0 >= 10240 && v + 0 <= limit }
  	/^BERLNA-DIAG: THERM up=/ {
  		rows++
@@ -37,7 +38,7 @@
  			if (split($i, a, "=") != 2 || seen[a[1]] == rows) bad = 1
  			seen[a[1]] = rows
  			n = a[1]; v = a[2]
-@@ -62,6 +69,8 @@
+@@ -62,6 +70,8 @@
  			} else if (n == "qcom-battmgr-bat") {
  				if (v ~ /^[1-9][0-9][0-9][0-9][0-9]$/ && v + 0 >= 10000 && v + 0 <= blimit) bat++
  				else if (bat || v !~ /^(ERR|-?[0-9]+)$/ || v + 0 > blimit) bad = 1
@@ -46,7 +47,7 @@
  			} else if (n == "chg-skin-thermal") {
  				if (last >= since + 0) { chg++; if (!board(v)) bad = 1 }
  				else if (v !~ /^[0-9]+$/) bad = 1
-@@ -83,7 +92,7 @@
+@@ -83,7 +93,7 @@
  	END {exit (bad || !initial || !gpio || config!=2 || samples!=8)}' /run/kwatch
  }
  
@@ -55,12 +56,12 @@
  g1_thermal() {
  	seen=" "
  	count=0
-@@ -99,15 +108,18 @@
+@@ -99,15 +109,18 @@
  				[ "$value" -ge 10240 ] && [ "$value" -le "$1" ] || return 1 ;;
  			qcom-battmgr-bat)
  				[ "$value" -ge 10000 ] && [ "$value" -le "$2" ] || return 1 ;;
 +			gpuss0-thermal|gpuss1-thermal)
-+				[ "$value" -ge 10000 ] && [ "$value" -le "${3:-80000}" ] || return 1 ;;
++				[ "$value" -ge 10000 ] && [ "$value" -le "${3:-79999}" ] || return 1 ;;
  			*) return 1 ;;
  		esac
  		seen="$seen$name "

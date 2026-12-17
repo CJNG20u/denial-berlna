@@ -144,6 +144,8 @@ diff <(dtc -q -I dtb -O dts "${path[dtb]}") <(dtc -q -I dtb -O dts "$w/payload.d
 	{ cat "$w/dtb.diff"; die "the payload DTB differs from the reviewed DTB by more than bootargs"; }
 status() { fdtget -t s "$w/payload.dtb" "$1" status 2>/dev/null || echo okay; }
 for n in /soc@0/gpu@3d00000 /soc@0/ufshc@1d84000 /soc@0/efuse@784000; do
+	# status() reads a missing node as okay; require the node first (G2 r1 review note).
+	fdtget "$w/payload.dtb" "$n" compatible >/dev/null 2>&1 || die "payload DTB has no $n"
 	# P8-G2 only: the GPU (its DTB delta is checked by phase8-gpu-dtb.py in the run).
 	[[ $variant == p8-g2 && $n == /soc@0/gpu@3d00000 ]] && continue
 	[[ $(status "$n") == disabled ]] || die "payload DTB enables $n"

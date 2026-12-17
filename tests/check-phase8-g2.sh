@@ -30,14 +30,20 @@ for f in "$work/adm" tools/g2/g2-gpu-probe; do
 done
 # The probe touches only /run and the new root, and runs only msm-gpu-diag.
 grep -E '^[^#]*\b(echo|cp|mv|rm|mkdir|install|timeout)\b' tools/g2/g2-gpu-probe | grep -vE '(marker|g2_software) "' |
-	grep -vE '/run/gpu-|"\$1/|\$conf|msm-gpu-diag "\$1"|lib/firmware/qcom/a660_(sqe|gmu)' && die2 "probe side effect"
+	grep -vE '/run/gpu-|"\$1/|\$conf|msm-gpu-diag "\$1"|lib/firmware/qcom/a660_(sqe|gmu)|echo "devcoredump ' && die2 "probe side effect"
 # The G2 session keeps no software override; G1's root config did set them.
 ! grep -E '^[^#]*(LIBGL_ALWAYS_SOFTWARE|MESA_LOADER_DRIVER_OVERRIDE|GBM_ALWAYS_SOFTWARE|LP_NUM_THREADS)' tools/g2/session-g2.conf
 grep -qx 'DENIAL_DRM_DEVICE=/dev/dri/by-path/platform-ae01000.display-controller-card' tools/g2/session-g2.conf
-# The probe runs after verification and cancellation, before the final admission and the switch.
-awk '/rootfs-cancel/ && !c {c = NR} /g2_gpu_probe "\$new"/ {p = NR} /if ! g1_admit; then/ {a = NR} /exec switch_root/ {s = NR}
-	END {exit !(c && p > c && a > p && s > a)}' "$work/rootfs-step" || die2 "probe order in the rootfs step"
-echo "PASS static: patches apply on G1, parse, read-only library and probe, probe before the final admission"
+# Order (r2, review B2/B3): cancel check, probe (refusal returns), cancel check,
+# final admission, ..., cancel check, switch.
+awk '/-e \/run\/rootfs-cancel/ {c[++nc] = NR} /if ! g2_gpu_probe "\$new"; then/ {p = NR}
+	/if ! g1_admit; then/ {a = NR} /exec switch_root/ {s = NR}
+	END {
+		before = after = last = 0
+		for (i = 1; i <= nc; i++) { if (c[i] < p) before = 1; if (c[i] > p && c[i] < a) after = 1; if (c[i] > a && c[i] < s) last = 1 }
+		exit !(p && a > p && s > a && before && after && last)
+	}' "$work/rootfs-step" || die2 "probe and cancellation order in the rootfs step"
+echo "PASS static: patches apply on G1, parse, read-only library and probe; cancel, probe, cancel, admission, cancel, switch"
 
 # --- 2. Admission library (8 zones) --------------------------------------
 busybox=
@@ -108,8 +114,9 @@ run live-cpu-zone 1 'live 31000 28300 41000 41200 cpu0-thermal:40000'
 run live-gpu-err 1 'live 31000 28300 ERR 41200'
 # admit-glink's running checks pass two limits; the GPU default is the 80 C running limit.
 run running-default-ok 0 'live 31000 28300 79999 41200' 'g1_history 44999 44000 && g1_thermal 44999 44000'
-run running-default-hot 1 'live 31000 28300 80001 41200' 'g1_history 44999 44000 && g1_thermal 44999 44000'
-run running-row-hot 1 'mk "\$s/gpuss0-thermal=41000/gpuss0-thermal=80001/"' 'g1_history 44999 44000'
+run running-default-hot 1 'live 31000 28300 80000 41200' 'g1_history 44999 44000 && g1_thermal 44999 44000'
+run running-row-ok 0 'mk "\$s/gpuss0-thermal=41000/gpuss0-thermal=79999/"' 'g1_history 44999 44000'
+run running-row-hot 1 'mk "\$s/gpuss0-thermal=41000/gpuss0-thermal=80000/"' 'g1_history 44999 44000'
 echo "PASS admission: $pass cases${busybox:+ (host sh and initramfs BusyBox)}"
 
 # --- 3. G2 session guard ----------------------------------------------------
@@ -162,61 +169,124 @@ guard_case gpu-warm 'watchdog notification' 1
 guard_case cpu-zone 'unexpected zone cpu0-thermal' 0
 echo "PASS G2 guard: $pass GPU-zone cases; board and battery rules are G1's (tests/check-phase8-g1.sh)"
 
-# --- 4. GPU probe, stubbed -------------------------------------------------
+# --- 4. GPU probe (r2), stubbed --------------------------------------------
 p=$work/p
-probe_case() { # NAME DIAG_INFO_RC DIAG_SUBMIT_RC WANT_MARKER WANT_CONF(g1|g2) [SETUP]
-	rm -rf "$p"; mkdir -p "$p/bin" "$p/run" "$p/fw/qcom" "$p/new/etc/denial" "$p/lib"
+# probe_case NAME INFO_RC SUBMIT_RC WANT_RC WANT_MARKER WANT_CONF(g2|pin|g1) [SETUP]
+probe_case() {
+	local rc=0
+	rm -rf "$p"; mkdir -p "$p/bin" "$p/run" "$p/fw/qcom" "$p/new/etc/denial" "$p/lib" "$p/dcd"
 	echo sqe >"$p/fw/qcom/a660_sqe.fw"; echo gmu >"$p/fw/qcom/a660_gmu.bin"
 	echo 'export LIBGL_ALWAYS_SOFTWARE=1' >"$p/new/etc/denial/session.conf"
 	cp tools/g2/session-g2.conf "$p/lib/session-g2.conf"
+	echo "30.00 50.00" >"$p/uptime"
+	printf 'K[   12.000000] <3> adreno 3d00000.gpu: old fault before the probe\nK[   31.000000] <6> msm_dpu ae01000.display-controller: [drm] fine\n' >"$p/run/kwatch"
+	info_line='result=PASS info'
+	[[ $2 == 2 ]] && info_line='result=SKIP no msm render node (No such file or directory)'
 	cat >"$p/bin/msm-gpu-diag" <<SH
 #!/bin/sh
-echo "mode=\$1"; echo "result=\$1"
-[ "\$1" = info ] && exit $2
-exit $3
+echo "mode=\$1"
+if [ "\$1" = info ]; then echo "$info_line"; exit $2; fi
+echo "result=submit"; exit $3
 SH
-	chmod +x "$p/bin/msm-gpu-diag"
-	eval "${6:-:}"
-	sed "s| /lib/firmware/qcom/a660| $p/fw/qcom/a660|g;s|/usr/lib/berlna/session-g2.conf|$p/lib/session-g2.conf|;s|/run/|$p/run/|g" \
+	printf '#!/bin/sh\nexit 0\n' >"$p/bin/sleep"
+	chmod +x "$p/bin/"*
+	eval "${7:-:}"
+	sed "s| /lib/firmware/qcom/a660| $p/fw/qcom/a660|g;s|/usr/lib/berlna/session-g2.conf|$p/lib/session-g2.conf|;s|/run/|$p/run/|g;s|/proc/uptime|$p/uptime|;s|/sys/class/devcoredump/|$p/dcd/|" \
 		tools/g2/g2-gpu-probe >"$p/probe"
-	env -i PATH="$p/bin:/usr/bin:/bin" sh -c "marker() { echo \"\$*\" >>'$p/log'; }; . '$p/probe'; g2_gpu_probe '$p/new'" ||
-		die2 "probe $1 returned non-zero"
-	grep -q "$4" "$p/log" || { cat "$p/log"; die2 "probe $1: no '$4'"; }
-	if [[ $5 == g2 ]]; then
-		cmp -s "$p/new/etc/denial/session.conf" tools/g2/session-g2.conf || die2 "probe $1: GPU session not installed"
-	else
-		if [[ -e $p/new/etc/denial/session.conf ]]; then
-			# The G1 software session plus exactly the KMS-card render-device pin.
-			printf '%s\n' 'export LIBGL_ALWAYS_SOFTWARE=1' \
+	env -i PATH="$p/bin:/usr/bin:/bin" sh -c "marker() { echo \"\$*\" >>'$p/log'; }; . '$p/probe'; g2_gpu_probe '$p/new'" || rc=$?
+	[[ $rc == "$4" ]] || { cat "$p/log"; die2 "probe $1: rc=$rc want $4"; }
+	grep -q -- "$5" "$p/log" || { cat "$p/log"; die2 "probe $1: no '$5'"; }
+	case $6 in
+		g2) cmp -s "$p/new/etc/denial/session.conf" tools/g2/session-g2.conf || die2 "probe $1: GPU session not installed" ;;
+		pin) printf '%s\n' 'export LIBGL_ALWAYS_SOFTWARE=1' \
 				'DENIAL_RENDER_DEVICE=/dev/dri/by-path/platform-ae01000.display-controller-card' |
-				cmp -s - "$p/new/etc/denial/session.conf" || die2 "probe $1: software session not G1 + pin"
-		else
-			grep -q 'render device not pinned' "$p/log" || die2 "probe $1: no pin warning"
-		fi
-	fi
+				cmp -s - "$p/new/etc/denial/session.conf" || die2 "probe $1: software session not G1 + pin" ;;
+		g1) [[ ! -e $p/new/etc/denial/session.conf ]] ||
+				grep -qx 'export LIBGL_ALWAYS_SOFTWARE=1' "$p/new/etc/denial/session.conf" || die2 "probe $1: session changed" ;;
+	esac
 	[[ ! -e $p/new/etc/denial/session.conf.g2 ]] || die2 "probe $1: temporary left"
 	ok
 }
 pass=0
-probe_case pass 0 0 'GPU-PROBE PASS info and submit' g2
-probe_case info-fail 1 0 'GPU-PROBE FAIL info rc=1' g1
-probe_case info-skip 2 0 'GPU-PROBE FAIL info rc=2' g1
-probe_case submit-fail 0 1 'GPU-PROBE FAIL submit rc=1' g1
-probe_case timeout 143 0 'GPU-PROBE FAIL info rc=143' g1
-probe_case no-firmware 0 0 'GPU-PROBE SKIP firmware copy failed' g1 'rm "$p/fw/qcom/a660_gmu.bin"'
-probe_case no-session 0 0 'GPU-PROBE FAIL session install' g1 'rm "$p/new/etc/denial/session.conf"'
-probe_case diag-lines 0 0 'GPU-DIAG submit result=submit' g2
+probe_case pass 0 0 0 'GPU-PROBE PASS info and submit, no fault records' g2
+probe_case unbound 2 0 0 'GPU-PROBE SOFTWARE no msm render node' pin
+probe_case unbound-no-session 2 0 1 'GPU-PROBE REFUSE software session: render device not pinned' g1 'rm "$p/new/etc/denial/session.conf"'
+probe_case skip-other 2 0 1 'GPU-PROBE REFUSE info rc=2' g1 "info_line='result=SKIP driver x is not msm'; sed -i 's/result=SKIP no msm render node (No such file or directory)/result=SKIP driver x is not msm/' \"\$p/bin/msm-gpu-diag\""
+probe_case info-fail 1 0 1 'GPU-PROBE REFUSE info rc=1' g1
+probe_case submit-fail 0 1 1 'GPU-PROBE REFUSE submit rc=1' g1
+probe_case submit-timeout 0 143 1 'GPU-PROBE REFUSE submit rc=143' g1
+probe_case info-timeout 143 0 1 'GPU-PROBE REFUSE info rc=143' g1
+probe_case no-firmware 0 0 1 'GPU-PROBE REFUSE firmware copy failed' g1 'rm "$p/fw/qcom/a660_gmu.bin"'
+probe_case smmu-fault 0 0 1 'GPU-FAULT K\[   33.000000\] <3> arm-smmu 3da0000.iommu: Unhandled context fault' g1 \
+	'echo "K[   33.000000] <3> arm-smmu 3da0000.iommu: Unhandled context fault" >>"$p/run/kwatch"'
+probe_case gmu-timeout 0 0 1 'GPU-PROBE REFUSE fault evidence' g1 \
+	'echo "K[   34.000000] <3> adreno 3d00000.gpu: [drm:a6xx_gmu_start] *ERROR* GMU firmware initialization timed out" >>"$p/run/kwatch"'
+probe_case hangcheck 0 0 1 'GPU-PROBE REFUSE fault evidence' g1 \
+	'echo "K[   35.000000] <3> msm_gpu 3d00000.gpu: hangcheck detected gpu lockup rb 0!" >>"$p/run/kwatch"'
+probe_case devcoredump 0 0 1 'GPU-FAULT devcoredump devcd1' g1 'mkdir "$p/dcd/devcd1"'
+probe_case old-fault-ignored 0 0 0 'GPU-PROBE PASS' g2
+probe_case pass-no-session 0 0 1 'GPU-PROBE REFUSE GPU session not installed' g1 'rm "$p/new/etc/denial/session.conf"'
+probe_case diag-lines 0 0 0 'GPU-DIAG submit result=submit' g2
 [[ -f $p/new/usr/lib/firmware/qcom/a660_sqe.fw && -f $p/new/usr/lib/firmware/qcom/a660_gmu.bin ]] || die2 "microcode not copied"
 # timeout bounds a hung diag (BusyBox timeout in the initramfs exits 143, coreutils here 124).
 # A diag blocked uninterruptibly in the kernel is not bounded by any signal (packet, residual risk).
-rm -rf "$p"; mkdir -p "$p/bin"
+rm -rf "$p"; mkdir -p "$p/bin" "$p/run"
 printf '#!/bin/sh\nexec sleep 30\n' >"$p/bin/msm-gpu-diag"; chmod +x "$p/bin/msm-gpu-diag"
 SECONDS=0
-mkdir -p "$p/run"; sed "s/timeout 20 /timeout 1 /;s|/run/|$p/run/|g" tools/g2/g2-gpu-probe >"$p/probe"
+sed "s/timeout 20 /timeout 1 /;s|/run/|$p/run/|g" tools/g2/g2-gpu-probe >"$p/probe"
 grep -q 'timeout 20 msm-gpu-diag' tools/g2/g2-gpu-probe || die2 "probe time limit"
 env -i PATH="$p/bin:/usr/bin:/bin" sh -c "marker() { :; }; . '$p/probe'; g2_gpu_run info; [ \$rc -ne 0 ]" || die2 "hung diag passed"
 (( SECONDS < 5 )) || die2 "hung diag not bounded"
-echo "PASS GPU probe: $pass cases; GPU session only after info and submit pass; every failure keeps the G1 software session, render device pinned to the KMS card; hung diag bounded"
+echo "PASS GPU probe: $pass cases; GPU session only after info and submit pass with no fault records; software only for an unbound GPU (KMS-card pin); every other failure refuses the switch; hung diag bounded"
+
+# --- 4b. Patched rootfs step (G1 + G2), stubbed, in a PID and user namespace --
+r=$work/r
+mkdir -p "$r/bin" "$r/lib/firmware/qcom/sm7325/motorola/berlna"
+echo fw >"$r/lib/firmware/qcom/sm7325/motorola/berlna/adsp.mdt"
+echo guard >"$r/session-guard-g1"
+printf 'g1_admit() { return 0; }\n' >"$r/adm"
+sed "s|/usr/lib/berlna/g1-admission|$r/adm|;s|/usr/lib/berlna/g2-gpu-probe|$r/probe|g;s|/usr/lib/berlna/session-guard-g1|$r/session-guard-g1|;s| /lib/firmware/qcom| $r/lib/firmware/qcom|g;s|/lib/firmware/novatek|$r/none|g;s|/run/|$r/run/|g;s|/proc/cmdline|$r/cmdline|;s|/usr/lib/systemd/systemd|/sbin/init|" \
+	"$work/rootfs-step" >"$r/step"
+cat >"$r/bin/wget" <<'SH'
+#!/bin/sh
+exit 0
+SH
+cat >"$r/bin/fetch-rootfs" <<'SH'
+#!/bin/sh
+mkdir -p "$R/run/rootfs-new/usr/lib/berlna" && echo fetched >>"$R/log"
+SH
+cat >"$r/bin/switch_root" <<'SH'
+#!/bin/sh
+echo "switch $*" >>"$R/log"; exit 0
+SH
+for c in umount mount; do printf '#!/bin/sh\necho "%s $*" >>"$R/log"\n' "$c" >"$r/bin/$c"; done
+printf '#!/bin/sh\nexit 0\n' >"$r/bin/sleep"
+chmod +x "$r/bin/"*
+step_case() { # NAME PROBE_BODY WANT_MARKER SWITCH(0|1)
+	rm -rf "$r/run" "$r/log"; mkdir -p "$r/run"; : >"$r/log"
+	if [[ $2 == none ]]; then rm -f "$r/probe"; else printf 'g2_gpu_probe() { %s; }\n' "$2" >"$r/probe"; fi
+	echo "berlna.rootfs=1 berlna.usbnet=1 berlna.rootfs_wait=20" >"$r/cmdline"
+	unshare --user --map-root-user --pid --fork --mount-proc env -i PATH="$r/bin:/usr/bin:/bin" R="$r" \
+		sh -c "marker() { echo \"\$*\" >>'$r/log'; }; fail() { echo \"FAIL \$*\" >>'$r/log'; }
+		cmdline_has() { grep -q \"\$1\" '$r/cmdline'; }; kill() { echo \"kill \$*\" >>'$r/log'; }
+		USBNET=1; . '$r/step'" >/dev/null 2>&1 || :
+	grep -q "$3" "$r/log" || { cat "$r/log"; die2 "step $1: no '$3'"; }
+	if [[ $4 == 1 ]]; then
+		grep -q '^switch ' "$r/log" || { cat "$r/log"; die2 "step $1: did not switch"; }
+	else
+		! grep -q '^switch ' "$r/log" && grep -q "umount $r/run/rootfs-new" "$r/log" ||
+			{ cat "$r/log"; die2 "step $1: switched or root kept"; }
+	fi
+	ok
+}
+pass=0
+step_case probe-pass 'return 0' 'ROOTFS-SWITCH' 1
+step_case probe-refuses 'return 1' 'ROOTFS-REFUSED GPU probe; root removed, shell stays' 0
+step_case no-library none 'ROOTFS-REFUSED no G2 GPU probe library' 0
+step_case cancel-during-probe "touch '$r/run/rootfs-cancel'; return 0" 'ROOTFS-CANCELLED after the GPU probe' 0
+step_case cancel-before-switch "echo 'g1_admit() { touch $r/run/rootfs-cancel; return 0; }' >'$r/adm2'; . '$r/adm2'; return 0" \
+	'ROOTFS-CANCELLED before the switch' 0
+echo "PASS G2 rootfs step: $pass cases; probe refusal, a missing probe and cancellation during or after the probe all keep the shell and remove the root"
 
 # --- 5. Optional: the built G2 initramfs ------------------------------------
 if [[ -n $g2dir ]]; then

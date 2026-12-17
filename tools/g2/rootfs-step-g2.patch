@@ -1,16 +1,40 @@
 --- rootfs-step
 +++ rootfs-step
-@@ -63,6 +63,13 @@
+@@ -63,6 +63,25 @@
  		marker "ROOTFS-CANCELLED after verification; root removed, shell stays"
  		return 0
  	fi
-+	# P8-G2 (tools/g2/rootfs-step-g2.patch): GPU or software rendering is
-+	# decided here, before the final admission re-check below.
-+	if [ -r /usr/lib/berlna/g2-gpu-probe ] && . /usr/lib/berlna/g2-gpu-probe; then
-+		g2_gpu_probe "$new"
-+	else
-+		marker "GPU-PROBE SKIP no probe library; software rendering"
++	# P8-G2 (tools/g2/rootfs-step-g2.patch, r2): GPU or software rendering is
++	# decided here. The probe refuses the switch after any GPU failure other
++	# than an unbound GPU; cancellation is checked again after it and right
++	# before the switch (independent review r1, B2 and B3).
++	if ! [ -r /usr/lib/berlna/g2-gpu-probe ] || ! . /usr/lib/berlna/g2-gpu-probe; then
++		umount "$new" 2>/dev/null; rmdir "$new" 2>/dev/null
++		marker "ROOTFS-REFUSED no G2 GPU probe library; root removed, shell stays"
++		return 0
++	fi
++	if ! g2_gpu_probe "$new"; then
++		umount "$new" 2>/dev/null; rmdir "$new" 2>/dev/null
++		marker "ROOTFS-REFUSED GPU probe; root removed, shell stays"
++		return 0
++	fi
++	if [ -e /run/rootfs-cancel ]; then
++		umount "$new" 2>/dev/null; rmdir "$new" 2>/dev/null
++		marker "ROOTFS-CANCELLED after the GPU probe; root removed, shell stays"
++		return 0
 +	fi
  	if ! g1_admit; then
  		umount "$new" 2>/dev/null; rmdir "$new" 2>/dev/null
  		marker "ROOTFS-REFUSED G1 thermal admission expired; root removed, shell stays"
+@@ -83,6 +102,11 @@
+ 			marker "ROOTFS-FIRMWARE touch firmware copied for resume" ||
+ 			fail "rootfs: touch firmware copy"
+ 	fi
++	if [ -e /run/rootfs-cancel ]; then
++		umount "$new" 2>/dev/null; rmdir "$new" 2>/dev/null
++		marker "ROOTFS-CANCELLED before the switch; root removed, shell stays"
++		return 0
++	fi
+ 	mkdir -p "$new/var/log" && cp /run/markers "$new/var/log/berlna-stage1-markers" 2>/dev/null
+ 	marker "ROOTFS-SWITCH to systemd; the ACM shell restarts as serial-getty@ttyGS0"
+ 	# kill(-1) from PID 1 reaches every process but PID 1.

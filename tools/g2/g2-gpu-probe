@@ -1,59 +1,101 @@
-# P8-G2 GPU probe. SOURCED (BusyBox sh) by the G2 rootfs step, after the
+# P8-G2 GPU probe (r2). SOURCED (BusyBox sh) by the G2 rootfs step, after the
 # root is verified and before the final G1 thermal admission and the switch,
-# so that admission re-checks every zone after the probe. Expects marker().
+# so that admission re-checks every zone, both GPU zones included, after the
+# probe. Expects marker(). Reads /run/kwatch (boot-watch's kernel record copy).
 #
-# It decides one thing: whether the session renders on the GPU. Only when
-# msm-gpu-diag info and submit both pass on the Adreno render node, within
-# their time limits, does it install the G2 session.conf (no software-render
-# overrides) into the new root. Any other outcome keeps the G1 software
-# session.conf of the root and appends one line to it: DENIAL_RENDER_DEVICE
-# set to the KMS display card. Without it, denial-session would hand the
-# Adreno render node (present now, absent in G1) to a session forced into
-# software rendering, a combination G1 never ran; with it, deniald renders
-# on the display card as in G1.
+# g2_gpu_probe NEW_ROOT returns 0 to go on to the switch, 1 to refuse it (the
+# step then removes the root and the initramfs shell stays for diagnosis):
+#
+#   GPU session  msm-gpu-diag info and submit both pass within their limits,
+#                and the kernel records from the probe show no GPU, GMU or
+#                SMMU fault and no devcoredump exists: the G2 session.conf
+#                (no software-render overrides) replaces the root's.
+#   software     only when no msm render node exists (info SKIP: the GPU
+#                never bound, so it was never opened, powered or loaded): G1's
+#                software session.conf stays, plus one line pinning
+#                DENIAL_RENDER_DEVICE to the KMS card, so denial-session cannot
+#                hand the Adreno node to a session forced into software.
+#   refuse       everything else: firmware copy failed, info failed (the GPU
+#                was opened, so load_gpu() ran), submit failed or timed out,
+#                fault evidence after a pass, or a session file not written.
+#                (independent review r1, B2: a GPU that may be faulted,
+#                recovering or powered must not hand off to a session.)
+#
 # It never writes sysfs, debugfs, module parameters, firmware or storage;
 # msm-gpu-diag only opens the render node (tools/gpu-diag/msm-gpu-diag.c).
-#
-# The first render-node open loads the SQE, GMU and ZAP firmware from this
-# initramfs (/lib/firmware). The SQE and GMU are also copied into the new
-# root (the ZAP already is: the G1 step copies the berlna directory).
+# The first open of the GPU's DRM device loads the SQE, GMU and ZAP firmware
+# (msm_open -> load_gpu -> adreno_load_gpu) from this initramfs; the SQE and
+# GMU are also copied into the new root (the ZAP is, with the ADSP directory).
 
-g2_gpu_run() { # NAME: one msm-gpu-diag mode, bounded; its lines go to the markers
+g2_gpu_run() { # MODE: one msm-gpu-diag mode, bounded; its lines go to the markers
 	timeout 20 msm-gpu-diag "$1" >"/run/gpu-$1" 2>&1
 	rc=$?
 	while read -r line; do marker "GPU-DIAG $1 $line"; done <"/run/gpu-$1"
 	return "$rc"
 }
 
-g2_software() { # NEW_ROOT REASON
-	marker "GPU-PROBE $2; software rendering"
+# g2_gpu_faults SINCE: prints GPU fault evidence from kernel records at or
+# after uptime SINCE, and any devcoredump; succeeds when there is some.
+g2_gpu_faults() {
+	sleep 2 # boot-watch copies /dev/kmsg once a second
+	found=1
+	awk -v t0="$1" '
+	/^K\[ *[0-9]+\.[0-9]+\]/ {
+		t = $0; sub(/^K\[ */, "", t); sub(/\].*/, "", t)
+		if (t + 0 < t0 + 0) next
+		if ($0 ~ /3d00000|3d6a000|3d90000|3da0000|[Aa]dreno|a6xx|[Gg][Mm][Uu]|msm_gpu|hangcheck|gpu_cc|gpucc|[Zz][Aa][Pp]|arm-smmu|devcoredump/ &&
+		    $0 ~ /[Ff]ault|[Ee]rror|ERROR|[Ff]ail|[Tt]imeout|timed out|(^|[^A-Za-z])[Hh]ang|hangcheck|lockup|[Hh]ung |[Rr]ecover|[Cc]rash|WARNING|BUG|[Oo]ops/) {
+			print; n++
+		}
+	}
+	END {exit !n}' /run/kwatch && found=0
+	for d in /sys/class/devcoredump/devcd*; do
+		[ -e "$d" ] && echo "devcoredump ${d##*/}" && found=0
+	done
+	return "$found"
+}
+
+g2_software() { # NEW_ROOT
 	conf=$1/etc/denial/session.conf
 	[ -f "$conf" ] &&
-		echo 'DENIAL_RENDER_DEVICE=/dev/dri/by-path/platform-ae01000.display-controller-card' >>"$conf" ||
-		marker "GPU-PROBE software session: render device not pinned"
-	return 0
+		echo 'DENIAL_RENDER_DEVICE=/dev/dri/by-path/platform-ae01000.display-controller-card' >>"$conf"
 }
 
 g2_gpu_probe() { # NEW_ROOT
+	read -r since rest </proc/uptime
 	if ! mkdir -p "$1/usr/lib/firmware/qcom" ||
 		! cp -a /lib/firmware/qcom/a660_sqe.fw /lib/firmware/qcom/a660_gmu.bin "$1/usr/lib/firmware/qcom/"; then
-		g2_software "$1" "SKIP firmware copy failed"
-		return 0
+		marker "GPU-PROBE REFUSE firmware copy failed"
+		return 1
 	fi
-	if ! g2_gpu_run info; then
-		g2_software "$1" "FAIL info rc=$rc"
-		return 0
+	g2_gpu_run info
+	if [ "$rc" = 2 ] && grep -q '^result=SKIP no msm render node' /run/gpu-info; then
+		if g2_software "$1"; then
+			marker "GPU-PROBE SOFTWARE no msm render node (GPU not bound, never opened); render device pinned to the KMS card"
+			return 0
+		fi
+		marker "GPU-PROBE REFUSE software session: render device not pinned"
+		return 1
+	fi
+	if [ "$rc" != 0 ]; then
+		marker "GPU-PROBE REFUSE info rc=$rc"
+		return 1
 	fi
 	if ! g2_gpu_run submit; then
-		g2_software "$1" "FAIL submit rc=$rc"
-		return 0
+		marker "GPU-PROBE REFUSE submit rc=$rc"
+		return 1
+	fi
+	if g2_gpu_faults "$since" >/run/gpu-faults; then
+		while read -r line; do marker "GPU-FAULT $line"; done </run/gpu-faults
+		marker "GPU-PROBE REFUSE fault evidence after info and submit passed"
+		return 1
 	fi
 	conf=$1/etc/denial/session.conf
 	if [ -f "$conf" ] && cp /usr/lib/berlna/session-g2.conf "$conf.g2" && mv "$conf.g2" "$conf"; then
-		marker "GPU-PROBE PASS info and submit; GPU session installed"
-	else
-		rm -f "$conf.g2"
-		g2_software "$1" "FAIL session install"
+		marker "GPU-PROBE PASS info and submit, no fault records; GPU session installed"
+		return 0
 	fi
-	return 0
+	rm -f "$conf.g2"
+	marker "GPU-PROBE REFUSE GPU session not installed"
+	return 1
 }
