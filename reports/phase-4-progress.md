@@ -1524,11 +1524,13 @@ owner-record scope explicitly limits the signature to host packaging and
 disclaims device authority. See
 [`phase-9-r6-package-review.md`](phase-9-r6-package-review.md).
 
-**Prepared, not authorized:** [boot #23 plan](phase-9-boot23-operation.md)
-uses the r6 wrapper and reuses the established monitor/abort procedure.
-There is no physical approval or fresh r6 preflight. Boot #22's one-boot
-approval is spent. No boot, device access, or permanent storage operation
-occurred for r6.
+**Conditional owner approval recorded:** one RAM-only boot #23 with this exact
+wrapper hash, subject to readiness gates and preflight. The first operation
+review found two medium plan gaps; both are corrected in
+[`phase-9-boot23-operation.md`](phase-9-boot23-operation.md). One consolidated
+review of that exact revision remains. No boot or device access occurred.
+Phase 4 remains host-only; no fresh device preflight or physical operation
+will be performed from this gate.
 
 ### Phase 9 r6 · host packaging review and owner-signing gate
 
