@@ -99,3 +99,8 @@ once each with the same expected values. Private host capture only,
 ten seconds per command, stop on failure or mismatch. No ADB, automated
 mode change, partition content read, retry, image transfer, slot change
 or device write. Leave in fastboot. No persistent acceptance claim.
+
+**Independent Codex review at 320615abe33c7b222f7dd5f86ff7ba6f65eb5e90**
+cleared requesting R3c only. The reviewer verified the script digest and
+mocked launcher with wrong USB, wrong slot, wrong size and duplicate
+attempt refusals. Fresh owner approval and readiness still required.

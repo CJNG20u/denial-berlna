@@ -1779,3 +1779,15 @@ launcher for requesting read-only approval only. No phone operation performed.
 changed after R3 and the phone advertised ADB. No queries issued.
 [Fresh session R3c](standalone-r3.md) passed mocked main tests including
 slot mismatch and duplicate refusal. No CI run.
+
+**Independent Codex review at 320615a** cleared requesting R3c only.
+Fresh approval and manual readiness pending.
+
+**Verified on host after 320615a** — python3 -I -B with
+scripts/host/standalone_stream.py reconstructed all 237371371520 logical
+bytes of the private store against the original SHA-256. The independent
+SEEK_DATA path in scripts/host/standalone_index.py matched the dense
+stream SHA-256 and size (2284248106 bytes). Explicit zeros still require
+full logical coverage. tests/test-standalone-stream.py passed corruption,
+ordering, truncation and fail-closed index tests on a synthetic fixture.
+No physical receiver, write authorization, device operation or CI run.
