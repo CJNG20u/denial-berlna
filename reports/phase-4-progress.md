@@ -1509,6 +1509,27 @@ The exact boot #22 predicate remains inaccessible because r5 did not print it.
 No r6 device access, signing, packaging, or boot is authorized.
 Commit `17d3683` used `[skip ci]`; `gh run list` returned no hosted run.
 
+### Phase 9 r6 · owner-signed host package and boot #23 plan
+
+**Verified** — the owner signed the exact eleven-digest r6 host-packaging
+record. `scripts/host/phase9-package-r6.sh` verified its signature and pins,
+created the v3 wrapper, checked the boot #17 size/prefix and unpacked
+components, and wrote a package manifest. The package and monitor manifests
+pass. Wrapper SHA-256:
+`e828341a4b6c06914df9061ecff25a7556cb43837c99da1ecfafaca42bf73072`.
+
+**Verified independent review** — Kimi K3.1 Pro returned **GO for host
+packaging only** at `36d3c86454414703c726bb041f2bdb16f1892dcb`. The
+owner-record scope explicitly limits the signature to host packaging and
+disclaims device authority. See
+[`phase-9-r6-package-review.md`](phase-9-r6-package-review.md).
+
+**Prepared, not authorized:** [boot #23 plan](phase-9-boot23-operation.md)
+uses the r6 wrapper and reuses the established monitor/abort procedure.
+There is no physical approval or fresh r6 preflight. Boot #22's one-boot
+approval is spent. No boot, device access, or permanent storage operation
+occurred for r6.
+
 ### Phase 9 r6 · host packaging review and owner-signing gate
 
 **Verified** — Kimi K3.1 Pro reviewed the new r6 host packager at
