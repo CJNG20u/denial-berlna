@@ -1,6 +1,7 @@
 # P9 discovery r2 · review packet for proposed boot #18
 
-**Status** — host evidence only. Independent disposition, recovery
+**Historical packet** — [boot #18 stopped before Linux](phase-9-boot18.md).
+The following gate status applied before review. Independent disposition, recovery
 readiness, owner signature, packaging and per-operation approval pending.
 This is a temporary storage inspection candidate. It cannot install or
 repair a phone. All 76 non-userdata partitions remain protected, and

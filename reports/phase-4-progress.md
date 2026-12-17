@@ -1329,3 +1329,19 @@ and [disk handoff](phase-9-install.md). No physical action or new CI run.
   first stage with all other 76 partitions unchanged. Independent review
   required before packaging. The owner must approve any physical trial
   separately. Permanent installation remains blocked.
+
+### Boot #18 · aborted before Linux, recovery confirmed
+
+**Verified** at 158b6c3 plus host packaging. Independent GO and owner
+signature verified, all eleven pins and v3 unpack passed. One approved
+RAM boot. Owner-reported top white and bottom black maps to U-Boot
+fatal 56. No ACM enumeration or UFS evidence. Android returned with
+matching slot A and vbmeta. [Trial and r3 packet](phase-9-boot18.md).
+No CI run. No permanent changes.
+
+**Verified offline** — the r3 FIT restores boot #17 length, unchanged
+r2 kernel and archive contents. FIT placement remains runtime guarded.
+QEMU no-storage refusal passed. Expanded [recovery fixture](phase-9-install.md)
+restored a missing system image with home retained. Owner accepts boot_a
+and userdata as design targets with the other 75 partitions protected.
+No permanent write approval. Physical UFS remains unverified.

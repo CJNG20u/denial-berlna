@@ -11,8 +11,11 @@ if [ -f /second-stage ]; then
     mount -t ext4 -o ro,noload /dev/vda /store || stop SECOND-MOUNT
     read -r active </store/active || stop NO-SELECTOR
     [ "$active" = stable ] && [ "$(cat /store/home/data)" = retained ] || stop DATA
+    (cd /store/stable && sha256sum -c /root.pin) || stop ROOT-DAMAGED
+    mount -t ext4 -o loop,ro,noload /store/stable/root.img /new || stop ROOT-MOUNT
+    mount --bind /store/home /new/home || stop HOME
     echo "P9 SECOND KERNEL"
-    exec switch_root /store /bin/busybox sh /finish
+    exec switch_root /new /bin/busybox sh /finish
 fi
 # Refuse writes during normal selection. Never follow a disk-supplied path.
 mount -t ext4 -o ro,noload /dev/vda /store || stop RESCUE-MOUNT
@@ -21,11 +24,22 @@ verify() {
         sha256sum -c /pins
 }
 if grep -qw 'p9.rescue=1' /proc/cmdline; then
-    # Trusted test disk only. Explicit repair of the selector only.
+    # Trusted test disk only. Rescue lives with the bootstrap.
+    [ -d /store/stable ] && [ ! -L /store/stable ] || stop INVALID
     verify || stop DAMAGED
+    (cd /rescue && sha256sum -c /root.pin) || stop BAD-RESCUE
     umount /store && mount -t ext4 /dev/vda /store || stop REPAIR-MOUNT
     [ ! -e /store/.pending ] && [ ! -L /store/.pending ] &&
         [ -f /store/active ] && [ ! -L /store/active ] || stop INVALID
+    if ! (cd /store/stable && sha256sum -c /root.pin); then
+        [ ! -L /store/stable/root.img ] && [ ! -d /store/stable/root.img ] || stop INVALID
+        tmp=$(mktemp -d /store/stable/.restore.XXXXXX) || stop NO-SPACE
+        cp /rescue/root.img "$tmp/root.img" &&
+            (cd "$tmp" && sha256sum -c /root.pin) && sync &&
+            mv -f "$tmp/root.img" /store/stable/root.img && sync &&
+            rmdir "$tmp" || stop RESTORE-FAILED
+        echo "P9 ROOT RESTORED"
+    fi
     echo stable >/store/.pending && sync &&
         mv -f /store/.pending /store/active && sync &&
         umount /store || stop REPAIR-FAILED
@@ -33,6 +47,7 @@ if grep -qw 'p9.rescue=1' /proc/cmdline; then
 fi
 read -r active </store/active && [ "$active" = stable ] || stop RESCUE
 verify || stop DAMAGED
+(cd /store/stable && sha256sum -c /root.pin) || stop ROOT-DAMAGED
 umount /store || stop UNMOUNT
 echo "P9 LOADING"
 # A successful call never returns.

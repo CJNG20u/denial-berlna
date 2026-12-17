@@ -94,3 +94,34 @@ boot chain to a Linux kernel on userdata has been established. A durable
 bootstrap needs an independently verified entry point. Do not infer
 permission to replace boot_a from permission to repurpose userdata.
 Do not change the Android slot, vendor_boot, firmware or GPT.
+
+## Revised installation scope after boot #18
+
+**Owner decision** — development may target a dedicated Denial bootstrap
+on boot_a and persistent Linux releases and data on userdata. This
+supersedes the earlier constraint on boot_a only. Preserve all other
+75 partitions, including boot_b, vendor_boot, vbmeta, bootloader firmware,
+calibration and identity. Keep GPT and active slot unchanged. The earlier
+76-partition exclusion still applies to the filesystem installer itself.
+No Android dual boot or Android restoration target. No automatic authority
+to touch either target. Each write needs its own review, recovery evidence
+and written approval. The dedicated bootstrap requires an independent
+review separate from the temporary discovery review.
+
+**Verified in ARM64 QEMU** — the expanded handoff fixture at 158b6c3
+plus these changes puts a pinned miniature ext4 rescue image in the first
+initramfs. With the root image missing, ordinary selection refused. The
+rescue boot validated the replacement, copied it into a fresh temporary
+directory, verified, synced and renamed it, then published the selector.
+A fresh boot loaded the second kernel, mounted the verified root image
+read-only through loop, bound shared home and read its prior marker.
+Both filesystem checks completed. One reported a near-future write
+timestamp on the first guest. A damaged second-stage initramfs still
+causes refusal. The rescue fixture assumes an intact trusted outer ext4
+store. This does not prove repair of corrupt media or a cold phone boot.
+
+**Verified size constraint** — boot_a is 100663296 bytes. The #18
+temporary wrapper used 29990912 bytes, leaving 70672384 bytes by simple
+subtraction. This is not an ABL placement budget. Fatal 56 shows why
+partition fit alone cannot qualify a bootstrap. Keep the initial stage
+small and validate its actual placement before any persistent operation.
