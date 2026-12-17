@@ -1160,3 +1160,36 @@ cool-board gate passed (`chg_therm` 30.3 °C) and the rootfs was `6cea4766`.
   the pins, the harness and rootfs `6cea4766`, with SHA256SUMS.
 - **Deferred (nonblocking):** Codex note 6 (the stale 0006 comment). The
   7/3-byte event-buffer writes turned out not to block start-up.
+
+### 2026-12-17 · P8-G2 r1: Adreno 642L GPU candidate (host only)
+
+Packet: [phase-8-p8-g2-candidate.md](phase-8-p8-g2-candidate.md). P8-G2 is
+P8-T2 with the following added:
+- the Phase 6F GPU node: 315/450 MHz, no speed-bin cell, the device's own
+  ZAP;
+- GPUCC built in;
+- TSENS with only the `gpuss0/1` zones: 6F F6 option A, so
+  `NVMEM_QCOM_QFPROM=y` with `efuse@784000` still disabled. This is the
+  storage gate's only finding;
+- a G2 initramfs: pinned stock ZAP/SQE/GMU, a bounded `msm-gpu-diag
+  info`/`submit` probe before the final admission, and 8-zone admission and
+  guard (GPU entry ≤ 55 °C, stop at 80 °C).
+
+The probe installs the GPU session only on PASS. Otherwise it keeps the G1
+software session, with the render device pinned to the KMS card.
+
+- **Verified (host):**
+  - Clean-tree run `20261217T010819Z-c7f68f15590b-thermal-glink-gpu`
+    passes. Its masked Image digest equals the dirty build's.
+  - `phase8-gpu-dtb.py` passes and rejects 20 mutations.
+  - `tests/check-phase8-g2.sh` passes on the built initramfs `8fc3422f…`,
+    which reproduces byte for byte. `tests/check-phase8-g1.sh` still passes.
+  - `validate` passes for p8-g2 and p8-t2.
+- **Bottlenecks (Verified from G1 logs):**
+  - llvmpipe composites at 1080×2460@144 on 4 threads.
+  - The guard caps all three CPU policies at ≤ 1.8 GHz (policy0 1.80,
+    policy4 1.65, policy7 1.77 GHz); it is the only CPU thermal bound.
+  - Memory is ample (MemAvailable 4.8–5.3 GB). deniald RSS grew 492 → 586 MB
+    in 7 min.
+- **Next:** independent Codex review, then the owner's signature, packaging,
+  and a boot only with fresh written approval.

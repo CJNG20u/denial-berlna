@@ -1,0 +1,22 @@
+# P8-G2 r1 (GPU, reports/phase-8-p8-g2-candidate.md): P8-T2 plus the Adreno 642L (Phase 6F GPU node,
+# 315/450 MHz, berlna ZAP), GPUCC built in, TSENS with only gpuss0/gpuss1 (6F F6 option A), and the G2
+# initramfs (pinned stock ZAP/SQE/GMU, bounded msm-gpu-diag probe, 8-zone admission and guard).
+# PHASE8_THERMAL=1 PHASE8_ADC_DIAG=1 PHASE8_ADSP=1 PHASE8_GLINK=1 PHASE8_TOUCHDIAG=1 PHASE8_TOUCHCRC=1 PHASE8_GPU=1 tests/check-phase8.sh at c7f68f1
+# 20261217T010819Z-c7f68f15590b-thermal-glink-gpu (repo_changes=0, verdict=PASS)
+# masked digest 6b98d070c4e33394a72e96eb2cef8e7ac9c824617842d8276292a04c39a05d26 (reproduced by the 32d28d2-dirty build)
+image   phase8-runs/RUN/UNREVIEWED-Image                    6501e7bca7ae3e71c1b13f6747df1433821128c9b8d03440c8c5b01b9d17c604
+dtb     phase8-runs/RUN/UNREVIEWED-display-touch-thermal-glink-gpu.dtb e336d9e41bd08a2715ab74f136add7ff49340ef99e9d1debbbeba2812181a17c
+# scripts/host/phase8-adc-initramfs.sh NEW_DIR --gpu 17-8-2 ADSP_DIR TOUCH_FW_CPIO GPU_FW_DIR at c7f68f1 (reproduced)
+initrd  phase8-initramfs/display-gpu-r1/initramfs-berlna-phase8.cpio.gz 8fc3422f653e8731246fa0fad7cbbd4ce2a364ceff60694ff2464251dd7506dc
+# Unchanged from the fifth (5H) boot: diagnostic U-Boot, its config and control DTB.
+uboot   preserved-phase5h/artifacts/u-boot-berlna-diag.bin       0f403ed2de8b83d6adf1be7326aaf87013fa856df230abe8feba242ff9ae2620
+ubootcf preserved-phase5h/artifacts/config-u-boot-berlna-diag   cd47e17189a4f63961bf268543a3090346f9a6ed5ab5b4501460f7bb467e41fc
+control preserved-phase5h/artifacts/sm7325-motorola-berlna.dtb  7e63884287bac7f844252ec694c16ee94f22e2b4fc2160ef681ee6b30d615ac8
+# Private live ABL FDT (Phase 3.6 capture), for the placement contract only.
+ablfdt  device-backup/images/live-abl-fdt.dtb                  e7a1b57422e68b2cea6ee42980e2f565ed7ac8e52b85d4168c44e0a912db9f18
+# Command line: G1's, unchanged (msm.separate_gpu_kms=1 already present).
+cmdline p8-g1.cmdline f9d8d8dbe088a91bcdb16e5dceacfa997cb68325ca9aa667f0a6bc629fb79680
+# Derived outputs of `phase8-package.sh validate RUN`, enforced there and by the signed review record.
+derived payload.dtb 2048c9ef4136a3712bd2ada4dfee0c9d4b96e6b15cc018c10069aff96fdf168f
+derived kernel.gz ea566ea90634cdb47a49f0fcec5cf66e8d4152743fef273871c30596e25f4558
+derived payload.itb f1ff3878b04bdbf4e9625ad955625e1033ff572385055166ff3da293fae96a7d
