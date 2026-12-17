@@ -1222,3 +1222,26 @@ software session, with the render device pinned to the KMS card.
     initramfs BusyBox) and `check-phase8-g1.sh` pass.
 - **Next:** the owner signs the review record; then verification, packaging
   and hash checks. The boot needs separate fresh written owner approval.
+
+### P8-G2 r4 packaged for boot #17 · host only
+
+**Verified** at f2a3ef2 with the [r4 review](phase-8-p8-g2-r4-independent-review.md)
+of 1401165. Ran `P8_VARIANT=p8-g2 scripts/host/phase8-package.sh package`
+with run `20261217T012611Z-1e6f22d1e95c-thermal-glink-gpu` and the private
+r4 REVIEW-RECORD. Owner signature and all 11 digests passed. FIT, placement
+(with runtime relocation guard), v3 layout and unpack comparison passed.
+GPU enabled, UFS and eFuse disabled. No rebuild or new CI run.
+
+- `chainload-phase8-p8-g2-UNSAFE.img` SHA-256
+  `cfaf1cfd281dff0d36fa7af5dc9a89a271e53ac9d4c3c4edc12c7f852861e718`.
+- `sha256sum -c` passed for the package, preserved boot #16 manifest and
+  RAM rootfs `6cea47662c27d42aebc5ae5f55af7039aacae7267b4b4586a6a668892a806e97`.
+
+**Inaccessible at packaging** — hardware acceleration and temperatures.
+Owner authorization and live gates pending. Follow [§9](phase-8-p8-g2-candidate.md#9-boot-plan-needs-owner-signature-and-approval).
+Full restore remains NO-GO per [recovery readiness](../docs/recovery-readiness.md).
+
+**Owner priority after the trial** — standalone installation. Start with
+UFS discovery under a separate review, prove a rescue path before writes,
+then persistent root, independent boot and recoverable kernel updates.
+Preserve the boot #16 fallback. Peripheral work can wait.
