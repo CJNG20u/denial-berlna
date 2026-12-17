@@ -1,6 +1,6 @@
 # R3 · Bootloader and recovery preflight
 
-**Independently reviewed, awaiting explicit owner approval.** One read-only session on
+**Executed once, incomplete, approval spent.** One read-only session on
 the privately identified XT2141-2 berlna RETUS, 17-8-2 slot A. No R1 or
 R2 repetition. The owner must authorize the agent to collect the private
 rollback evidence on their behalf under recovery-readiness (owner
@@ -43,3 +43,33 @@ RAM boot remains NO-GO pending wrapper, monitor, return controls and exact
 operation review. Writes remain NO-GO pending physical confinement,
 independent recovery, exact stock boot, rollback review, persistent
 acceptance testing and remaining recovery-plan §7 requirements.
+
+## R3 outcome at e93e153
+
+**Verified** — Android checks passed. The owner entered fastboot manually.
+USB selection and one getvar all succeeded. Parsing stopped before any
+individual variable requests. No retry, boot image transfer or write.
+The corrected parser reassembled indexed version and fingerprint records,
+normalized slot suffixes and recognized the paired running slot value.
+Offline replay matched the private serial, bootloader, build, SKU,
+flashing_unlocked, UFS, 4096-byte logical blocks and active slot A.
+Slot A reported successful yes, unbootable no and retry count 6.
+No stored rollback indexes were reported. This remains an incomplete
+preflight. The sensitive response is private.
+
+## R3b · pending separate approval
+
+Only while the same XT2141-2 remains in the same manually entered fastboot
+session, owner present, exclusive USB. Use the reviewed R3b flag for
+scripts/host/standalone-fastboot.py. Require the pinned original response,
+unchanged identity and one matching USB fastboot device. Allow one fastboot
+devices -l and exactly the following serial-bound getvar requests, each
+at most once, 10 seconds per command, stopping on error or mismatch.
+
+- has-slot:boot must report yes
+- partition-size:boot_a must equal 100663296 bytes
+- partition-size:userdata must equal 237371371520 bytes
+
+Keep results private. No ADB, repeat getvar all, boot, reboot, retry,
+partition content read, slot change or device write. Leave the phone in
+fastboot. No conclusion about RPMB, AVB acceptance or physical write safety.

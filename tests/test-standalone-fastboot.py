@@ -77,3 +77,66 @@ for dev in (b'',one+one,one.replace(b'usb:',b'tcp:'),one.replace(b'example',b'fo
     run(True,devices=dev)
 run(True,ready=False)
 print('PASS R3 offline lifecycle, exact queries, privacy, mismatch and timeout checks')
+
+split = b"""(bootloader) version-bootloader[0]: Example-
+(bootloader) version-bootloader[1]: ABL
+(bootloader) ro.build.fingerprint[0]: exam
+(bootloader) ro.build.fingerprint[1]: ple
+(bootloader) slot-successful:_a: yes
+(bootloader) slot-unbootable:_a: no
+(bootloader) slot-retry-count:_a: 6
+(bootloader) running-bl-slot: _a/_a
+"""
+parsed = r3.variables(split)
+assert parsed['version-bootloader']==old['ro.boot.bootloader']
+assert parsed['ro.build.fingerprint']==old['ro.build.fingerprint']
+assert [k for k in r3.PROBES if k not in parsed]==list(r3.PROBES[:3])
+r3.check_all({**base,**parsed},old)
+for bad in (split+split,split.replace(b'[1]',b'[2]'),split+b'version-bootloader: Example-ABL',
+            split.replace(b'_a/_a',b'_a/_b'),split+b'slot-successful:a: no',
+            split.replace(b'ABL',b'AB'),split.replace(b'[0]',b'[-1]')):
+    try:
+        r3.check_all({**base,**r3.variables(bad)},old)
+    except ValueError:
+        continue
+    raise AssertionError('accepted malformed or inconsistent ABL evidence')
+print('PASS indexed records, slot aliases, conflicting reports and truncation')
+
+# Real saved ABL formatting, all host transports replaced with mock responses.
+import shutil
+out = script.parents[3]/'denial-berlna-out'
+original, = out.glob('private-r3-*/all.log')
+saved = r3.r1.props((out/'device-backup/getprop.txt').read_bytes())
+for failure in ('none','wrong-size','wrong-usb'):
+    with tempfile.TemporaryDirectory() as tmp:
+        root=Path(tmp)
+        (root/'private-r3-test').mkdir()
+        shutil.copyfile(original,root/'private-r3-test/all.log')
+        calls=[]
+        def reply(args,**kwargs):
+            if args==[r3.FB,'devices','-l']:
+                target='wrong' if failure=='wrong-usb' else saved['ro.serialno']
+                result=target+' fastboot usb:1-1\n'
+            else:
+                key=args[-1]
+                assert args==[r3.FB,'-s',saved['ro.serialno'],'getvar',key]
+                assert key==r3.PROBES[len(calls)] and len(calls)<3
+                calls.append(key)
+                value='1' if failure=='wrong-size' and len(calls)==2 else probes[key]
+                result=key+': '+value+'\n'
+            return subprocess.CompletedProcess(args,0,result.encode())
+        with patch.object(r3.subprocess,'run',reply):
+            try:
+                r3.remaining(root,saved)
+            except ValueError:
+                assert failure!='none'
+            else:
+                assert failure=='none'
+            assert len(calls)=={'none':3,'wrong-size':2,'wrong-usb':0}[failure]
+            try:
+                r3.remaining(root,saved)
+            except FileExistsError:
+                pass
+            else:
+                raise AssertionError('duplicate attempt')
+print('PASS offline R3 capture replay and restricted three-query continuation')

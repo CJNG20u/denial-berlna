@@ -31,18 +31,32 @@ def one_usb(output, serial):
 
 def variables(raw):
     fields = {}
+    chunks = {}
     require(0 < len(raw) < 262144, 'response length')
     for line in raw.decode().splitlines():
         text = line.removeprefix('(bootloader)').strip()
         require(not re.search(r'^(FAILED|fastboot: error|< waiting)',text,re.I),'transport failure')
+        # Motorola splits long values across indexed records. Never
+        # reinterpret a missing, duplicated or reordered fragment.
+        if text.lower().startswith(('version-bootloader[','ro.build.fingerprint[')):
+            part = re.fullmatch(r'(version-bootloader|ro\.build\.fingerprint)\[(0|[1-9][0-9]?)\]: (.+)',text)
+            require(part is not None,'invalid fragment')
+            key,index,value = part.groups()
+            pieces = chunks.setdefault(key,[])
+            require(key not in fields and int(index)==len(pieces),'fragment order')
+            pieces.append(value)
+            continue
         m = re.fullmatch(r'([\w.-]+(?::[\w.-]+)*):\s*(.+)',text)
         if m:
             key,value = m.groups()
-            key = key.lower()
+            key = re.sub(r'^(slot-(?:successful|unbootable|retry-count)):_([ab])$',r'\1:\2',key.lower())
+            require(key not in chunks,'mixed fragment formats')
             if key in fields and fields[key] != value:
                 fields[key] = None
             else:
                 fields[key] = value
+    for key,parts in chunks.items():
+        fields[key] = ''.join(parts)
     return fields
 
 
@@ -55,6 +69,8 @@ def assess(key, value, old):
                 'unlocked':'yes','ro.build.fingerprint':old['ro.build.fingerprint']}
     if key in ('current-slot','running-bl-slot') and value == '_a':
         value = 'a'
+    if key == 'running-bl-slot' and value == '_a/_a':
+        value = 'a'
     if key in expected:
         require(value == expected[key], 'unexpected state')
     elif key == 'slot-retry-count:a':
@@ -64,28 +80,35 @@ def assess(key, value, old):
                 int(value,0) == (100663296 if key.endswith('boot_a') else 237371371520),'size')
 
 
-def observation(old, directory):
-    serial = old['ro.serialno']
-    one_usb(r1.command([FB,'devices','-l']),serial)
-    def query(key):
-        result = subprocess.run([FB,'-s',serial,'getvar',key],stdin=subprocess.DEVNULL,
-                                stdout=subprocess.PIPE,stderr=subprocess.STDOUT,timeout=10)
-        with (directory/(key.replace(':','_')+'.log')).open('xb') as f:
-            f.write(result.stdout)
-            f.flush()
-            os.fsync(f.fileno())
-        require(result.returncode == 0,'query failure')
-        return variables(result.stdout)
-    values = query('all')
+def check_all(values,old):
     for key in ('product','serialno','version-bootloader','current-slot','slot-count','securestate'):
         require(key in values,'incomplete ABL response')
     for key in ('product','serialno','version-bootloader','current-slot','slot-count','securestate',
                 'is-userspace','running-bl-slot','sku','unlocked','ro.build.fingerprint',*PROBES):
         if key in values:
             assess(key,values[key],old)
+
+
+def query(directory,serial,key):
+    require(key in ('all',*PROBES),'invalid query')
+    result = subprocess.run([FB,'-s',serial,'getvar',key],stdin=subprocess.DEVNULL,
+                            stdout=subprocess.PIPE,stderr=subprocess.STDOUT,timeout=10)
+    with (directory/(key.replace(':','_')+'.log')).open('xb') as f:
+        f.write(result.stdout)
+        f.flush()
+        os.fsync(f.fileno())
+    require(result.returncode == 0,'query failure')
+    return variables(result.stdout)
+
+
+def observation(old, directory):
+    serial = old['ro.serialno']
+    one_usb(r1.command([FB,'devices','-l']),serial)
+    values = query(directory,serial,'all')
+    check_all(values,old)
     for key in PROBES:
         if key not in values:
-            fields = query(key)
+            fields = query(directory,serial,key)
             require(key in fields,'missing explicit variable')
             assess(key,fields[key],old)
     print('PASS reported unlocked slot A, boot slot health and both partition sizes.')
@@ -94,6 +117,30 @@ def observation(old, directory):
     else:
         print('No rollback evidence identified in getvar all.')
     print('No proof of stored rollback indexes or persistent boot acceptance.')
+
+
+def remaining(out, old):
+    # The first session ended after getvar all. Never issue it here.
+    from phase9_target import pinned
+    captures = list(out.glob('private-r3-*'))
+    require(len(captures)==1 and not captures[0].is_symlink(),'capture selection')
+    source = captures[0]
+    require(list(source.iterdir())==[source/'all.log'],'unexpected prior queries')
+    fields = variables(pinned(source/'all.log',
+                              'dc3690e7c9293d0a7cf863ed3778bde532cbcd21102220734cf4df3d1efb51f1'))
+    check_all(fields,old)
+    keys = ('has-slot:boot','partition-size:boot_a','partition-size:userdata')
+    require(tuple(k for k in PROBES if k not in fields)==keys,'unexpected evidence gap')
+    serial = old['ro.serialno']
+    require(serial == old['ro.boot.serialno'],'baseline')
+    directory = out/'private-r3b'
+    directory.mkdir(mode=0o700)
+    one_usb(r1.command([FB,'devices','-l']),serial)
+    for key in keys:
+        answer = query(directory,serial,key)
+        require(key in answer,'missing report')
+        assess(key,answer[key],old)
+    print('PASS boot slot support and both sizes. Rollback and persistent acceptance unresolved.')
 
 
 def main():
@@ -107,6 +154,8 @@ def main():
     require(out.is_dir() and not out.is_symlink(),'output')
     old = r1.props((out/'device-backup/getprop.txt').read_bytes())
     serial = old['ro.serialno']
+    if sys.argv[1:] == ['--owner-approved-r3b']:
+        return remaining(out,old)
     directory = Path(tempfile.mkdtemp(prefix='private-r3-',dir=out))
     adb = r1.transport(r1.command(['/usr/bin/adb','devices','-l']),serial)
     r1.identity(old,r1.props(r1.command(adb+['getprop'])),serial)

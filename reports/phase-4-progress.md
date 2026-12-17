@@ -1759,3 +1759,10 @@ tests/test-standalone-fastboot.py passed using synthetic command responses.
 
 **Independent Codex review at b84510a** — [R3](standalone-r3.md) ready
 for owner approval only. No RAM boot or permanent write cleared.
+
+**R3 at e93e153** — approval spent, no retry. Android and USB selection
+passed. Motorola indexed field names caused a stop after getvar all.
+[Private replay and proposed R3b](standalone-r3.md) identified three
+unsent queries. Corrected parser and mock transport tests passed locally.
+Slot A healthy, stored rollback indexes unknown. No image transfer,
+write or remote CI.
