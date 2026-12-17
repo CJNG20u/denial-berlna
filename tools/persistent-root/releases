@@ -1,0 +1,101 @@
+# Sourced by a single trusted initramfs writer with an already mounted store.
+# No device discovery, partitioning or formatting. The caller supplies trusted
+# SHA-256 pins independently of the read-only source media.
+digest() {
+    local sum
+    sum=$(sha256sum "$1") || return 1
+    printf '%s\n' "${sum%% *}"
+}
+
+valid_id() {
+    case "$1" in *[!0-9a-f]*|'') return 1 ;; esac
+    [ "${#1}" = 64 ]
+}
+
+release_id() {
+    valid_id "$1" && valid_id "$2" || return 1
+    printf '%s %s\n' "$1" "$2" | sha256sum | cut -d' ' -f1
+}
+
+valid_release() {
+    local base root kernel
+    valid_id "$1" || return 1
+    base=$store/$1
+    [ -d "$base" ] && [ ! -L "$base" ] || return 1
+    read -r root kernel <"$base/pins" || return 1
+    [ "$(release_id "$root" "$kernel")" = "$1" ] &&
+        [ "$(digest "$base/Image")" = "$kernel" ] &&
+        [ -x "$base/root/usr/lib/systemd/systemd" ] &&
+        [ -x "$base/root/usr/bin/deniald" ] &&
+        [ -d "$base/root/home" ] && [ ! -L "$base/root/home" ]
+}
+
+publish() {
+    # Never overwrite the last good state in place. sync before and after
+    # same-filesystem rename, including extracted data and directory entries.
+    printf '%s\n' "$2" >"$store/.$1.tmp" && sync &&
+        mv -f "$store/.$1.tmp" "$store/$1" && sync
+}
+
+stage_release() (
+    src=$1
+    id=$(release_id "$2" "$3") || exit 1
+    [ -d "$store" ] && [ ! -e "$store/$id" ] || exit 1
+    [ ! -e "$store/trial" ] && [ ! -e "$store/attempt" ] || exit 1
+    [ "$(digest "$src/rootfs.tar.gz")" = "$2" ] || exit 1
+    tmp=$store/.install-$id
+    mkdir "$tmp" && mkdir "$tmp/root" || exit 1
+    cp "$src/Image" "$tmp/Image" &&
+        [ "$(digest "$tmp/Image")" = "$3" ] || exit 1
+    tar -xzf "$src/rootfs.tar.gz" -C "$tmp/root" || exit 1
+    printf '%s %s\n' "$2" "$3" >"$tmp/pins" || exit 1
+    mv "$tmp" "$store/$id" && valid_release "$id" || exit 1
+    if [ -f "$store/good" ]; then
+        schedule_trial "$id"
+    else
+        [ ! -e "$store/home" ] &&
+            cp -a "$store/$id/root/home" "$store/home" &&
+            publish good "$id"
+    fi
+)
+
+choose_release() {
+    local id
+    if [ -f "$store/trial" ]; then
+        # Consume before handoff. A reset before confirmation selects good.
+        mv "$store/trial" "$store/attempt" && sync || return 1
+        if read -r id <"$store/attempt" && valid_release "$id"; then
+            printf '%s\n' "$id"
+            return 0
+        fi
+    fi
+    if [ -f "$store/attempt" ]; then
+        mv -f "$store/attempt" "$store/last-attempt" && sync || return 1
+    fi
+    read -r id <"$store/good" && valid_release "$id" || return 1
+    printf '%s\n' "$id"
+}
+
+confirm_release() {
+    local id old
+    read -r id <"$store/attempt" && [ "$id" = "$1" ] &&
+        valid_release "$id" && read -r old <"$store/good" &&
+        valid_release "$old" || return 1
+    if [ "$old" != "$id" ]; then
+        publish previous "$old" && publish good "$id" || return 1
+    fi
+    mv -f "$store/attempt" "$store/last-attempt" && sync
+}
+
+mount_release() {
+    valid_release "$1" && [ -d "$store/home" ] && [ ! -L "$store/home" ] &&
+        mount --bind "$store/$1/root" "$2" &&
+        mount --bind "$store/home" "$2/home"
+}
+
+schedule_trial() {
+    local old
+    [ ! -e "$store/trial" ] && [ ! -e "$store/attempt" ] &&
+        read -r old <"$store/good" && [ "$old" != "$1" ] &&
+        valid_release "$old" && valid_release "$1" && publish trial "$1"
+}

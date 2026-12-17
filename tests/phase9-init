@@ -1,0 +1,60 @@
+#!/bin/sh
+# QEMU virt only. /dev/vda is a fresh, disposable ext4 filesystem.
+export PATH=/bin:/sbin:/usr/bin:/usr/sbin
+store=/store
+. /releases
+stop() { echo "P9 $*"; sync; poweroff -f; sleep 10; }
+mount -t devtmpfs devtmpfs /dev || stop FAIL-dev
+mount -t proc proc /proc || stop FAIL-proc
+mount -t sysfs sysfs /sys || stop FAIL-sys
+mode=$(sed -n 's/.*p9=\([a-z]*\).*/\1/p' /proc/cmdline)
+mount -t ext4 /dev/vda "$store" || stop RESCUE-mount
+case "$mode" in
+    clean)
+        # Replay the journal after the forced PID 1 exits in this test.
+        umount "$store" || stop FAIL-unmount
+        stop CLEAN ;;
+    install|update|bad)
+        mount -t ext4 -o ro,noload /dev/vdb /src || stop FAIL-media
+        read -r root kernel </pins || stop FAIL-pins
+        if [ "$mode" = bad ]; then
+            stage_release /src "$kernel" "$root" && stop FAIL-accepted
+            stop REFUSED
+        fi
+        stage_release /src "$root" "$kernel" || stop FAIL-stage
+        stop "STAGED $(release_id "$root" "$kernel")"
+        ;;
+esac
+id=$(choose_release) || stop RESCUE-selection
+echo "P9 SELECT $id"
+mount_release "$id" /new || stop FAIL-mount
+case "$mode" in
+    retry)
+        read -r retry <"$store/last-attempt" && schedule_trial "$retry" || stop FAIL-retry
+        stop RETRY ;;
+    crash) stop UNCONFIRMED ;;
+    confirm)
+        confirm_release invalid && stop FAIL-wrong-id
+        confirm_release "$id" || stop FAIL-confirm
+        stop CONFIRMED ;;
+    boot)
+        # Execute the installed ARM64 shell as PID 1 without a network or
+        # installer disk. The probe substitutes for the phone's systemd.
+        cp /bin/busybox /new/p9-busybox || stop FAIL-copy
+        for d in proc sys dev; do mount --move "/$d" "/new/$d" || stop FAIL-move; done
+        exec switch_root /new /usr/bin/bash -c '
+            set -e
+            test -x /usr/bin/deniald
+            if test -f /etc/p9-release; then test "$(cat /etc/p9-release)" = updated; echo "P9 UPDATED"; fi
+            if test -e /home/.p9; then
+                test "$(cat /home/.p9)" = persistent
+                echo "P9 PERSISTED"
+            else
+                echo persistent >/home/.p9
+                sync
+                echo "P9 FIRST"
+            fi
+            exec -a busybox /p9-busybox poweroff -f'
+        ;;
+esac
+stop FAIL-mode

@@ -1,0 +1,65 @@
+# Persistent Denial Mobile · installation and update prototype
+
+**Verified in ARM64 QEMU** on 664244b with the Phase 9 changes in this
+commit. Run `tests/check-phase9.sh` with the private boot #17 root,
+preserved 5H BusyBox and Phase 7 emulation Image. Temporary images are
+regular files under the external output tree. No device is forwarded.
+The guest uses virtio disks, a 4 GiB ext4 store and no networking.
+
+## What the guest exercised
+
+1. An empty store produced the rescue marker. A mismatched digest was
+   refused. An independently pinned read-only source provided the boot
+   #17 root archive and ARM64 **emulation** kernel.
+2. [Release functions](../tools/persistent-root/releases) verified hashes,
+   extracted the root, staged its kernel and published a selector using
+   sync and rename. The host extracted the installed kernel with debugfs,
+   rechecked its pin and used it for subsequent guest boots.
+3. With installer media detached, the guest selected the installed root,
+   bind-mounted shared home and used switch_root into the installed Bash
+   as PID 1. A file written under /home survived a second boot.
+4. An update added /etc/p9-release in a separate system tree. The first
+   selection consumed the trial before handoff. Powering down without
+   confirmation left the original release selected on restart. A retry
+   rejected a wrong confirmation ID, accepted the correct one, and the
+   next boot saw both the update marker and the original home data.
+5. `tests/check-phase9-releases.sh` separately exercised kernel-only
+   identity changes with synthetic files, damaged kernel refusal, stale
+   confirmations, explicit rollback and malformed state.
+
+The first run exhausted the /tmp quota while preparing the update.
+The full test moved to private disk space. Forced guest shutdown left a
+dirty journal. A read-only check skipped recovery and reported allocation
+count mismatches despite returning zero. The test now mounts and cleanly
+unmounts the volume in a final guest and rejects filesystem warnings.
+
+## Boundaries
+
+**Verified scope** — single trusted initramfs writer, trusted local
+store, pinned archives and kernel bytes. The release ID hashes both
+digests. The trial and confirmed selectors are Linux filesystem state,
+independent of Motorola slots. A later kernel trial must consume its
+selector before actual kernel launch. The QEMU test used the same kernel
+for both releases and simulated confirmation. It did not cut power during
+extraction or metadata updates. An interrupted stage can leave a
+directory requiring offline inspection. Only /home is shared across
+releases. System configuration and application state elsewhere require
+explicit migration.
+
+**Inaccessible on hardware** — production boot selection, kernel loading,
+root integrity after extraction, writable recovery and persistent session
+health. The QEMU harness supplies the initramfs and kernel externally.
+The probe uses Bash in place of systemd. It does not exercise the desktop
+or phone thermal policies on disk. The guest rescue marker powers down.
+
+**Proposed integration** — retain a separately recoverable bootstrap.
+Authenticate a release manifest covering kernel, DTB, initramfs, root
+and matching modules before use. Keep recovery independent of that root.
+Enforce selection before kernel startup, automatic fallback on failed
+health confirmation and fail closed into rescue on invalid state.
+Bring the boot #17 GPU, firmware, thermal admission and session checks
+into the persistent handoff. Remove diagnostic auto-login and replace
+the bounded trial guard with reviewed continuous protection before
+everyday use. Confirm only after verified service and storage health.
+Prove these in emulation and a separately reviewed temporary trial before
+any permanent change. [UFS gates and data protection](phase-9-ufs.md).

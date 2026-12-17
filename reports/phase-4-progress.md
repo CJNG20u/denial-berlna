@@ -1286,3 +1286,25 @@ Rechecked the private ACM evidence at e33537a, including client 6,
 fd 39 and the 29,504,567,127 ns final counter. The preserved archive
 passed checksum verification. [Milestone record](phase-8-boot17.md).
 No new phone access. Documentation only, no CI requested.
+
+### Phase 9 · host-only storage and update prototype
+
+**Verified** on 664244b with these Phase 9 changes. Boot #17 tagged
+`milestone-boot17-gpu`. No phone access, no CI run. No G2 changes.
+
+- [UFS experiment](phase-9-ufs.md) — check-phase9-ufs.sh reproduced
+  the G2 DTB and verified the separate discovery composition after
+  correcting the TLMM address. check-phase9-objects.sh passed C filters
+  and ARM64 compilation of restricted UFS, PHY and SCSI objects.
+  test-phase9-layout.py passed 3 positive and 10 negative cases.
+  check-phase9-rescue.sh verified the signed RAM fallback and 39 backups.
+- [Installer](phase-9-install.md) — check-phase9-releases.sh passed.
+  check-phase9.sh initially hit a temporary storage quota and then
+  exposed a dirty journal after forced poweroff. Final full ARM64 run
+  passed installation, persistence, unconfirmed rollback, retry,
+  confirmation, update marker, clean unmount and all five e2fsck passes.
+  Final test root IDs started 5bcb2625 and 308100c1.
+- **Inaccessible** — physical storage discovery, independent kernel
+  loading and recovery after storage damage. Next review the restricted
+  discovery path, including rejected management requests, power
+  transitions and rescue. No permanent writes authorized.

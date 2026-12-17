@@ -1,5 +1,18 @@
 # Risk Assessment, Open Questions & Blockers
 
+## Phase 9 · Current storage gate
+
+**Verified** — [boot #17](../reports/phase-8-boot17.md) established
+hardware rendering and short-session thermals. The [discovery
+experiment](../reports/phase-9-ufs.md) is limited to host tests.
+
+**Inaccessible** — UFS probe behavior with management writes refused,
+live GPT boundaries, device-specific backup and restoration, rescue with a
+damaged system volume, signed release selection and independent cold boot.
+These block permanent installation. Peripheral completeness is outside
+the installation gate. The following historical assessments describe the
+evidence available at each earlier trial.
+
 ## Phase 8 · Eighth boot thermal gate
 
 **Verified** native console takeover on card1. Charging skin reached
@@ -8,7 +21,7 @@ USB charging or electrical bias explains it. See the [comparison](phase-8-therma
 and [pending operation review](../reports/phase-8-kms-operation-review.md).
 Physical KMS remains NO-GO pending thermal and recovery clearance.
 
-## Current gate after Phase 5H
+## Historical gate after Phase 5H
 
 **Verified** — the [diagnostic chainload](../reports/phase-5h-physical-boot.md)
 reached Linux despite the earlier B1/B2 concerns. [Recovery](recovery-readiness.md)
