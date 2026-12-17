@@ -1490,3 +1490,20 @@ or pstore operation occurred. Raw capture remains outside Git.
 The one-boot approval is spent. Full restoration, ABL-loss recovery,
 permanent installation and storage writes remain **NO-GO**. No further
 physical attempt is authorized by boot #22.
+
+### Phase 9 discovery r6 · host-only candidate and independent review
+
+**Verified** at `17d3683b670ddf185a83c5cb5ab28d1de998aee8`. The r6
+inspector follows UEFI's zero-type-GUID unused-entry rule, accepts a
+structurally valid empty partition name before the exact Motorola-label
+comparison, preserves unique-GUID/range/overlap/CRC/mirror/RO checks, and
+emits bounded predicate diagnostics. Focused host fixtures pass. The r6 FIT
+reuses the pinned kernel, DTBs, command line, firmware and graphics stack;
+the memory contract is `GUARDED`. No wrapper was packaged.
+
+**Verified independent review** — Kimi K3.1 Pro's focused read-only review
+returned PASS for the host-only FIT candidate, with one low non-blocking gap
+for combined diagnostic masks/conflicts. See
+[`phase-9-r6-independent-review.md`](phase-9-r6-independent-review.md).
+The exact boot #22 predicate remains inaccessible because r5 did not print it.
+No r6 device access, signing, packaging, or boot is authorized.

@@ -130,3 +130,13 @@ predicates/diagnostics and tests, and give one focused host-candidate
 disposition with findings by severity. Do not package, sign, boot, access
 hardware, or imply the boot #22 physical refusal was fixed. No permanent
 installation or storage writes are authorized.
+
+## Independent result
+
+Kimi K3.1 Pro reviewed exact commit
+`17d3683b670ddf185a83c5cb5ab28d1de998aee8` in a separate model-specific,
+read-only OpenCode session. **PASS for the host-only r6 FIT candidate only.**
+No critical/high/medium findings were reported. One low, non-blocking
+test-coverage gap for combined diagnostic masks/conflicts is recorded in
+[`phase-9-r6-independent-review.md`](phase-9-r6-independent-review.md).
+The physical r5 refusal cause remains inaccessible; r6 has not been booted.
