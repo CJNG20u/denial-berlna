@@ -1,13 +1,14 @@
 --- rootfs-step
 +++ rootfs-step
-@@ -63,6 +63,25 @@
+@@ -63,6 +63,26 @@
  		marker "ROOTFS-CANCELLED after verification; root removed, shell stays"
  		return 0
  	fi
-+	# P8-G2 (tools/g2/rootfs-step-g2.patch, r2): GPU or software rendering is
-+	# decided here. The probe refuses the switch after any GPU failure other
-+	# than an unbound GPU; cancellation is checked again after it and right
-+	# before the switch (independent review r1, B2 and B3).
++	# P8-G2 (tools/g2/rootfs-step-g2.patch, r3): the GPU probe. It returns 0
++	# only with a clean GPU pass and the GPU session installed, and refuses the
++	# switch on anything else (no software fallback, review r2 B2a);
++	# cancellation is checked again after it and right before the switch
++	# (review r1 B3).
 +	if ! [ -r /usr/lib/berlna/g2-gpu-probe ] || ! . /usr/lib/berlna/g2-gpu-probe; then
 +		umount "$new" 2>/dev/null; rmdir "$new" 2>/dev/null
 +		marker "ROOTFS-REFUSED no G2 GPU probe library; root removed, shell stays"
@@ -26,7 +27,7 @@
  	if ! g1_admit; then
  		umount "$new" 2>/dev/null; rmdir "$new" 2>/dev/null
  		marker "ROOTFS-REFUSED G1 thermal admission expired; root removed, shell stays"
-@@ -83,6 +102,11 @@
+@@ -83,6 +103,11 @@
  			marker "ROOTFS-FIRMWARE touch firmware copied for resume" ||
  			fail "rootfs: touch firmware copy"
  	fi

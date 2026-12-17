@@ -257,11 +257,12 @@ static int submit(const char *node)
 	uint64_t faults0 = 0, faults1 = 0, ts0 = 0, ts1 = 0;
 	struct timespec t0, t1, now;
 	uint32_t *map, *target;
-	int r, fd = msm_open(node, &r);
+	int fe0, fe1, r, fd = msm_open(node, &r);
 
 	if (fd < 0)
 		return r;
-	get_param(fd, MSM_PARAM_FAULTS, &faults0);
+	/* P8-G2 r3 (review B2b): an unreadable fault counter is a failure, not "unchanged". */
+	fe0 = get_param(fd, MSM_PARAM_FAULTS, &faults0);
 	get_param(fd, MSM_PARAM_TIMESTAMP, &ts0);
 	if (xioctl(fd, DRM_IOCTL_MSM_GEM_NEW, &bo_new)) {
 		r = finish(FAIL, "GEM_NEW: %s", strerror(errno));
@@ -312,13 +313,14 @@ static int submit(const char *node)
 	r = *(volatile uint32_t *)target == MAGIC ?
 	    PASS : finish(FAIL, "the GPU did not write the magic value");
 out_faults:
-	get_param(fd, MSM_PARAM_FAULTS, &faults1);
+	fe1 = get_param(fd, MSM_PARAM_FAULTS, &faults1);
 	get_param(fd, MSM_PARAM_TIMESTAMP, &ts1);
 	printf("faults_delta=%" PRIu64 "\n", faults1 - faults0);
 	printf("timestamp_delta=%" PRIu64 "\n", ts1 - ts0);
 	if (r == PASS)
-		r = faults1 == faults0 ? finish(PASS, "CP_MEM_WRITE executed, fence signalled")
-				       : finish(FAIL, "GPU fault counter moved");
+		r = fe0 || fe1 ? finish(FAIL, "MSM_PARAM_FAULTS unreadable (%d, %d)", fe0, fe1)
+		    : faults1 == faults0 ? finish(PASS, "CP_MEM_WRITE executed, fence signalled")
+					 : finish(FAIL, "GPU fault counter moved");
 out_q:
 	xioctl(fd, DRM_IOCTL_MSM_SUBMITQUEUE_CLOSE, &q.id);
 out_map:
