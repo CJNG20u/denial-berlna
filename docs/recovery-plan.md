@@ -150,8 +150,9 @@ criteria.
 **Status:** return to Android has been observed on boots #18–21, but the
 operation-specific gate is not satisfied until the documentation reconciliation
 is committed, the owner supplies the listed current preflight results, and
-the reviewed monitor/abort conditions and risk acknowledgment are met. The
-owner's existing approval is conditional on these gates; do not request
+the reviewed monitor/abort conditions are met. The owner has acknowledged the
+residual risk. The owner's existing approval is conditional on these gates;
+do not request
 duplicate approval for the same artifact and operation. It does not authorize
 retries, partition changes, permanent installation, or unrelated device
 commands.

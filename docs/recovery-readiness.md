@@ -201,13 +201,13 @@ of wrapper SHA-256
 XT2141-2, for read-only GPT inventory. It is not permission for retries,
 partition writes, installation, or unrelated device commands.
 
-**Still required before execution:** reconcile the historical checklist,
-procedure, and executable runbook (marked historical below); have the owner complete and report
-the fresh read-only preflight in the operation record; satisfy the reviewed
-monitor/abort conditions; and record the owner's awareness of the residual
-UFS, monitoring, unknown-geometry, and full-recovery risks. These are
-conditions on the existing conditional approval, not a request to repeat that
-approval. No agent has performed the preflight or accessed the phone.
+**Still required before execution:** complete the focused documentation
+re-review; have the owner complete and report the fresh read-only preflight in
+the operation record; and satisfy the reviewed monitor/abort conditions. The
+owner has acknowledged the disclosed residual UFS, monitoring,
+unknown-geometry, and full-recovery risks. These are conditions on the
+existing conditional approval, not a request to repeat that approval. No
+agent has performed the preflight or accessed the phone.
 
 **Residual risk:** “read-only GPT inventory” does not mean a side-effect-free
 UFS probe. Device initialization and controller behavior may change internal

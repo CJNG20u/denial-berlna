@@ -1454,6 +1454,9 @@ The recovery documents now separate those scopes and mark the Phase 4/5
 first-boot material and executable runbook historical. Kimi's independent
 operation review (`reports/phase-9-boot22-readiness-review.md`) says **READY TO
 REQUEST OWNER APPROVAL**, not authorization to execute. The owner has already
-given conditional approval for the exact r5 wrapper; fresh owner-side
-preflight and explicit risk acknowledgment are not yet recorded. No device
-operation was performed. Documentation follow-up review is pending.
+given conditional approval for the exact r5 wrapper and acknowledged the
+listed residual risks. Fresh owner-side preflight remains unrecorded. No device
+operation was performed. Kimi's review at `8488ac5` found the current
+`docs/risk-assessment.md` storage summary and Phase 5 runbook lacked current
+Phase 9 scope labels. These were corrected at `0bf1ec4`; a focused Kimi
+re-review of those changed documentation gates is pending.

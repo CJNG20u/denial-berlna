@@ -38,14 +38,12 @@ gate being satisfied. The owner also stated that no permanent flashing or
 storage writes are authorized. Do not request duplicate approval for this
 same operation.
 
-**Risk acknowledgment still outstanding:** the approval message does not
-explicitly acknowledge that (a) UFS/controller initialization may have
-side effects despite read-only block access, (b) event monitoring is
-incomplete, (c) no physical entry-array contents or userdata offset are
-known, and (d) full Android restoration and recovery after ABL loss remain
-NO-GO. The owner must confirm awareness of these disclosed limitations before
-execution. This is a risk acknowledgment/preflight gate, not a request for a
-second approval of the same operation.
+**Verified owner risk acknowledgment:** the owner has acknowledged the
+listed residual risks, explicitly including failed recovery and UFS
+controller state changes. The acknowledged scope also includes incomplete
+event monitoring, unknown physical entry-array contents/userdata offset, and
+full Android restoration and recovery after ABL loss remaining NO-GO. This
+acknowledgment is not a new approval and does not expand the operation scope.
 
 ## Recovery decision
 
@@ -70,7 +68,7 @@ operation.
 
 ## Preconditions still to be completed
 
-**Inaccessible / not performed by the lead:** fresh owner-side read-only
+**Pending / not performed by the lead:** fresh owner-side read-only
 preflight confirming device/build identity, unlocked/orange state, slot A,
 unchanged vbmeta, battery health and temperature, known-good cable, and
 monitoring setup. The owner must report the result without committing raw
@@ -110,5 +108,6 @@ it does not authorize retries or additional device commands.
   Android completion, identity, slot, vbmeta, battery and health.
 
 No partition-content read, mount, slot change, flash, erase, format, write,
-installation, or repair is authorized. The owner’s approval is conditional:
-if preflight, monitoring, recovery, or review conditions fail, do not boot.
+installation, or repair is authorized. The owner’s existing approval is
+conditional: if preflight, monitoring, recovery, or review conditions fail,
+do not boot.
