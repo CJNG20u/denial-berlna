@@ -4,6 +4,10 @@ source "$(dirname "$0")/../lib.sh"
 assert_no_device_ops
 umask 077
 mode=${3:-installed}
+if [[ $# == 4 ]]; then
+    [[ $mode == qualtrial ]]
+    previous=$(realpath -e "$4")
+fi
 [[ $mode == installed || $mode == qualtrial ]]
 root=$(realpath -e "${1:?private standalone root}")
 if [[ ${2:-} == --escape && $# == 2 ]]; then
@@ -32,11 +36,20 @@ if [[ $mode == emergency ]]; then
     python3 -I -B "$REPO_ROOT/scripts/host/standalone-escape.py" "$OUT_DIR" "$root" "$src"
 else
     python3 -I -B "$REPO_ROOT/scripts/host/standalone-inputs.py" "$OUT_DIR" "$fit" "$root" "$template" "$mode"
-    flags=(-I . -Wall -Wextra -Werror -Os "$src/target.c")
-    if [[ $mode == qualtrial ]]; then flags+=(-DQUALIFY); fi
-    cc -DTARGET_TEST "${flags[@]}" -o target-check
-    ./target-check
-    aarch64-linux-gnu-gcc -static -s "${flags[@]}" -o target
+    if [[ $# == 4 ]]; then
+        # Same R2 inspector and private headers. Only the RAM guard changes.
+        cmp inventory.h "$previous/inventory.h"
+        cmp target.h "$previous/target.h"
+        cp "$previous/target" target
+        echo '7904e5d0eaa68b89f9181946301b669bbfaccba8ee4ac4e09f56481dcfc6aa7c  target' | sha256sum -c --quiet -
+        echo '39baa8a69958f654728da4d79a49d86847e7f525f1031b752d88d9ed93478e0c  payload.dtb' | sha256sum -c --quiet -
+    else
+        flags=(-I . -Wall -Wextra -Werror -Os "$src/target.c")
+        if [[ $mode == qualtrial ]]; then flags+=(-DQUALIFY); fi
+        cc -DTARGET_TEST "${flags[@]}" -o target-check
+        ./target-check
+        aarch64-linux-gnu-gcc -static -s "${flags[@]}" -o target
+    fi
 fi
 [[ $(fdtget -ts payload.dtb /chosen bootargs) == "$(cat cmdline)" ]]
 sh -n init

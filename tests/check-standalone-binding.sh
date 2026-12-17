@@ -9,12 +9,18 @@ template=$(realpath -e "${2:?pinned GPT template}")
 base=("$OUT_DIR"/p9-fit-r6.*)
 (cd "$base" && sha256sum -c --quiet "$REPO_ROOT/kernel/phase9/discovery-r6.sha256")
 build=("$OUT_DIR"/p9-discovery.*)
-if [[ $# == 4 ]]; then
+if [[ $# == 4 || $# == 5 ]]; then
     bound=$(realpath -e "$3")
     store=$(realpath -e "$4")
     (cd "$bound" && sha256sum -c --quiet SHA256SUMS)
     cmp "$fit/root.pin" "$store/root.pin"
     [[ -f $store/userdata.ext4 && ! -L $store/userdata.ext4 && $(stat -c %s "$store/userdata.ext4") == 237371371520 ]]
+    if [[ $# == 5 ]]; then
+        seed=$(realpath -e "$5")
+        [[ -f $seed/root.img && ! -L $seed/root.img && $seed != *,* ]]
+        (cd "$seed" && echo 'c84c134e5f74b931e5204dab4a6c9472288b4213eb8ebdff04ed1c8b68815a77  root.img' | sha256sum -c --quiet -)
+        cmp "$fit/root.pin" "$seed/root.pin"
+    fi
     w=$(mktemp -d "$OUT_DIR/durable-test.XXXXXXXX")
 else
     [[ $# == 2 ]]
@@ -88,7 +94,7 @@ for key in expected_uuid boot_uuid; do
     ! cmp -s "$fit/target.h" "$key/target.h" || exit 1
     aarch64-linux-gnu-gcc -I "$key" -I "$fit" -DQUALIFY -static -Wall -Werror -Os -s pci.c -o "init/$key"
 done
-if [[ $# == 4 ]]; then
+if [[ $# == 4 || $# == 5 ]]; then
     # Copy allocated ranges only to a freshly synthesized virtual GPT, never
     # open the preserved image for writing or pass it directly to the guest.
     python3 -I - "$store/userdata.ext4" <<'COPY'
@@ -132,12 +138,21 @@ for lun in range(6):
         print(lun, length, h.hexdigest())
 CHECK
     }
+    stages=(cut refuse recover readback)
+    if [[ $# == 5 ]]; then
+        # Damage only the synthetic copy, before taking the protected baseline.
+        python3 -I -c 'f=open("3","r+b"); f.seek(163552*4096); f.write(b"!"); f.close()'
+        stages=(damage repair detached)
+    fi
     protected >baseline
-    for stage in cut refuse recover readback; do
+    for stage in "${stages[@]}"; do
         mode=0
         extra=
         kernel=$base/Image
         case $stage in
+            damage|repair) mode=1; kernel=$bound/obj/arch/arm64/boot/Image
+                extra="rescue.$stage=1"; expect='LEASE CLOSED' ;;
+            detached) extra=rescue.detached=1; expect='REPAIRED HOME' ;;
             cut|recover) mode=1; kernel=$bound/obj/arch/arm64/boot/Image; expect='LEASE CLOSED'
                 if [[ $stage == cut ]]; then extra=crash.stage=1; fi ;;
             refuse) extra=crash.check=1; expect='INCOMPLETE REFUSED' ;;
@@ -147,6 +162,10 @@ CHECK
         for i in {0..5}; do
             args+=(-drive "file=$i,format=raw,if=none,id=d$i" -device "ufs-lu,drive=d$i,bus=ufs0,lun=$i")
         done
+        if [[ $stage == repair ]]; then
+            args+=(-drive "file=$seed/root.img,format=raw,if=none,readonly=on,id=seed"
+                   -device virtio-blk-device,drive=seed)
+        fi
         guest=(qemu-system-aarch64 -M virt -cpu max -smp 4 -m 2048 -nic none -nographic -no-reboot \
             -kernel "$kernel" -initrd fixture -device ufs,id=ufs0 "${args[@]}" \
             -append "console=ttyAMA0 rdinit=/init panic=-1 virtual.write=$mode $extra")
@@ -176,6 +195,9 @@ CUT
         timeout -k 3 160 "${guest[@]}" >log 2>&1 ||
             { tail -12 log; exit 1; }
         grep -aE 'P10 |Power down|Synchronize Cache|^stage=|^lun=|: not found|^mount:|^blockdev:|EXT4-fs error|^/init:' log || :
+        if [[ $stage == repair || $stage == damage ]]; then
+            grep -aq "^P10 DONE $stage" log || exit 1
+        fi
         if [[ $mode == 1 ]]; then
             grep -aq 'P10 block flush admitted' log && grep -aq 'P10 final cache drain' log || exit 1
             [[ $(grep -ac 'P10 denied errno=121' log) == 3 ]] || exit 1

@@ -1,0 +1,17 @@
+# Only the external RAM qualification session needs continuous ACM evidence.
+# /new/etc is tmpfs. Keep the pinned guard's admission and watchdog intact.
+src=/new/usr/lib/berlna/session-guard
+dst=/new/etc/berlna-qualification-guard
+unit=/new/etc/systemd/system/berlna-session-guard.service.d/qualification.conf
+[ -c /dev/ttyGS0 ] && [ ! -e "$dst" ] && [ ! -L "$dst" ] &&
+    [ ! -e "$unit" ] && [ ! -L "$unit" ] &&
+    echo "e47fd77ef9f72f7ee9ec76971e22ccb07601dc4307892099c140605a3b1a58fc  $src" |
+    sha256sum -c - >/dev/null || stop guard-source
+sed '/^sample entry$/a\read -r stamp rest </proc/uptime && echo "P10 GUARD entry $stamp$temps" >/dev/ttyGS0 || fail telemetry
+/^[[:space:]]*sample running$/a\read -r stamp rest </proc/uptime && echo "P10 GUARD running $stamp$temps" >/dev/ttyGS0 || fail telemetry
+/^[[:space:]]*elapsed=/a\if (( elapsed >= 90 )); then echo "P10 GUARD limit" >/dev/ttyGS0 || fail telemetry; exit 0; fi
+' "$src" >"$dst" &&
+    echo "9ddc464e6baf4e86c39fa2a694a42fd8e73527835542dcb1f027a3e939ce5dad  $dst" | sha256sum -c - >/dev/null &&
+    chmod 0755 "$dst" &&
+    printf '[Service]\nExecStart=\nExecStart=/etc/berlna-qualification-guard\nEnvironment=BERLNA_SESSION_MAX_SEC=90\n' >"$unit" ||
+    stop guard-install

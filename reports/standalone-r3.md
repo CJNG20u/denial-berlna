@@ -104,3 +104,13 @@ or device write. Leave in fastboot. No persistent acceptance claim.
 cleared requesting R3c only. The reviewer verified the script digest and
 mocked launcher with wrong USB, wrong slot, wrong size and duplicate
 attempt refusals. Fresh owner approval and readiness still required.
+
+**Verified at ba671cb** — R3c approved and executed once with the reviewed
+320615a script. New manual fastboot session, one matching USB device,
+one aggregate response, three individual queries. Identity, build,
+unlocked state, running and active slot A and slot health passed.
+Boot reports slot support, boot_a 100663296 bytes and userdata
+237371371520 bytes. Four private responses retained with mode 0600.
+No rollback fields identified. Left in fastboot with no boot, reboot,
+slot change, retry or write. Approval spent. Persistent ABL loading
+and stored rollback indexes remain unverified.

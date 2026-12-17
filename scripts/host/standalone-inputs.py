@@ -43,7 +43,12 @@ if mode == 'qualtrial':
     with (out/'device-backup/images/boot_a.img').open('rb') as f:
         target.require(hashlib.file_digest(f,'sha256').hexdigest() == digest.decode(), 'boot archive')
     payload = (source/'qualify').read_text().replace('@BOOT@', digest.decode())
-Path('init').write_text((source/'init').read_text().replace('@ROOT@', pin[1]).replace(
+init = (source/'init').read_text()
+if mode == 'qualtrial':
+    point = 'marker "P10 VERIFIED RAM handoff"'
+    target.require(init.count(point) == 1, 'handoff location')
+    init = init.replace(point, (source/'qualification-guard').read_text() + point)
+Path('init').write_text(init.replace('@ROOT@', pin[1]).replace(
     '@SOURCE@', payload).replace('berlna.installed=1', 'berlna.' + mode + '=1'))
 # Preserve the hardware DT and command-line length. Change exactly the mode token.
 dtb = (fit/'payload.dtb').read_bytes()

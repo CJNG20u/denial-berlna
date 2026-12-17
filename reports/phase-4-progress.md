@@ -1791,3 +1791,29 @@ stream SHA-256 and size (2284248106 bytes). Explicit zeros still require
 full logical coverage. tests/test-standalone-stream.py passed corruption,
 ordering, truncation and fail-closed index tests on a synthetic fixture.
 No physical receiver, write authorization, device operation or CI run.
+
+**Verified at ba671cb** — [R3c](standalone-r3.md) passed once with the
+reviewed 320615a launcher. Boot slot support and both sizes match R2.
+Approval spent. No persistent acceptance or rollback evidence. No CI run.
+
+**Host tests after ba671cb** — check-standalone-binding.sh with a fifth
+argument (pinned root directory) passed three ARM64 virtual UFS guests.
+A deliberately changed virtual boot_a stayed damaged. A test guest
+truncated the root and created a home marker. The next restored the full
+root from read-only virtio, checked its digest, synced, published and
+revoked the scoped lease. The r6 guest without rescue media verified home
+and root. All six protected regions matched the pre-test baseline,
+including GPTs and 76 non-userdata partitions. This assumes an intact
+outer filesystem and selector. No physical transport activation.
+
+**Trial FIT only** — systemd previously sent guard output to the journal.
+External qualification now instruments a pinned guard copy in temporary
+/etc, transmits eight temperatures each sample and ends at 90 seconds.
+Only the changed initramfs and FIT were repacked, final SHA-256
+e7c2db3b684cffda4c86a4009bb3c5c7518cc1cd8af9b5f7abf098597344ec1d,
+placement GUARDED. tests/check-qualification-guard.sh passed ARM64 BusyBox
+installation and synthetic hot GPU, output failure and limit cases after
+fixing a test source path. tests/test-standalone-guard.py passed synthetic
+post-handoff PTY and timing cases. This receiver covers guard output only.
+No integrated boot monitor, production USB qualification, approved
+wrapper, physical boot, write or CI run.

@@ -17,8 +17,14 @@ parent=${node%27}
 if grep -qw virtual.write=1 /proc/cmdline; then
     for d in /dev/sd?; do blockdev --setro "$d" || stop ro; done
 fi
-/pci >/result && [ "$(tail -n1 /result)" = '0d0d2d7602e2f3d38e28dade70d75215a2ef97e2f228c77efc0caaaaabc2d774  -' ] ||
-    { head -1 /result; stop binding; }
+/pci >/result || stop binding
+boot=$(tail -n1 /result)
+case "$(cat /proc/cmdline)" in
+    *rescue.*)
+        # Verify both UUIDs and six GPTs even when the installed boot is damaged.
+        [ "$boot" = 'c80a038de5ce79983ffead698341309c5fb2581f5049a93e9c8192f875e35153  -' ] || stop damage-pin ;;
+    *) [ "$boot" = '0d0d2d7602e2f3d38e28dade70d75215a2ef97e2f228c77efc0caaaaabc2d774  -' ] || stop boot ;;
+esac
 echo "P10 VERIFIED SIX"
 mkdir /store
 . /root-store
@@ -38,13 +44,31 @@ if grep -qw virtual.write=1 /proc/cmdline; then
         sleep 160
         stop missed-cut
     fi
-    plain_file /store/.pending && [ "$(cat /store/.pending)" = partial ] &&
-        [ "$(cat /store/home/trial)" = durable ] &&
-        [ "$(cat /store/active)" = stable ] || stop incomplete
-    # The interrupted transaction must leave the old release intact.
-    (cd /store/stable && sha256sum -c /root.pin) || stop integrity
-    mv /store/.pending /store/quarantined && sync && umount /store || stop recover
-    echo 'P10 RECOVERED'
+    if grep -qw rescue.damage=1 /proc/cmdline; then
+        valid_store && [ ! -b /dev/vda ] && echo retained >/store/home/trial &&
+            echo damaged >/store/stable/root.img && sync && umount /store || stop damage
+        echo 'P10 DONE damage'
+    elif grep -qw rescue.repair=1 /proc/cmdline; then
+        valid_store && [ "$(cat /store/home/trial)" = retained ] &&
+            [ "$(stat -c %s /store/stable/root.img)" = 8 ] &&
+            [ "$(cat /store/stable/root.img)" = damaged ] &&
+            [ "$(cat /sys/block/vda/ro)" = 1 ] &&
+            [ "$(cat /sys/block/vda/size)" = 4718592 ] || stop source
+        tmp=$(mktemp -d /store/stable/.restore.XXXXXX) || stop space
+        cat /dev/vda >"$tmp/root.img" && sync &&
+            (cd "$tmp" && sha256sum -c /root.pin) || stop seed
+        mv -f "$tmp/root.img" /store/stable/root.img &&
+            rmdir "$tmp" && sync && umount /store || stop publish
+        echo 'P10 DONE repair'
+    else
+        plain_file /store/.pending && [ "$(cat /store/.pending)" = partial ] &&
+            [ "$(cat /store/home/trial)" = durable ] &&
+            [ "$(cat /store/active)" = stable ] || stop incomplete
+        # The interrupted transaction must leave the old release intact.
+        (cd /store/stable && sha256sum -c /root.pin) || stop integrity
+        mv /store/.pending /store/quarantined && sync && umount /store || stop recover
+        echo 'P10 RECOVERED'
+    fi
     echo 0 >"$gate" || stop revoke
     /deny "$node" 0 || stop open-$?
     if echo "$seq" >"$gate"; then stop reopen; fi
@@ -58,8 +82,14 @@ else
         umount /store && poweroff -f
         stop teardown
     fi
-    valid_store && [ "$(cat /store/quarantined)" = partial ] && [ "$(cat /store/home/trial)" = durable ] &&
-        (cd /store/stable && sha256sum -c /root.pin) && umount /store || stop readback
-    echo 'P10 DURABLE HOME'
+    if grep -qw rescue.detached=1 /proc/cmdline; then
+        [ ! -b /dev/vda ] && [ "$(cat /store/home/trial)" = retained ] &&
+            verify_release && umount /store || stop detached
+        echo 'P10 REPAIRED HOME'
+    else
+        valid_store && [ "$(cat /store/quarantined)" = partial ] && [ "$(cat /store/home/trial)" = durable ] &&
+            (cd /store/stable && sha256sum -c /root.pin) && umount /store || stop readback
+        echo 'P10 DURABLE HOME'
+    fi
 fi
 poweroff -f
