@@ -1838,3 +1838,15 @@ R2 headers, unchanged r6 hardware inputs. Corrected a multiline inspector
 result before final FIT. Integrated virtual UFS fixture, corrupt seed
 refusal, guard placement, isolated ACM PTY and replay cases passed.
 Projected wrapper only. No phone access, remote CI or persistent approval.
+
+**Independent Codex CLI [review](standalone-rescue-review.md) at 5809661**
+cleared host packaging after owner signature and one conditional RAM-only
+request. Owner record prepared privately, unsigned. No device operation.
+
+**Persistent check at 5809661** — host-only Python avb_verify parsing and
+salted SHA-256 over the signed 54415360-byte boot extent. The #24 v3
+prefix, R2 installed-root FIT and #24 padding fail the active descriptor
+with both retained and zero tails. Signed rollback locations 0 and 2
+both carry 34. Stored values remain unknown. The existing patched boot
+also differs from the signed descriptor. Unlocked persistent acceptance
+cannot be inferred from either comparison. No persistent clearance or CI.
