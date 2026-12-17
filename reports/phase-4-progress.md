@@ -1125,3 +1125,38 @@ rootfs was `6cea4766`.
   - Image `ccd16ce1…`, payload.itb `0ef07a60…`. The package is read-only.
   - The G1 r2 fallback still verifies.
   - Boot #16 awaits the owner's written approval.
+
+### 2026-12-17 · Boot #16 (P8-T2): touchscreen works on physical hardware — milestone
+
+The owner approved one `fastboot boot` (RAM only). The image was
+`ccd16ce1…` (payload.itb `0ef07a60…`), slot `a` was unchanged, the
+cool-board gate passed (`chg_therm` 30.3 °C) and the rootfs was `6cea4766`.
+
+- **Verified (console):**
+  - `BERLNA-TOUCH golden part=0 header=0xC7D7FA8D computed-be=0xC7D7FA8D
+    match` and `part=1 … 0x30F08290 … match`.
+  - `attempt=1 result=OK verified=yes`, with readback `bad=0`. There was
+    no `bring-up failed` and no NVT error lines.
+  - The input device is `NVTCapacitiveTouchScreen` (event2). The Denial
+    session and the session guard were active.
+- **Verified (owner and device):** the owner confirmed that touch works on
+  the Denial home screen.
+  - A 120 s capture of `/dev/input/event2` recorded 649,056 bytes (27,044
+    input events).
+  - The touch IRQ counted about 15,300 interrupts while touching. At idle
+    it ran about 11/s, far below a storm.
+  - chg-skin peaked at 34.9 °C, battery at 27 °C.
+- **Return to Android:** `reboot -f` dropped USB and the host saw no device
+  for over 6 minutes. The owner found the phone on the Android screen.
+  Android's uptime (610 s at the check) shows it booted straight after the
+  reboot, on slot `a`; it did not enumerate on USB until the owner woke
+  it.
+  - **Assumption:** the phone was not on USB while Android sat locked.
+    Boot #15's identical reboot enumerated at once.
+  - The next boot should ask the owner to wake the phone if ADB does not
+    return within 2 minutes.
+- **Milestone:** tag `milestone-boot16-touch` marks this commit. The
+  private copy `milestone-boot16/` holds the package, the signed record,
+  the pins, the harness and rootfs `6cea4766`, with SHA256SUMS.
+- **Deferred (nonblocking):** Codex note 6 (the stale 0006 comment). The
+  7/3-byte event-buffer writes turned out not to block start-up.

@@ -1,6 +1,9 @@
 # P8-T2 candidate: NT36675 golden CRCs from the image header (host only)
 
-**Status 2026-12-16: r1 reviewed GO** for host packaging and one temporary
+**Status 2026-12-17: booted (boot #16) — touch works on hardware.**
+See [progress](phase-4-progress.md).
+
+Earlier status: **r1 reviewed GO** for host packaging and one temporary
 diagnostic boot ([Codex review](phase-8-p8-t2-independent-review.md); no
 blocking findings). Nonblocking notes 1, 3, 4 and 5 are applied below as
 documentation only, so the reviewed Image is unchanged. Note 6 (the stale
