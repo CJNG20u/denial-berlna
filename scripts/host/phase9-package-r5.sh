@@ -33,7 +33,35 @@ cp "$review_report" "$tmp/out/REVIEW-REPORT"
 # Pin the exact copies that are later verified and packaged, avoiding a
 # check-then-copy race. This stays pending until review and owner signing.
 python3 -I -B scripts/host/phase9-review-pins.py \
-	"$gate_pins" "$tmp/out/REVIEW-RECORD" "$tmp/out/REVIEW-REPORT"
+	"$gate_pins" "$tmp/out/REVIEW-RECORD" "$tmp/out/REVIEW-REPORT" \
+	--repo "$REPO_ROOT" \
+	--pin-path kernel/phase9/discovery-r5-gate.pins \
+	--report-path reports/phase-9-r5-independent-review.md \
+	--source-path AGENTS.md \
+	--source-path kernel/phase9/inspect.c \
+	--source-path kernel/phase9/discovery-r5.sha256 \
+	--source-path scripts/host/phase9-repack.sh \
+	--source-path scripts/host/phase9-package-r5.sh \
+	--source-path scripts/host/phase9-review-pins.py \
+	--source-path scripts/host/review-record.py \
+	--source-path scripts/host/phase9_events.py \
+	--source-path tests/phase9-gpt.py \
+	--source-path tests/test-phase9-review-pins.py \
+	--source-path tests/phase4-regressions.py \
+	--source-path scripts/README.md
+
+source_commit=$(awk '$1 == "source" { print $2 }' "$gate_pins")
+[[ $source_commit =~ ^[0-9a-f]{40}$ ]] || die "invalid reviewed source commit pin"
+grep -Fqx "reviewer: Kimi K3.1 Pro" "$tmp/out/REVIEW-RECORD" ||
+	die "owner record does not name the reviewed Kimi reviewer"
+grep -Fqx "Reviewed commit $source_commit" "$tmp/out/REVIEW-RECORD" ||
+	die "owner record does not bind to the reviewed source commit"
+grep -Fqx "Reviewer: Kimi K3.1 Pro (separate model-specific OpenCode agent session)" \
+	"$tmp/out/REVIEW-REPORT" || die "review report identity mismatch"
+grep -Fqx "Reviewed commit: $source_commit" "$tmp/out/REVIEW-REPORT" ||
+	die "review report commit mismatch"
+grep -Fqx "Verdict: GO for host packaging only." "$tmp/out/REVIEW-REPORT" ||
+	die "review report does not grant host-packaging GO"
 
 declare -a expect
 uboot_sha=
@@ -113,5 +141,7 @@ printf '%s\n' \
 	payload.itb REVIEW-RECORD REVIEW-RECORD.sig REVIEW-REPORT DO-NOT-FLASH.txt \
 	monitor/monitor.py monitor/phase9_events.py monitor/SHA256SUMS >SHA256SUMS &&
 	sha256sum -c --quiet SHA256SUMS)
-mv -T "$tmp/out" "$pkg"
+mv -Tn -- "$tmp/out" "$pkg"
+[[ ! -e $tmp/out && -d $pkg ]] ||
+	die "package destination appeared concurrently; no output replaced"
 cat "$pkg/SHA256SUMS"

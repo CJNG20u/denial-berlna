@@ -35,10 +35,12 @@ target.
 `scripts/host/phase9-package-r5.sh` is a new host-only path. It:
 
 1. Rechecks all seven r5 candidate hashes and four pinned G2 platform inputs.
-2. Requires a non-pending `kernel/phase9/discovery-r5-gate.pins` naming exact
-   SHA-256 values for both `REVIEW-RECORD` and the independent review report.
-   The copied bytes are checked before parsing/signature verification, avoiding
-   a check-then-copy race.
+2. Requires a non-pending `kernel/phase9/discovery-r5-gate.pins` naming the
+   exact reviewed source commit and SHA-256 values for both `REVIEW-RECORD`
+   and the independent review report. It requires the source commit to be an
+   ancestor of `HEAD`, tracked files to be clean, and packaging sources to
+   match that reviewed commit. The copied record and report bytes are pinned
+   before parsing/signature verification, avoiding a check-then-copy race.
 3. Requires the owner-signed record to approve exactly the eleven artifact
    digests and verifies the signature with the existing external allowed
    signers file.
@@ -49,10 +51,11 @@ target.
 5. Labels the output RAM-only and non-authorizing. The package does not touch
    a phone and does not authorize any physical operation.
 
-The gate pin file intentionally remains `pending`; packaging must refuse until
-the independent report and final owner-signed record are pinned in a reviewed
-commit. The lead developer must not sign the record. Any exact signed record or
-review report change must fail the pin check.
+The source, record and report pin values intentionally remain `pending`;
+packaging must refuse until the independent report and final owner-signed
+record are pinned in a reviewed commit. The lead developer must not sign the
+record. Any exact signed record or review report change must fail the pin
+check.
 
 ## Prior evidence and limits
 
@@ -83,10 +86,14 @@ or per-operation approval gates.
 
 - `bash -n scripts/host/phase9-package-r5.sh`: PASS.
 - `python3 -I -B tests/test-phase9-review-pins.py`: PASS, including pending
-  refusal, exact record/report hashes, tampering and malformed ordering.
+  refusal, exact source-commit/record/report pins, clean Git provenance,
+  tampering, modified-source refusal and malformed ordering.
 - `python3 -I -B tests/test-review-record.py .`: PASS for the existing
   owner-signature and exact-digest gate.
 - Targeted `RegressionTests.test_phase9_review_pins_fail_closed`: PASS.
+- Updated provenance tests cover committed source ancestry, required tracked
+  report/pins, clean tracked worktree, and refusal after a packaging-source
+  change; no-clobber publication fixtures pass.
 - The saved seven r5 candidate hashes, five input hashes, monitor manifest
   and repository classifier digest were verified without rebuilding.
 

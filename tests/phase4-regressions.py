@@ -302,7 +302,7 @@ class RegressionTests(unittest.TestCase):
         result = self.command(sys.executable, "-I",
                               ROOT / "tests/test-phase9-review-pins.py")
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        self.assertIn("PASS pending pins refuse packaging", result.stdout)
+        self.assertIn("PASS pending source pin refused", result.stdout)
 
 
 if __name__ == "__main__":
