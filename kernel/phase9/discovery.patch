@@ -1,9 +1,10 @@
 --- a/drivers/ufs/core/ufshcd.c
 +++ b/drivers/ufs/core/ufshcd.c
-@@ -3088,0 +3089,12 @@
+@@ -3088,0 +3089,13 @@
 +#include "discovery.h"
 +static_assert(!IS_ENABLED(CONFIG_SCSI_UFS_BSG) && !IS_ENABLED(CONFIG_RPMB) &&
 +              !IS_ENABLED(CONFIG_BLK_DEV_BSG) && !IS_ENABLED(CONFIG_CHR_DEV_SG));
++static_assert(START_STOP == 0x1b && UFS_POWERDOWN_PWR_MODE == 3);
 +static_assert(TEST_UNIT_READY == 0 && REQUEST_SENSE == 3 && READ_6 == 8 &&
 +              INQUIRY == 0x12 && MODE_SENSE == 0x1a && READ_CAPACITY == 0x25 &&
 +              READ_10 == 0x28 && MODE_SENSE_10 == 0x5a && REPORT_LUNS == 0xa0 &&
@@ -13,16 +14,20 @@
 +              UPIU_QUERY_OPCODE_READ_FLAG == 5 && UPIU_QUERY_OPCODE_SET_FLAG == 6 &&
 +              QUERY_FLAG_IDN_FDEVICEINIT == 1);
 +
-@@ -3102,0 +3115,8 @@
+@@ -3102,0 +3116,12 @@
 +
 +	if (!berlna_discovery_cdb(cmd->cmnd[0], cmd->cmnd[1], cmd->cmd_len,
 +				  cmd->sc_data_direction == DMA_FROM_DEVICE,
-+				  cmd->sc_data_direction == DMA_NONE)) {
++				  cmd->sc_data_direction == DMA_NONE) &&
++	    !berlna_powerdown(cmd->cmnd, cmd->cmd_len, cmd->sc_data_direction == DMA_NONE,
++			      !scsi_bufflen(cmd), cmd->device == hba->ufs_device_wlun,
++			      hba->shutting_down, hba->pm_op_in_progress,
++			      !!(scsi_cmd_to_rq(cmd)->rq_flags & RQF_PM))) {
 +		scsi_build_sense(cmd, 0, DATA_PROTECT, 0x27, 0);
 +		scsi_done(cmd);
 +		return 0;
 +	}
-@@ -3401,0 +3422,10 @@
+@@ -3401,0 +3427,10 @@
 +
 +	if (cmd_type != DEV_CMD_TYPE_NOP) {
 +		const struct utp_upiu_query *q = &hba->dev_cmd.query.request.upiu_req;
@@ -89,3 +94,8 @@
 +	/* Discovery-only build. Keep all SCSI disks read-only on revalidation. */
 +	sdkp->write_prot = 1;
 +	set_disk_ro(sdkp->disk, 1);
+--- a/drivers/ufs/host/ufs-qcom.c
++++ b/drivers/ufs/host/ufs-qcom.c
+@@ -1448 +1448 @@
+-	hba->caps |= UFSHCD_CAP_RPM_AUTOSUSPEND;
++	/* Discovery does not permit runtime START STOP on the device WLUN. */

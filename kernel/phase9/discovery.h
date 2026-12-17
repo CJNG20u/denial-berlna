@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: GPL-2.0-only */
 /* Host-only discovery experiment. Numeric wire values are checked against
- * the pinned kernel at compile time. No passthrough or power commands. */
+ * the pinned kernel at compile time. No general passthrough or ordinary power commands. */
 static inline int berlna_discovery_cdb(unsigned int opcode, unsigned int action,
 				      unsigned int len, int data_in, int no_data)
 {
@@ -36,4 +36,14 @@ static inline int berlna_discovery_query(unsigned int opcode, unsigned int idn,
 	/* Read descriptor/attribute/flag, or request device initialization. */
 	return opcode == 1 || opcode == 3 || opcode == 5 ||
 	       (opcode == 6 && idn == 1 && !index && !selector);
+}
+
+/* ufshcd_execute_start_stop() on the device WLUN at final shutdown only. */
+static inline int berlna_powerdown(const unsigned char *cdb, unsigned int len,
+				  int no_data, int empty, int wlun, int shutdown,
+				  int pm_active, int pm_request)
+{
+	return len == 6 && no_data && empty && wlun && shutdown &&
+	       pm_active && pm_request && cdb[0] == 0x1b && !cdb[1] &&
+	       !cdb[2] && !cdb[3] && cdb[4] == 0x30 && !cdb[5];
 }

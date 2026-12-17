@@ -33,4 +33,8 @@ rail "$hc" vccq vreg_l9b_1p2
 rail "$phy" vdda-phy vreg_l10c_0p88
 rail "$phy" vdda-pll vreg_l6b_1p2
 [[ $(fdtget -tu "$w/ufs" "$hc" reset-gpios) == "$(fdtget -tu "$w/ufs" /soc@0/pinctrl@f100000 phandle) 175 1" ]]
+if [[ $# == 1 ]]; then
+    [[ ! -e $1 ]] || die "output exists"
+    cp "$w/ufs" "$1"
+fi
 echo "PASS isolated UFS host/PHY, four supplies and reset"

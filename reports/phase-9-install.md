@@ -63,3 +63,34 @@ the bounded trial guard with reviewed continuous protection before
 everyday use. Confirm only after verified service and storage health.
 Prove these in emulation and a separately reviewed temporary trial before
 any permanent change. [UFS gates and data protection](phase-9-ufs.md).
+
+## Disk kernel handoff and writable rescue fixture
+
+**Verified** with `tests/check-phase9-handoff.sh` on 2da22d3 plus
+this change. ARM64 QEMU virt, two CPUs, network disabled, a disposable
+128 MiB ext4 volume. The bootstrap and its trusted kernel and initramfs
+hashes were supplied outside that volume. Normal boot rejected a broken
+selector. A separate rescue boot checked the known release, mounted the
+fixture writable, atomically replaced the selector, synced and unmounted.
+All five e2fsck passes completed. A fresh boot copied the pinned kernel
+and second initramfs from disk to RAM, checked both, unmounted storage
+and used kexec_file_load. The second kernel checked the persistent data
+marker and switched into the disk root. Both boot and rescue rejected a
+damaged second initramfs.
+
+**Limits** — this tests a deliberately small trusted fixture and selector
+repair. Both kernel stages use the same emulation Image. It does not
+authenticate the mutable disk root, handle hostile filesystems, restore
+a missing system tree, or demonstrate a standalone phone bootstrap.
+The physical discovery build intentionally has kexec disabled. The
+QEMU helper and writable mode are absent from its ramdisk.
+
+**Architecture decision** — keep all 76 non-userdata partitions unchanged.
+The existing boot chain loads the installed Android boot image on normal
+startup. See [the chainload design](../bootloader/README.md) and
+[recovery strategy](../docs/recovery-strategy.md). Boot #17 received
+its first stage over USB. No verified path from that unchanged installed
+boot chain to a Linux kernel on userdata has been established. A durable
+bootstrap needs an independently verified entry point. Do not infer
+permission to replace boot_a from permission to repurpose userdata.
+Do not change the Android slot, vendor_boot, firmware or GPT.

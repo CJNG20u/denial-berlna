@@ -1,0 +1,40 @@
+#!/bin/sh
+# QEMU virt only. Bootstrap and rescue policy are outside the writable store.
+export PATH=/bin
+/bin/busybox --install -s /bin
+stop() { echo "P9 $*"; sync; poweroff -f; sleep 10; }
+mount -t devtmpfs devtmpfs /dev || stop DEV
+mount -t proc proc /proc || stop PROC
+mount -t sysfs sysfs /sys || stop SYS
+if [ -f /second-stage ]; then
+    grep -qw 'p9.second=1' /proc/cmdline || stop COMMAND
+    mount -t ext4 -o ro,noload /dev/vda /store || stop SECOND-MOUNT
+    read -r active </store/active || stop NO-SELECTOR
+    [ "$active" = stable ] && [ "$(cat /store/home/data)" = retained ] || stop DATA
+    echo "P9 SECOND KERNEL"
+    exec switch_root /store /bin/busybox sh /finish
+fi
+# Refuse writes during normal selection. Never follow a disk-supplied path.
+mount -t ext4 -o ro,noload /dev/vda /store || stop RESCUE-MOUNT
+verify() {
+    cp /store/stable/Image /Image && cp /store/stable/second.gz /second.gz &&
+        sha256sum -c /pins
+}
+if grep -qw 'p9.rescue=1' /proc/cmdline; then
+    # Trusted test disk only. Explicit repair of the selector only.
+    verify || stop DAMAGED
+    umount /store && mount -t ext4 /dev/vda /store || stop REPAIR-MOUNT
+    [ ! -e /store/.pending ] && [ ! -L /store/.pending ] &&
+        [ -f /store/active ] && [ ! -L /store/active ] || stop INVALID
+    echo stable >/store/.pending && sync &&
+        mv -f /store/.pending /store/active && sync &&
+        umount /store || stop REPAIR-FAILED
+    stop REPAIRED
+fi
+read -r active </store/active && [ "$active" = stable ] || stop RESCUE
+verify || stop DAMAGED
+umount /store || stop UNMOUNT
+echo "P9 LOADING"
+# A successful call never returns.
+/load
+stop LOAD-FAILED

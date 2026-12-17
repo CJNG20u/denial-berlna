@@ -1,0 +1,19 @@
+#!/bin/sh
+export PATH=/bin
+/bin/busybox --install -s /bin
+mount -t devtmpfs devtmpfs /dev
+mount -t proc proc /proc
+mount -t sysfs sysfs /sys
+if insmod /pci.ko; then
+    for i in $(seq 1 25); do
+        [ -e /sys/class/block/sdf ] && break
+        sleep 1
+    done
+    sleep 2
+    for d in /sys/class/block/sd?; do
+        echo "P9 LUN $(readlink -f "$d") ro=$(cat "$d/ro") sectors=$(cat "$d/size")"
+    done
+    /pci-inspect && echo "P9-VIRTUAL-UFS PASS"
+    if /inspect-ufs; then echo "P9 WRONG TRANSPORT ACCEPTED"; else echo "P9 PCI REFUSED"; fi
+fi
+poweroff -f

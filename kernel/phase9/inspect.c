@@ -1,0 +1,197 @@
+// SPDX-License-Identifier: GPL-2.0-only
+// Read-only UFS inventory. No partition data, GUIDs or device identities logged.
+// Build only on little-endian hosts. The supported GPT layout is deliberately narrow.
+#define _GNU_SOURCE
+#include <fcntl.h>
+#include <limits.h>
+#include <linux/fs.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/ioctl.h>
+#include <sys/stat.h>
+#include <unistd.h>
+
+#if __BYTE_ORDER__ != __ORDER_LITTLE_ENDIAN__
+#error little endian required
+#endif
+enum { sector = 4096, maxparts = 128 };
+struct part {
+	unsigned char type[16], guid[16];
+	uint64_t first, last, attr;
+	uint16_t name[36];
+};
+struct header {
+	char sig[8];
+	uint32_t revision, len, crc, reserved;
+	uint64_t current, other, first, last;
+	unsigned char disk[16];
+	uint64_t start;
+	uint32_t count, width, table_crc;
+};
+_Static_assert(sizeof(struct part) == 128 && __builtin_offsetof(struct header, table_crc) == 88,
+	       "GPT layout");
+
+static uint32_t crc32(const void *buf, size_t len)
+{
+	const unsigned char *b = buf;
+	uint32_t c = ~0U;
+	while (len--) {
+		c ^= *b++;
+		for (int i = 0; i < 8; ++i)
+			c = (c >> 1) ^ ((c & 1) ? 0xedb88320U : 0);
+	}
+	return ~c;
+}
+
+static int header_ok(int fd, struct header *h, uint64_t at, uint64_t other)
+{
+	if (pread(fd, h, 92, at * sector) != 92)
+		return 0;
+	uint32_t saved = h->crc;
+	h->crc = 0;
+	return !memcmp(h->sig, "EFI PART", 8) && h->revision == 0x10000 &&
+		h->len == 92 && !h->reserved && h->current == at && h->other == other &&
+		h->count && h->count <= maxparts && h->width == sizeof(struct part) &&
+		memcmp(h->disk, (char[16]){0}, 16) && crc32(h, 92) == saved;
+}
+
+static int tables(int fd, uint64_t bytes, struct part *parts)
+{
+	struct header a, b;
+	struct part mirror[maxparts];
+	if (bytes < 12 * sector || bytes % sector || bytes > (1ULL << 40))
+		return 0;
+	uint64_t end = bytes / sector - 1;
+	if (!header_ok(fd, &a, 1, end) || !header_ok(fd, &b, end, 1))
+		return 0;
+	ssize_t n = a.count * sizeof(*parts);
+	uint64_t blocks = (n + sector - 1) / sector;
+	if (memcmp(a.disk, b.disk, 16) || a.first != b.first || a.last != b.last ||
+	    a.first > a.last || a.count != b.count || a.table_crc != b.table_crc ||
+	    a.start != 2 || b.start != end - blocks || a.first < 2 + blocks ||
+	    a.last >= b.start || pread(fd, parts, n, a.start * sector) != n ||
+	    pread(fd, mirror, n, b.start * sector) != n ||
+	    memcmp(parts, mirror, n) || crc32(parts, n) != a.table_crc)
+		return 0;
+	for (unsigned i = 0; i < a.count; i++) {
+		struct part *p = parts + i;
+		if (!memcmp(p, &(struct part){0}, sizeof(*p)))
+			continue;
+		if (!memcmp(p->type, (char[16]){0}, 16) || !memcmp(p->guid, (char[16]){0}, 16) ||
+		    !p->name[0] || p->first < a.first || p->last > a.last || p->first > p->last)
+			return 0;
+		for (unsigned j = 0; j < i; j++) {
+			struct part *q = parts + j;
+			if (q->first && (!memcmp(p->guid, q->guid, 16) ||
+			    (p->first <= q->last && p->last >= q->first)))
+				return 0;
+		}
+	}
+	return 1;
+}
+
+struct entry { char disk; int index; const char *name; uint64_t bytes; };
+#include "inventory.h"
+
+static int matches(char disk, uint64_t bytes, const struct part *parts)
+{
+	int present = 0, expected = 0, capacity = 0;
+	for (int i = 0; i < maxparts; i++)
+		present += !!parts[i].first;
+	for (size_t i = 0; i < sizeof(reference) / sizeof(*reference); i++) {
+		const struct entry *e = &reference[i];
+		if (disk != e->disk)
+			continue;
+		if (!e->index) {
+			capacity = e->bytes == bytes;
+			continue;
+		}
+		expected++;
+		const struct part *p = &parts[e->index - 1];
+		if (!p->first || (p->last - p->first + 1) * sector != e->bytes)
+			return 0;
+		size_t len = strlen(e->name);
+		for (size_t j = 0; j < 36; j++)
+			if (p->name[j] != (j < len ? e->name[j] : 0))
+				return 0;
+	}
+	return capacity && expected == present;
+}
+
+#ifdef FIXTURE
+int main(int argc, char **argv)
+{
+	struct part parts[maxparts] = {0};
+	struct stat st;
+	int fd = argc == 2 ? open(argv[1], O_RDONLY | O_NOFOLLOW) : -1;
+	return !(fd >= 0 && !fstat(fd, &st) && S_ISREG(st.st_mode) &&
+		 tables(fd, st.st_size, parts) && matches('e', st.st_size, parts));
+}
+#else
+static int sysvalue(char letter, int number, const char *field, uint64_t value)
+{
+	char path[128], text[64], expected[64];
+	snprintf(path, sizeof(path), "/sys/class/block/sd%c%d/%s", letter, number, field);
+	snprintf(expected, sizeof(expected), "%llu\n", (unsigned long long)value);
+	FILE *f = fopen(path, "r");
+	if (!f)
+		return 0;
+	int ok = fgets(text, sizeof(text), f) && !strcmp(text, expected);
+	fclose(f);
+	return ok;
+}
+
+static int inspect(char letter, unsigned *seen, uint64_t *offset)
+{
+	char node[] = "/dev/sda", sys[] = "/sys/class/block/sda", path[PATH_MAX];
+	node[sizeof(node)-2] = sys[sizeof(sys)-2] = letter;
+	if (!realpath(sys, path) || !strstr(path, "/1d84000.ufshc/"))
+		return 0;
+	int fd = open(node, O_RDONLY | O_NOFOLLOW | O_CLOEXEC), ro, block;
+	uint64_t bytes;
+	struct stat st;
+	struct part parts[maxparts] = {0};
+	if (fd < 0 || fstat(fd, &st) || !S_ISBLK(st.st_mode) ||
+	    ioctl(fd, BLKROGET, &ro) || ro != 1 || ioctl(fd, BLKSSZGET, &block) ||
+	    block != sector || ioctl(fd, BLKGETSIZE64, &bytes) || !tables(fd, bytes, parts))
+		return 0;
+	close(fd);
+	for (char d = 'a'; d <= 'f'; d++) {
+		if (!matches(d, bytes, parts))
+			continue;
+		unsigned bit = 1U << (d - 'a');
+		if (*seen & bit)
+			return 0;
+		*seen |= bit;
+		for (int i = 0; i < maxparts; i++) {
+			const struct part *p = &parts[i];
+			if (!p->first)
+				continue;
+			if (!sysvalue(letter, i+1, "ro", 1) ||
+			    !sysvalue(letter, i+1, "start", p->first * 8) ||
+			    !sysvalue(letter, i+1, "size", (p->last - p->first + 1) * 8))
+				return 0;
+		}
+		if (d == 'e')
+			*offset = parts[26].first * sector;
+		return 1;
+	}
+	return 0;
+}
+
+int main(void)
+{
+	unsigned seen = 0;
+	uint64_t offset = 0;
+	for (char d = 'a'; d <= 'f'; d++)
+		if (!inspect(d, &seen, &offset))
+			return 1;
+	if (seen != 63 || !offset || !access("/sys/class/block/sdg", F_OK))
+		return 1;
+	printf("6 LUNs 77 partitions RO dual-GPT match userdata_offset=%llu\n",
+	       (unsigned long long)offset);
+	return 0;
+}
+#endif

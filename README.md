@@ -35,7 +35,7 @@ remains unverified. See [recovery readiness](docs/recovery-readiness.md).
 | 6D–6H. [Native graphics, input and userspace](docs/phase-6-plan.md) | Host development followed by physical tests in Phase 8 |
 | 7. [Denial Mobile graphical session](reports/phase-7-graphics.md) | QEMU RAM transfer and software GLES on Bochs |
 | 8. [Physical graphical session](reports/phase-8-boot17.md) | Boot #16 touch baseline and boot #17 GPU milestone preserved |
-| 9. [Persistent installation](reports/phase-9-install.md) | ARM64 QEMU root, shared home and update rollback tested. Physical UFS pending |
+| 9. [Persistent installation](reports/phase-9-install.md) | ARM64 QEMU root, shared home and update rollback tested. [Virtual UFS](reports/phase-9-discovery.md) passed. Physical UFS pending |
 | Further device experiments | **NO-GO**: see [docs/boot-blockers.md](docs/boot-blockers.md) and [docs/recovery-plan.md](docs/recovery-plan.md) §7 |
 
 Build instructions and handoff: [docs/BUILDING.md](docs/BUILDING.md). Historical build results: [reports/build-report.md](reports/build-report.md).

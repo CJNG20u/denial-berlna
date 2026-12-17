@@ -1308,3 +1308,24 @@ No new phone access. Documentation only, no CI requested.
   loading and recovery after storage damage. Next review the restricted
   discovery path, including rejected management requests, power
   transitions and rescue. No permanent writes authorized.
+
+### P9 discovery r2 and disk handoff · host evidence
+
+**Verified** on 2da22d3 plus this change. [Review packet](phase-9-discovery.md)
+and [disk handoff](phase-9-install.md). No physical action or new CI run.
+
+- Built the restricted GPU-enabled ARM64 kernel, private discovery
+  ramdisk and FIT. No Android boot wrapper. All seven r2 pins verified.
+- Six synthetic UFS LUNs and 77 read-only partitions in QEMU. r1
+  refused shutdown START STOP. r2 permits only the exact PM power-down
+  command at shutdown on the device WLUN. QEMU shutdown passed with
+  writable backing files. Expected WRITE_ATTR refusals remain.
+- Host GPT fixture passed with ten negative cases. QEMU test of the
+  exact r2 Image and ramdisk without storage refused at 35.88 s.
+- Separate ARM64 exercise repaired a broken selector, verified and
+  loaded the second kernel and initramfs from disk and reached the disk
+  root with saved data. Corrupt initramfs refused in both modes.
+- **Inaccessible** — physical UFS and writable rescue, and an independent
+  first stage with all other 76 partitions unchanged. Independent review
+  required before packaging. The owner must approve any physical trial
+  separately. Permanent installation remains blocked.

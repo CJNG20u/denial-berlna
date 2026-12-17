@@ -28,5 +28,16 @@ int main(void)
 	assert(!berlna_discovery_cdb(0x42, 0, 10, 1, 0)); /* UNMAP */
 	assert(!berlna_discovery_cdb(0x8a, 0, 16, 1, 0)); /* WRITE(16) */
 	assert(!berlna_discovery_query(4, 1, 0, 0)); /* WRITE_ATTR */
+	unsigned char cdb[] = {0x1b, 0, 0, 0, 0x30, 0};
+	for (unsigned int mask = 0; mask < 64; mask++)
+		assert(berlna_powerdown(cdb, 6, mask&1, mask&2, mask&4, mask&8,
+				       mask&16, mask&32) == (mask == 63));
+	for (unsigned int j = 0; j < sizeof(cdb); j++) {
+		for (unsigned int bit = 1; bit < 256; bit *= 2) {
+			cdb[j] ^= bit;
+			assert(!berlna_powerdown(cdb, 6, 1, 1, 1, 1, 1, 1));
+			cdb[j] ^= bit;
+		}
+	}
 	puts("PASS discovery CDB and query predicates");
 }
