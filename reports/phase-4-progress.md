@@ -1431,3 +1431,26 @@ closed. The corrected invocation passed the exact source, record and report
 pins and Git provenance. No artifacts were changed. The review-report/pin
 documentation commit `1f34082` used `[skip ci]`; no hosted CI result is
 claimed.
+
+### Phase 9 · recovery-readiness scope reconciliation for boot #22
+
+**Verified:** the earlier blanket **NO-GO to any experimental boot** was
+broader than the later Phase 8A distinction and the physical evidence from
+boots #18–21. All four returned to Android on slot A with matching vbmeta
+records; #18 required owner power-key recovery, while #19–21 returned after
+monitored Linux refusal/result. Boot #21 validated only the two GPT headers
+on the first physical disk, not either entry array.
+
+**Still NO-GO:** full restoration of the installed Android build, recovery
+after ABL loss, and permanent boot/storage modifications. The exact installed
+boot, current `super`, device-unique data and trusted blankflash remain
+unavailable. The RAM-only results do not guarantee the next return or prove a
+side-effect-free UFS probe.
+
+The recovery documents now separate those scopes and mark Phase 4/5
+first-boot material historical. Kimi's independent operation review
+(`reports/phase-9-boot22-readiness-review.md`) says **READY TO REQUEST OWNER
+APPROVAL**, not authorization to execute. The owner has already given
+conditional approval for the exact r5 wrapper; fresh owner-side preflight and
+explicit risk acknowledgment are not yet recorded. No device operation was
+performed. Documentation follow-up review is pending.

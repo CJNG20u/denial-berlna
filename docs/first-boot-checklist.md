@@ -1,6 +1,11 @@
 # First temporary boot review gate
 
-**NO-GO.** This document records conditions for review. It grants no authorization and contains no device commands.
+**Historical Phase 4/5 checklist.** This table records the earlier diagnostic
+boot gate and does not describe the Phase 9 r5 operation. Its status and
+artifact-specific rows must not be used to approve or execute boot #22. Use
+[current recovery-readiness scope](recovery-readiness.md#9-phase-9-ram-only-discovery-gate-boot-22)
+and the [Phase 9 boot #22 operation record](../reports/phase-9-boot22-operation.md).
+This document grants no authorization and contains no current device command.
 
 **Verified update after Phase 5H.** The owner reports the fifth trial and
 the [preserved capture](../reports/phase-5h-physical-boot.md) confirms Linux

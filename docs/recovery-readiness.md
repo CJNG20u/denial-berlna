@@ -1,9 +1,16 @@
 # Phase 4 recovery readiness
 
-**NO-GO to execute recovery or any experimental boot.** Scope is XT2141-2
-RETUS, berlna, installed Android 13 build `T1RM33.1-110-17-8-2`. This is a
-host-side assessment. An unlocked bootloader and a modified boot image remain
-the recorded device state. Phase 4.6 audited a complete official
+**Status is scope-specific.** Full restoration of the current Android
+installation, permanent boot/storage changes, and recovery after loss of ABL
+remain **NO-GO**. A bounded RAM-only discovery boot is a separate, non-writing
+trial class: boots #18–21 now provide verified return evidence, but do not
+prove that another boot is harmless or guarantee return. Boot #22 remains
+conditional on its operation record, required preflight, and the owner's
+existing exact written approval. This document grants no device authorization.
+
+Scope is XT2141-2 RETUS, berlna, installed Android 13 build
+`T1RM33.1-110-17-8-2`. This is a host-side assessment. An unlocked bootloader
+and a modified boot image remain the recorded device state. Phase 4.6 audited a complete official
 `T1RMS33.1-110-17-12` package obtained through Motorola Software Fix; see
 [the Phase 4.6 report](../reports/phase-4.6-progress.md). [Phase 3.6 extraction
 evidence](../reports/phase-3.6-installed-firmware.md)
@@ -63,11 +70,22 @@ them may be performed by an agent, and none is authorized by this document.
 4. **User data.** Decide separately whether user-data extraction is needed; it
    requires explicit approval and private encrypted storage.
 
-Until 1–3 exist, the recovery gate cannot open regardless of host progress.
+Items 1–3 remain blockers for **full restoration and permanent/modifying
+operations** regardless of host progress. For a temporary RAM-only diagnostic,
+see the separate, still-conditional gate in §9; it does not close any
+full-restoration gap.
 
 ## Closure criteria
 
-An owner and independent reviewer must identify the exact boot and recovery artifacts, verify trusted provenance and anti-rollback compatibility for every relevant stage, and record a safe return path to the current Android configuration. Record the user-data restoration coverage separately. Preserve the current slot and lock state. An older slot, generic recovery image, or a self-consistent AVB signature leaves the gate closed. See the [first-boot checklist](first-boot-checklist.md).
+For a **full restore or permanent/modifying operation**, an owner and
+independent reviewer must identify the exact boot and recovery artifacts,
+verify trusted provenance and anti-rollback compatibility for every relevant
+stage, and record a safe return path to the current Android configuration.
+Record user-data restoration coverage separately. Preserve the current slot
+and lock state. An older slot, generic recovery image, or a self-consistent
+AVB signature leaves that gate closed. A bounded RAM-only diagnostic has the
+separate §9 gate and is not evidence that these closure criteria are met.
+See the [first-boot checklist](first-boot-checklist.md).
 
 ## What Phase 4.5 added (host evidence only)
 
@@ -87,31 +105,34 @@ An owner and independent reviewer must identify the exact boot and recovery arti
   It closes the *artifact* gap for a full restore to 17-12, not the *authorization*
   or *return-path* gaps. The DTBs are byte-identical to the installed build.
 
-None of this changes the recovery decision: **NO-GO** until the exact artifacts,
-their provenance, rollback compatibility and a verified return path exist.
+None of this changes the **full-restore/permanent-operation** decision:
+**NO-GO** until the exact artifacts, their provenance, rollback compatibility
+and a verified full recovery path exist. The separate temporary RAM-only
+assessment is recorded in §9.
 
 ## Phase 8A re-assessment (2026-12-15, host only)
 
-**Verdict: recovery readiness remains NO-GO under the closure criteria above.**
-Nothing new closes an Inaccessible item. The assessment now separates the
-two recovery questions, because the next trials write nothing to the phone.
+**Verdict: full-recovery readiness remains NO-GO under the closure criteria
+above.** Nothing in this Phase 8A assessment closed an Inaccessible full-
+restore item. It separated the RAM-only return question from full restore;
+Phase 9 later adds evidence for the former in §9.
 
 | Question | Evidence | Status |
 |---|---|---|
-| Can a RAM-only trial return to the installed Android? | `fastboot boot` writes no partition. Boots 1–4 returned to Android after a reset, with slot `_a` and the vbmeta digest unchanged where recorded ([5D](../reports/phase-5d-first-boot-results.md), [5F](../reports/phase-5f-progress.md), [5G](../reports/phase-5g-progress.md), [5H](../reports/phase-5h-progress.md)). The fifth boot's return is **owner-reported** (below); its slot and vbmeta digest were not recorded. The Phase 8 kernel passes the storage gate with no exception, keeps `ufshc@1d84000` disabled and adds no storage driver (`tests/check-phase8.sh`). `panic_on_oops=1 panic=45` resets on a kernel oops. | **Evidenced for RAM-only trials**, subject to the owner's decision. The new native display path drives panel rails and the reset line, so a dark panel is possible. The return path does not depend on the panel. |
-| Can a damaged Android installation be restored to its current state? | Backup: both slots of the 19-partition boot chain, including the Magisk-patched `boot_a` that is running now. With the bootloader unlocked (`orange`), that image restores the current boot exactly. The missing stock 17-8-2 `boot` matters only to remove Magisk or relock. **Missing:** the installed 17-8-2 `super` (system/vendor), device-unique partitions (persist, modem state, calibration; excluded by design), userdata, and any trusted blankflash. The official 17-12 package restores a working Android but raises rollback 34 → 37, with no way back to 17-8-2. | **NO-GO** (unchanged). Not exercised by any planned Phase 8 trial. |
+| Can a RAM-only trial return to the installed Android? | Phase 4/5 history is listed below. Phase 9 adds four physical returns: #18 returned after owner power-key recovery from U-Boot fatal 56; #19–21 returned after monitored refusal/result. The reports record slot A and unchanged vbmeta on #18–21; #19–21 reached Linux/UFS, while #21 validated both headers on the first physical disk but stopped before entry arrays. See [#18](../reports/phase-9-boot18.md), [#19](../reports/phase-9-boot19.md), [#20](../reports/phase-9-boot20.md), and [#21](../reports/phase-9-boot21.md). | **Return demonstrated, not guaranteed.** This evidence supports a separate bounded-trial assessment; it does not prove zero UFS/controller side effects or ensure #22 will return. |
+| Can a damaged Android installation be restored to its current state? | Backup: both slots of the 19-partition boot chain, including the Magisk-patched `boot_a` that is running now. With the bootloader unlocked (`orange`), that image restores the current boot exactly. The missing stock 17-8-2 `boot` matters only to remove Magisk or relock. **Missing:** the installed 17-8-2 `super` (system/vendor), device-unique partitions (persist, modem state, calibration; excluded by design), userdata, and any trusted blankflash. The official 17-12 package restores a working Android but raises rollback 34 → 37, with no way back to 17-8-2. | **NO-GO** (unchanged). The Phase 9 RAM-only returns do not exercise full restoration. |
 
 **Legitimate exact-firmware sources, re-checked.** A web search on
 2026-12-15 found no Motorola- or Lenovo-hosted download of `T1RM33.1-110-17-8-2`.
 Software Fix (Phase 4.6) remains the only official channel found, and it
 offered 17-12. Third-party listings remain untrusted and were not downloaded.
 
-**Practical significance of the gaps.** For RAM-only trials the gaps do not
-change the return path. They matter only if Android storage is damaged by
-something outside the plan (for example, a mistaken flash). Then the result
-is either a one-way upgrade to 17-12 or loss of device-unique data. The owner
-accepts or refuses that risk before each trial. No agent can make that
-decision.
+**Practical significance of the gaps.** The missing full-restore artifacts
+are not part of the intended RAM-only path, which writes no partition. They
+remain consequential if a device or firmware fault damages Android, and do
+not prove that UFS initialization has no controller side effects or guarantee
+return. The owner decides whether to accept residual risk for each operation;
+no agent can make that decision.
 
 **Owner confirmation, fifth boot (recorded 2026-12-15).** The owner reports
 that after the fifth temporary Linux boot the phone returned to Android and
@@ -150,3 +171,56 @@ It does not change the full-restore verdict.
 So the full-restore gaps are unchanged and cannot be closed from the host:
 the 17-8-2 `super`, the device-unique partitions and a trusted blankflash.
 None of them is on the RAM-only return path, which writes nothing.
+
+## 9. Phase 9 RAM-only discovery gate (boot #22)
+
+This section resolves the earlier blanket wording “NO-GO to any experimental
+boot” for the narrowly scoped, temporary RAM-only discovery trial. It does
+**not** declare full recovery ready and does **not** authorize a device
+operation.
+
+**Verified physical recovery evidence:** the owner/host reports for boots
+#18–21 record return to Android on slot A with matching vbmeta. Boot #18
+required owner power-key recovery after U-Boot fatal 56. Boots #19–21 had a
+monitored Linux return after refusal/result. Boot #21 read both GPT headers on
+the first physical disk and stopped before the entry arrays. No partition
+write, flash, erase, format, slot change, or filesystem mount was reported.
+These four outcomes improve the evidence for the RAM-only return path; they
+are not a guarantee and do not rule out UFS controller or firmware state
+changes.
+
+**Independent request-readiness review:** Kimi K3.1 Pro reviewed the packaged
+boot #22 operation and returned **READY TO REQUEST OWNER APPROVAL**, not
+permission to execute. See
+[`phase-9-boot22-readiness-review.md`](../reports/phase-9-boot22-readiness-review.md)
+and the exact [operation record](../reports/phase-9-boot22-operation.md).
+The owner has supplied a conditional written approval for one RAM-only boot
+of wrapper SHA-256
+`a271057658dd638bef3e22eff1ab19468f1e9c26dcfb65d5236640d38a7c59a6`, on
+XT2141-2, for read-only GPT inventory. It is not permission for retries,
+partition writes, installation, or unrelated device commands.
+
+**Still required before execution:** reconcile the historical checklist and
+procedure notes (marked historical below); have the owner complete and report
+the fresh read-only preflight in the operation record; satisfy the reviewed
+monitor/abort conditions; and record the owner's awareness of the residual
+UFS, monitoring, unknown-geometry, and full-recovery risks. These are
+conditions on the existing conditional approval, not a request to repeat that
+approval. No agent has performed the preflight or accessed the phone.
+
+**Residual risk:** “read-only GPT inventory” does not mean a side-effect-free
+UFS probe. Device initialization and controller behavior may change internal
+state; asynchronous filtering may miss events; physical entry arrays and the
+userdata offset remain unknown. Full restore remains **NO-GO** because the
+exact installed-build boot, current `super`, device-unique data, and trusted
+blankflash/recovery path are missing. The owner's goal not to return to
+Android does not close those gaps.
+
+The boot #20 limits remain in force without relaxation: one attempt; private
+capture and packaged monitor/classifier verified before use; monitor invoked
+from the package's `monitor/` directory with Python assertions enabled;
+exclusive host control; cool gate; eight valid thermal zones; battery and GPU
+limits; 20-second handoff window; return target by 55 seconds after handoff;
+60-second operator deadline; immediate return on refusal, inventory, anomaly,
+or incomplete evidence; complete late-capture replay before accepting results.
+The detailed values and owner preflight fields are in the operation record.

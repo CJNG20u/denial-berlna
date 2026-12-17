@@ -23,8 +23,13 @@ Device-unique data (irreplaceable, holds IMEI/calibration/keys): `persist`, `pro
 `modemst2`, `fsg_*`, `fsc`, `utags`, `utagsBackup`, `hw`, `cid`, `devinfo`, `frp`, `carrier`,
 `uefivarstore`, `rtice`, `kpan`, `logfs`. Also never touch the GPT/partition tables (`sda`–`sdf` whole disks).
 
-The only partitions a future, approved experiment might touch: `boot_b`/`vendor_boot_b`/`dtbo_b` (inactive slot) and,
-much later, `userdata`. **RAM boot (`fastboot boot`) is preferred because it writes no partition.** It is *not* risk-free: a booted kernel can still damage hardware through wrong regulator settings or write storage if storage drivers are enabled. See `boot-blockers.md` P3.
+The current host-only installation proposal is a Denial bootstrap on `boot_a`
+and persistent Linux storage on `userdata`, preserving the other 75
+partitions. This is a design target, not write authorization. **RAM-only boot
+is a separate temporary diagnostic class and writes no partition by design.**
+It is not risk-free: UFS/controller initialization may have side effects, and
+a booted kernel can damage hardware or write storage if a policy/driver fails.
+See `boot-blockers.md` P3 and [Phase 9 UFS investigation](phase-9-ufs.md).
 
 ## 3. Anti-rollback
 
@@ -39,7 +44,7 @@ much later, `userdata`. **RAM boot (`fastboot boot`) is preferred because it wri
 
 | Scenario | Cause | Recoverable? |
 |---|---|---|
-| Kernel panic on RAM boot | Bad DT/kernel | Yes: `panic=30 panic_on_oops=1` reboots into the untouched stock slot after 30 s. The panic log survives in ramoops (RAM) for the next boot |
+| Kernel panic on RAM boot | Bad DT/kernel | **Historical/generic only:** the Phase 5 procedure used `panic=30`; do not apply that timing to Phase 9. Use the exact pinned artifact and operation record. Automatic reset/PSCI behavior is not a guaranteed recovery path. |
 | U-Boot can't find or verify the payload | Packaging error, ABL ramdisk layout differs | Yes: fail-closed, USB ACM console, reset after 300 s idle → stock boot |
 | U-Boot panic (e.g. bogus ABL memory map) | ABL behaviour (boot-blockers P6) | Yes: `PANIC_HANG` is off, so U-Boot resets → stock boot |
 | Hang with black screen (U-Boot or Linux) | Driver fault, NoC error, secure fault | Probably: the watchdog is firmware-owned (P7). Force a reset with a long Power (+ Volume Down) press. Unverified on this unit |
@@ -52,11 +57,19 @@ much later, `userdata`. **RAM boot (`fastboot boot`) is preferred because it wri
 
 ## 5. Recovery from a failed temporary (RAM) boot
 
-Historical expectations for a temporary trial are superseded by the Phase 4
-[review-only procedure](first-boot-procedure.md). The current path is designed
-to avoid partition changes, but ABL behavior, persistent firmware interfaces,
-and return to the current Android installation remain unverified. Recovery is
-**NO-GO**. No physical operation is authorized by this document.
+The Phase 4 procedure is historical. Physical boots #18–21 returned to
+Android; #18 required owner power-key recovery after U-Boot fatal 56, while
+#19–21 returned after monitored Linux refusal/result. The reports record slot
+A and unchanged vbmeta after return. Boot #21 reached only the two GPT
+headers, not either entry array. These results **evidence** a return path but
+do not guarantee the next return, prove no UFS/controller side effects, or
+establish full restoration. See the [Phase 9 boot #22 operation
+record](../reports/phase-9-boot22-operation.md).
+
+**Full restore and permanent storage/bootloader modifications remain
+NO-GO.** No physical operation is authorized by this plan. A bounded
+RAM-only diagnostic has its own exact-artifact review, preflight, abort and
+owner-approval gates; it does not inherit approval from these prior boots.
 
 **Not guaranteed:** none of this has been observed on this unit. Key timings,
 the watchdog and dump-mode behaviour, and ABL's reaction to a U-Boot "kernel" are all
@@ -71,11 +84,18 @@ fault):
   owner-side recovery**. Motorola service would be the only path.
 - Hence the rules: no partition writes, never relock, never flash older bootloader-chain firmware, never flash another SKU's firmware.
 
-## 7. Recovery readiness checklist (all must be ✅ before any experimental boot)
+## 7. Recovery readiness checklist for full recovery and modifying operations
+
+All items below remain required before a recovery, permanent install, or other
+modifying operation. This list no longer claims that its full-restore
+prerequisites are satisfied by a non-writing RAM diagnostic. RAM-only trials
+still require independent review, a documented operation-specific readiness
+assessment, current preflight, and fresh written owner approval. The Phase 9
+gate is in §9.
 
 | # | Item | Status |
 |---|---|---|
-| 1 | Independent review (Codex CLI + one human) of `bootloader/`, `device/berlna/`, `kernel/configs/`, `initramfs/` recorded in `reports/` | ❌ pending |
+| 1 | Independent review (Codex CLI, or the authorized Kimi K3.1 Pro fallback when Codex is unavailable, plus one human) of `bootloader/`, `device/berlna/`, `kernel/configs/`, `initramfs/` recorded in `reports/` | ❌ pending for the full recovery scope |
 | 2 | Exact stock firmware XT2141-2 RETUS `T1RM33.1-110-17-8-2` obtained, **official source preferred**; vbmeta digest matched against the phone's `ro.boot.vbmeta.digest`; checksums recorded privately | 🟡 **partial (Phase 3.6).** Extracted slot-A vbmeta chain matches the phone's digest; vendor_boot_a/dtbo_a verified. **Missing:** stock `boot_a`, super (system/vendor/product), radio/dsp/bluetooth/logo |
 | 3 | Firmware inspected on the host: boot, vendor_boot, dtbo, vbmeta, stock DTB/DTBO, cmdline, msm/board IDs, carveouts compared with `tests/check-reserved-memory.py` | ✅ **done on the installed firmware (Phase 3.6, `scripts/verify-device-backup.sh`)**; earlier on `T1RMS33.1-110-17-8` (`scripts/analyze-firmware.sh`, `docs/firmware-analysis.md`): carveouts identical, USB rails/keys match, one discrepancy fixed (`lpass_audiocc`). Re-run on the exact build when obtained |
 | 4 | Bootloader compatibility: firmware's bootloader version == installed `MBM-3.0-berlna_global-…-240529`; no older bootloader-chain image ever flashed (anti-rollback) | 🟡 slot-A bootloader chain (240529, == `ro.boot.bootloader`) backed up and verified against the device; signatures not independently checkable. Slot B holds an **older** chain (231104): **never switch to slot B** |
@@ -88,7 +108,9 @@ fault):
 | 11 | Written plan: operation, image SHA-256, expected outputs, abort and recovery | 🟡 review-only [Phase 4 draft](first-boot-procedure.md); no command approved |
 | 12 | Explicit approval of that single command by the human owner | ❌ |
 
-Until every item is ✅, the status remains **NOT READY** for device experiments.
+Until every item is ✅, full recovery and modifying operations remain
+**NOT READY**. This does not close the separate RAM-only review gate or
+authorize a temporary boot.
 
 **Analysis firmware vs recovery firmware.** A package is *useful for hardware
 analysis* if it is the right model and board generation; `T1RMS33.1-110-17-8`
@@ -111,4 +133,27 @@ Missing for a complete recovery:
 5. **A berlna blankflash/EDL programmer**: none available.
 
 Rules: never switch to slot B (older bootloader chain); never flash any image older than the installed 240529 bootloader chain.
+
+## 9. Phase 9 temporary RAM-only diagnostic scope
+
+The Phase 4 checklist/procedure described earlier artifacts and must not be
+used as the boot #22 plan. The
+[Phase 9 operation record](../reports/phase-9-boot22-operation.md) is the
+current scope and evidence ledger. It records the exact r5 wrapper, the
+conditional owner approval, Kimi's request-readiness disposition, known UFS
+side effects and monitoring limits, required preflight, and immediate-return
+criteria.
+
+**Status:** return to Android has been observed on boots #18–21, but the
+operation-specific gate is not satisfied until the documentation reconciliation
+is committed, the owner supplies the listed current preflight results, and
+the reviewed monitor/abort conditions and risk acknowledgment are met. The
+owner's existing approval is conditional on these gates; do not request
+duplicate approval for the same artifact and operation. It does not authorize
+retries, partition changes, permanent installation, or unrelated device
+commands.
+
+No agent may perform device preflight unless the owner's written approval
+explicitly covers those read-only operations. Full recovery readiness remains
+NO-GO and must be satisfied separately before any modifying operation.
 
