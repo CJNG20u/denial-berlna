@@ -1424,3 +1424,10 @@ gate. The owner must sign the exact record before the host packager can run.
 This signature authorizes packaging only, not boot or device access. No
 wrapper exists yet; no physical operation or boot #22 approval is requested
 until successful packaging provides the exact wrapper digest.
+
+**Command correction** — the first manual `phase9-review-pins.py` preflight
+passed the record path where the three-line pin file was required and failed
+closed. The corrected invocation passed the exact source, record and report
+pins and Git provenance. No artifacts were changed. The review-report/pin
+documentation commit `1f34082` used `[skip ci]`; no hosted CI result is
+claimed.
