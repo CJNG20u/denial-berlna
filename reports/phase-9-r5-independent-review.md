@@ -118,13 +118,64 @@ instead of the saved Phase 9 build; and the first monitor path was incorrect.
 Each was corrected, with the expected Phase 9 comparison and monitor hashes
 then passing. No artifacts were changed.
 
-## Follow-up review status
+## Follow-up review disposition
 
-The provenance and no-clobber changes described above have not yet been
-independently reviewed. The gate remains pending, no owner signature exists,
-and no r5 wrapper has been packaged. These changes cannot be represented as
-approved until the follow-up Kimi review returns a disposition for the exact
-follow-up commit.
+Reviewer: Kimi K3.1 Pro (separate model-specific OpenCode agent session)
+Reviewed commit: 7b23a987a82d0dc19e1b24d6e9ff526f091e4901
+Verdict: GO for host packaging only.
+
+**Reviewer session:** `ses_d7de6a7b7ffen0VpzfaIazlX4C`.
+**Review mode:** fresh, independent and read-only. No files, records, images,
+keys, packages or device state were changed.
+
+The review request again contained a nonexistent full commit ID. Kimi
+confirmed the actual `HEAD` and reviewed commit is
+`7b23a987a82d0dc19e1b24d6e9ff526f091e4901`. The source-commit gate rejects
+the nonexistent ID. This is a request/reporting correction, not a code defect.
+The commit range reviewed was
+`83fc2e30ecfe6d400078869d403f824195b2eda8..7b23a987a82d0dc19e1b24d6e9ff526f091e4901`.
+
+**Critical/high findings:** none.
+
+The provenance finding is **closed** for the packaging runtime inputs. The
+gate now requires a full existing source commit that is an ancestor of HEAD,
+a clean tracked worktree, tracked review/pin/source files, and no source
+differences from the reviewed commit. The copied owner record and review
+report are hash checked; the signed record and report must identify Kimi and
+the same reviewed commit. The reviewer found no missing direct dependency for
+wrapper construction or validation.
+
+The destination race is **closed** by GNU `mv -Tn` plus a postcondition.
+Fixtures verify that an existing destination is not replaced and an absent
+destination is published.
+
+**Non-blocking findings retained:**
+
+- `tests/test-review-record.py` is not in the packager's reviewed-source path
+  list. This does not change runtime verification: the packager pins
+  `scripts/host/review-record.py`, and the signature tests passed. This is
+  test-provenance hardening, not a packaging blocker.
+- The new pin tests cover committed source ancestry, dirty tracked state,
+  source changes, changed report/record bytes, pending pins, and publication.
+  They do not have dedicated negative cases for reordered lines, nonexistent
+  or non-ancestor full commits, or untracked report/pin files. The parser and
+  tracked-file checks enforce these cases; the reviewer treats this as a
+  low-severity test-coverage gap.
+- The earlier GPT fixture limitation and the monitor invocation-context note
+  remain as recorded above.
+
+**Verified by the follow-up reviewer:** exact commit identity, ancestry,
+shell syntax, the updated pin/provenance/publication tests, the targeted
+regression, and the existing signed-record tests. The reviewer did not repeat
+builds, GPT/QEMU tests, zstd inspection, or artifact scans.
+
+## Final status
+
+**GO for host packaging only** at
+`7b23a987a82d0dc19e1b24d6e9ff526f091e4901`. Immediate packaging remains
+**NO-GO** until the exact source, independent-review and owner-record pins
+are committed and the owner signs the final record. No package or device
+operation has been authorized.
 
 Physical entry arrays, complete inventory, userdata offset, writable
 emergency recovery and standalone cold boot remain **Inaccessible**. The

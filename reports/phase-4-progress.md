@@ -1394,10 +1394,33 @@ frame decodes to the preserved cpio archive using libzstd first-frame
 decoding. No rebuild or emulator run was repeated. See
 [the r5 handoff](phase-9-r5-handoff.md).
 
-**Blocked** — no independent r5 review is available. AGENTS.md assigns Codex
+**At that checkpoint, blocked** — no independent r5 review was available. AGENTS.md assigns Codex
 CLI the independent kernel and safety review role, and Codex is unavailable
 in this session. An unsigned, pending owner-record draft is prepared outside
 Git. The existing Phase 9 packager is r4-only; r5 packaging needs a separately
 reviewed, digest-pinned path. No signature, package, or device operation.
 Boot #22 has no exact wrapper digest to approve; physical inventory remains
 unvalidated. Writable recovery and standalone cold boot remain Inaccessible.
+
+### Phase 9 r5 · independent review and packaging gate
+
+**Verified** — Kimi K3.1 Pro completed separate-session read-only reviews of
+the r5 candidate and the packaging fixes. The final review is
+[`phase-9-r5-independent-review.md`](phase-9-r5-independent-review.md):
+**GO for host packaging only** at `7b23a987a82d0dc19e1b24d6e9ff526f091e4901`.
+It found no critical/high issues; the reviewed-source provenance and atomic
+no-clobber findings were corrected. The review identified low, non-blocking
+test coverage/provenance gaps, which are recorded without claiming exhaustive
+GPT predicate coverage.
+
+**Verified host-only gate tests** — the updated pin suite checks source
+ancestry, clean tracked state, required committed paths, source equality,
+record/report hash changes and no-clobber publication. The existing owner
+signature gate tests pass. No r5 build or QEMU investigation was repeated.
+
+**Pending owner action** — the unsigned record is prepared outside Git, and
+the source, record and report hashes are pinned in the reviewed packaging
+gate. The owner must sign the exact record before the host packager can run.
+This signature authorizes packaging only, not boot or device access. No
+wrapper exists yet; no physical operation or boot #22 approval is requested
+until successful packaging provides the exact wrapper digest.

@@ -51,11 +51,12 @@ target.
 5. Labels the output RAM-only and non-authorizing. The package does not touch
    a phone and does not authorize any physical operation.
 
-The source, record and report pin values intentionally remain `pending`;
-packaging must refuse until the independent report and final owner-signed
-record are pinned in a reviewed commit. The lead developer must not sign the
-record. Any exact signed record or review report change must fail the pin
-check.
+The source, owner-record and independent-report hashes are now prepared in
+`kernel/phase9/discovery-r5-gate.pins`. Packaging remains blocked until those
+pins and this independent review report are committed and the owner signs the
+exact external record. The signature is still absent. The lead developer must
+not sign the record. Any exact signed record or report change must fail the
+pin check.
 
 ## Prior evidence and limits
 
@@ -87,7 +88,7 @@ or per-operation approval gates.
 - `bash -n scripts/host/phase9-package-r5.sh`: PASS.
 - `python3 -I -B tests/test-phase9-review-pins.py`: PASS, including pending
   refusal, exact source-commit/record/report pins, clean Git provenance,
-  tampering, modified-source refusal and malformed ordering.
+  tampering, modified-source refusal and no-clobber publication.
 - `python3 -I -B tests/test-review-record.py .`: PASS for the existing
   owner-signature and exact-digest gate.
 - Targeted `RegressionTests.test_phase9_review_pins_fail_closed`: PASS.
@@ -106,3 +107,12 @@ Neither error changed artifacts.
 No wrapper was packaged, no owner key was accessed, and no physical or
 emulated test was run for this packet. The earlier r5 QEMU results remain
 historical evidence, not a result of these changes.
+
+**Independent review results:** see
+[`phase-9-r5-independent-review.md`](phase-9-r5-independent-review.md).
+The Kimi follow-up grants host-packaging GO only at
+`7b23a987a82d0dc19e1b24d6e9ff526f091e4901`; the owner record and exact pins
+remain pending. Dedicated negative fixtures for reordered pins, invalid
+source commits, and untracked reports/pins are not present, and
+`tests/test-review-record.py` is not a reviewed-source path; these were
+reported as low-severity, non-blocking coverage/provenance improvements.
