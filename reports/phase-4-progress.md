@@ -1766,3 +1766,8 @@ passed. Motorola indexed field names caused a stop after getvar all.
 unsent queries. Corrected parser and mock transport tests passed locally.
 Slot A healthy, stored rollback indexes unknown. No image transfer,
 write or remote CI.
+
+**Independent Codex review at 4bddfe7** blocked R3b because the launcher
+rejected its flag. Corrected the gate and verified the noninteractive main
+entry point with mocked transports via python3 -I -B tests/test-standalone-fastboot.py.
+No device access or CI during this fix.

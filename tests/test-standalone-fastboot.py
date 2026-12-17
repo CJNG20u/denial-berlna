@@ -109,7 +109,9 @@ original, = out.glob('private-r3-*/all.log')
 saved = r3.r1.props((out/'device-backup/getprop.txt').read_bytes())
 for failure in ('none','wrong-size','wrong-usb'):
     with tempfile.TemporaryDirectory() as tmp:
-        root=Path(tmp)
+        root=Path(tmp)/'denial-berlna-out'
+        (root/'device-backup').mkdir(parents=True)
+        shutil.copyfile(out/'device-backup/getprop.txt',root/'device-backup/getprop.txt')
         (root/'private-r3-test').mkdir()
         shutil.copyfile(original,root/'private-r3-test/all.log')
         calls=[]
@@ -125,16 +127,19 @@ for failure in ('none','wrong-size','wrong-usb'):
                 value='1' if failure=='wrong-size' and len(calls)==2 else probes[key]
                 result=key+': '+value+'\n'
             return subprocess.CompletedProcess(args,0,result.encode())
-        with patch.object(r3.subprocess,'run',reply):
+        with (patch.object(r3.subprocess,'run',reply),
+              patch.object(r3,'HERE',Path(tmp)/'repo/scripts/host'),
+              patch.object(sys,'argv',[str(script),'--owner-approved-r3b']),
+              patch.object(sys,'stdin',io.StringIO())):
             try:
-                r3.remaining(root,saved)
+                r3.main()
             except ValueError:
                 assert failure!='none'
             else:
                 assert failure=='none'
             assert len(calls)=={'none':3,'wrong-size':2,'wrong-usb':0}[failure]
             try:
-                r3.remaining(root,saved)
+                r3.main()
             except FileExistsError:
                 pass
             else:

@@ -144,7 +144,9 @@ def remaining(out, old):
 
 
 def main():
-    require(sys.argv[1:] == ['--owner-approved-r3'] and sys.stdin.isatty(),'approval or tty')
+    continuation = sys.argv[1:] == ['--owner-approved-r3b']
+    require(continuation or (sys.argv[1:] == ['--owner-approved-r3'] and sys.stdin.isatty()),
+            'approval or tty')
     os.umask(0o077)
     require(not any(k in os.environ for k in ('ADB_SERVER_SOCKET','ANDROID_ADB_SERVER_ADDRESS',
                                               'ANDROID_ADB_SERVER_PORT','ANDROID_SERIAL')),'override')
@@ -154,7 +156,7 @@ def main():
     require(out.is_dir() and not out.is_symlink(),'output')
     old = r1.props((out/'device-backup/getprop.txt').read_bytes())
     serial = old['ro.serialno']
-    if sys.argv[1:] == ['--owner-approved-r3b']:
+    if continuation:
         return remaining(out,old)
     directory = Path(tempfile.mkdtemp(prefix='private-r3-',dir=out))
     adb = r1.transport(r1.command(['/usr/bin/adb','devices','-l']),serial)
