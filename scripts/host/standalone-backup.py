@@ -48,7 +48,10 @@ def identity(old, now, serial):
 
 
 def battery(data):
-    fields = dict(re.findall(rb'^\s*(health|level|scale|temperature): (\d+)$', data, re.M))
+    require(not re.search(rb'updates\s+stopped|simulat|overrid|mock', data, re.I), 'stale battery')
+    pairs = re.findall(rb'^[ \t]*(health|level|scale|temperature): (.*)$', data, re.M)
+    require(len(pairs) == 4 and all(re.fullmatch(rb'[0-9]+', v) for k,v in pairs), 'battery fields')
+    fields = dict(pairs)
     require(fields[b'health'] == b'2' and fields[b'scale'] == b'100' and
             60 < int(fields[b'level']) <= 100 and 100 <= int(fields[b'temperature']) < 400,
             'battery gate')
@@ -72,6 +75,7 @@ def command(args):
 def receive(argv, dest, size, safety, idle=15):
     remaining = size
     digest = hashlib.sha256()
+    safety()
     with dest.open('xb') as output, selectors.DefaultSelector() as poll, subprocess.Popen(
             argv, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL) as child:
         try:
@@ -97,29 +101,41 @@ def receive(argv, dest, size, safety, idle=15):
             if child.poll() is None:
                 child.kill()
     with dest.open('rb') as f:
-        require(hashlib.file_digest(f,'sha256').digest() == digest.digest(), 'host readback')
+        readback = hashlib.sha256()
+        while chunk := f.read(1<<20):
+            safety()
+            readback.update(chunk)
+        require(readback.digest() == digest.digest(), 'host readback')
+    safety()
     return digest.hexdigest()
 
 
 def capture(out, baseline, entries):
     require(not any(k in os.environ for k in ('ADB_SERVER_SOCKET','ANDROID_ADB_SERVER_ADDRESS',
                                               'ANDROID_ADB_SERVER_PORT','ANDROID_SERIAL')), 'adb override')
-    serial = baseline['ro.serialno']
-    adb = transport(command(['/usr/bin/adb','devices','-l']), serial)
-    def check():
-        identity(baseline,props(command(adb+['getprop'])),serial)
-        battery(command(adb+['dumpsys battery']))
-    check()
-    require(command(adb+["su -c 'id -u'"]).strip() == b'0', 'existing privilege unavailable')
-    directory = Path(tempfile.mkdtemp(dir=out, prefix='private-recovery-'))
     started = time.monotonic()
+    def deadline():
+        require(time.monotonic()-started < 1800, 'capture deadline')
+    def checked(args):
+        deadline()
+        result = command(args)
+        deadline()
+        return result
+    serial = baseline['ro.serialno']
+    adb = transport(checked(['/usr/bin/adb','devices','-l']), serial)
+    def check():
+        identity(baseline,props(checked(adb+['getprop'])),serial)
+        battery(checked(adb+['dumpsys battery']))
+    check()
+    require(checked(adb+["su -c 'id -u'"]).strip() == b'0', 'existing privilege unavailable')
+    directory = Path(tempfile.mkdtemp(dir=out, prefix='private-recovery-'))
     next_check = started
     def safety():
         nonlocal next_check
         now = time.monotonic()
-        require(now-started < 1800, 'capture deadline')
+        deadline()
         if now >= next_check:
-            battery(command(adb+['dumpsys battery']))
+            battery(checked(adb+['dumpsys battery']))
             next_check = now+10
     with (directory/'INCOMPLETE').open('x') as log:
         for name, node, size in entries:
@@ -139,6 +155,7 @@ def capture(out, baseline, entries):
             os.fsync(log.fileno())
             print('Verified', name, flush=True)
         check()
+    deadline()
     (directory/'INCOMPLETE').rename(directory/'SHA256SUMS')
     fd = os.open(directory,os.O_DIRECTORY)
     try:

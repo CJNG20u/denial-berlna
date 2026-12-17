@@ -1683,3 +1683,13 @@ home as UID 1000 and guard-triggered shutdown. It keeps the root and store
 unchanged, adds bounded thermal sampling and holds the checked descriptor
 through read-only mounting. [R1](standalone-recovery-capture.md) pending.
 No device access or remote CI result.
+
+**Verified at aad4c92 plus R1 correction** — independent Codex review
+confirmed the home and shutdown changes but refused R1 for simulated
+battery evidence and late manifest publication. Added frozen-state and
+1810-second final-digest regressions. Both passed offline. The initial
+envelope test assumed matching embedded boot length. Host inspection
+instead confirmed the patched boot footer carries unsigned metadata
+and a stale descriptor. tests/check-standalone-envelope.py now verifies
+that discrepancy, both FIT hashes and r6 section geometry. Installed and
+temporary v3 OS fields differ. Physical ABL acceptance remains unknown.

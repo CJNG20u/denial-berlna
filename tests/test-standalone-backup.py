@@ -36,6 +36,9 @@ for field in good:
         b.identity(good,{**good,field:'bad'},'example')
 battery = b'health: 2\nlevel: 92\nscale: 100\ntemperature: 308\n'
 b.battery(battery)
+for invalid in (b'  (UPDATES STOPPED -- use reset to restart)\n', b'simulated\n', b'level: 40\n'):
+    with refuse():
+        b.battery(invalid+battery)
 for old,new in ((b'92',b'60'),(b'308',b'400'),(b'100',b'90'),(b'health: 2',b'health: 3')):
     with refuse():
         b.battery(battery.replace(old,new))
@@ -67,5 +70,15 @@ with tempfile.TemporaryDirectory() as tmp:
         return receive(pipe(data),path,size,safety,**kw)
     with patch.object(b,'command',fake),patch.object(b,'receive',stream),patch.dict(b.os.environ,{},clear=True):
         b.capture(w, good, [('hw','/dev/block/sda1',7)])
+    clock = [0.]
+    def late(*args, **kwargs):
+        result = stream(*args, **kwargs)
+        if args[1].suffix == '.check':
+            clock[0] = 1810.
+        return result
+    with patch.object(b,'command',fake),patch.object(b,'receive',late),patch.dict(b.os.environ,{},clear=True), \
+            patch.object(b.time,'monotonic',lambda:clock[0]),refuse():
+        b.capture(w,good,[('hw','/dev/block/sda1',7)])
+    assert len(list(w.glob('private-recovery-*/INCOMPLETE'))) == 1
     assert len(list(w.glob('private-recovery-*/SHA256SUMS'))) == 1
 print('PASS offline identity, USB, battery, bounds, exclusive files and independent checksums')
