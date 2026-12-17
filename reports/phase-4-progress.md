@@ -1543,9 +1543,15 @@ enabled, and no known competing serial consumer was present. Identifiers and
 raw output remain private. Evidence: read-only ADB property, battery, and
 thermal-sysfs queries; `sha256sum -c SHA256SUMS`; packaged Python import check.
 
-**Still pending before any boot:** owner reconfirms present-at-device,
-known-good cable and power-key recovery at execution. No boot #23 action has
-occurred.
+**Verified boot #23 outcome:** one approved r6 attempt reached Linux and
+emitted the six-LUN/77-partition marker with userdata offset. The host monitor
+crashed at startup with `ModuleNotFoundError: No module named 'phase9_events'`.
+Offline replay matched the 35 expected UFS denials before the marker but found
+two unexpected UFS errors after it, so inventory acceptance is **REJECTED**.
+The owner used the physical Power key; read-only post-return identity/build,
+boot-complete, slot, vbmeta, and battery checks passed. The one-attempt
+approval is spent; no retry or storage write occurred. See
+[`phase-9-boot23.md`](phase-9-boot23.md). Raw captures remain outside Git.
 
 ### Phase 9 r6 · host packaging review and owner-signing gate
 

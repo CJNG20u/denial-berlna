@@ -214,39 +214,39 @@ battery. No partition write, flash, erase, format, slot change, mount, retry,
 ADB reboot, root, or pstore action occurred. See
 [boot #22](../reports/phase-9-boot22.md).
 
-**Boot #23 r6 status:** the owner conditionally approved one RAM-only attempt
-on XT2141-2 using wrapper SHA-256
-`e828341a4b6c06914df9061ecff25a7556cb43837c99da1ecfafaca42bf73072`, solely
-for bounded read-only GPT inventory and monitored return. The approval is
-limited to that exact operation; it authorizes no retry, partition write,
-installation, or unrelated command. Kimi reviewed the corrected plan at commit
-`ef19356eda96f895e0a1a1350ea6d7f923b6e0b2` (plan blob
-`8ea94e6da5382690d63a1c6b273345dcb91dc370`) and returned
-**PLAN COMPLETE FOR CONDITIONAL APPROVAL**; see
-[`phase-9-boot23-readiness-review.md`](../reports/phase-9-boot23-readiness-review.md).
-The review is not physical authorization. Before executing, perform the
-approval-scoped fresh read-only preflight; it passed during this session
-(identity/build, AVB/slot, battery, direct Android thermal gates, package
-manifests, monitor import, and host serial-process check). Immediately before
-the operation, reconfirm owner presence, known-good cable, and power-key
-recovery; rerun preflight if state or connection changes. Proceed only while
-every plan gate remains satisfied. Do not repeat reviews of unchanged r6
-candidate, package, monitor, or recovery controls.
+**Boot #23 r6 status — executed once; approval spent.** The owner conditionally
+approved the exact wrapper SHA-256
+`e828341a4b6c06914df9061ecff25a7556cb43837c99da1ecfafaca42bf73072` for one
+read-only inventory attempt. Kimi's plan review returned **PLAN COMPLETE FOR
+CONDITIONAL APPROVAL** at commit `ef19356eda96f895e0a1a1350ea6d7f923b6e0b2`;
+see [`phase-9-boot23-readiness-review.md`](../reports/phase-9-boot23-readiness-review.md).
+The fresh preflight passed. The inspector emitted a six-LUN/77-partition
+inventory marker and a userdata offset, but the live host monitor crashed at
+startup; offline replay found two unexpected post-marker UFS errors. The
+inventory is therefore **rejected for operation acceptance**. The owner
+returned Android using the physical Power key and post-return checks passed.
+See [`phase-9-boot23.md`](../reports/phase-9-boot23.md). No retry, write, or
+installation is authorized by the spent approval.
 
-The #23 approval does not establish a successful boot, complete inventory,
-write target, or recovery readiness. Full restore and permanent modifications
-remain **NO-GO** pending their separate recovery checklist and exact written
-approval.
+**Host-monitor correction for any future separately approved attempt:** the
+r6 monitor was invoked with isolated Python mode and failed to import its
+packaged sibling `phase9_events.py`. The actual launch command must place the
+package's `monitor/` directory on `sys.path`; an import check must use the
+same launch mode. Keep assertions enabled. This host-side correction does
+not require rebuilding the verified boot image.
+
+The marker is not a raw entry-array dump, does not independently establish a
+physical write target, and does not close full recovery readiness. Full
+restore, permanent modifications, and recovery after ABL loss remain **NO-GO**
+pending their separate recovery checklist and exact written approval.
 
 **Residual risk:** “read-only GPT inventory” does not mean a side-effect-free
 UFS probe. Device initialization and controller behavior may change internal
-state; asynchronous filtering may miss events; complete physical inventory
-and the userdata offset remain unknown. The first LUN's arrays were read but
-not retained as a dump, and the entry predicate failure is unspecified. Full
-restore remains **NO-GO** because the exact installed-build boot, current
-`super`, device-unique data, and trusted blankflash/recovery path are missing.
-The owner's goal not to return to
-Android does not close those gaps.
+state; asynchronous filtering may miss events. Boot #23's marker reports a
+userdata offset, but the raw entry arrays were not retained, and physical LUN
+identity/write-target mapping remains **Inaccessible**. Full restore remains
+**NO-GO** because the exact installed-build boot, current `super`,
+device-unique data, and trusted blankflash/recovery path are missing.
 
 The boot #20 limits remain in force without relaxation for any future
 reviewed operation: one attempt; private capture and packaged

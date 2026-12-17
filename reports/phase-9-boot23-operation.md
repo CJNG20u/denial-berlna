@@ -1,9 +1,9 @@
 # Boot #23 · r6 operation plan
 
-**Status: CONDITIONAL OWNER APPROVAL RECORDED; EXECUTION BLOCKED.** Approval
-covers one boot using this exact r6 wrapper, subject to all readiness gates
-and fresh preflight. This revision addresses two plan findings. No
-bootloader entry, ACM capture, or device operation for #23 has occurred.
+**Status: EXECUTED ONCE; approval spent; inventory rejected for acceptance.**
+The exact operation was attempted under the owner's conditional approval.
+See [`phase-9-boot23.md`](phase-9-boot23.md) for the monitor failure, offline
+replay, and post-return checks. No retry or storage write is authorized.
 
 ## Candidate identity
 
@@ -118,17 +118,19 @@ the private baseline, and battery health `good`, level above 60%, and
 temperature below 40 °C. If any check fails or cannot be verified, reject
 the inventory and stop. Raw logs remain outside Git.
 
-If r6 reports inventory, that is still not authorization to write userdata:
-physical LUN identity, complete inventory, and userdata offset must be
-reviewed separately. Any later persistent install or emergency-recovery
-write needs its own exact independent review and fresh owner approval. If r6
-refuses, retain the refusal evidence and prepare only the smallest host-side
-predicate/fixture change; no retry is in scope.
+The r6 marker reported six LUNs, 77 partitions, and userdata offset
+`15,989,735,424` bytes; the inspector's reference comparison also matched
+userdata capacity. The raw entry arrays and physical LUN identity were not
+captured, and two unexpected post-marker UFS events caused offline policy
+replay to reject acceptance. This does not establish a write target.
+Persistent installation or emergency-recovery writes require their own full
+recovery readiness, exact independent review, and fresh owner approval. This
+one-attempt approval is spent; no retry is in scope.
 
 ## Boundaries
 
-The conditional owner approval is limited to this one RAM-only attempt; this
-plan does not authorize any additional operation. No flash, erase, format,
-slot change, partition write, userdata write, installation, or repair is
-authorized. The complete GPT inventory and userdata offset remain unknown.
-Full Android restoration and recovery after ABL loss remain **NO-GO**.
+The conditional owner approval was limited to this one RAM-only attempt and
+is spent. No flash, erase, format, slot change, partition write, userdata
+write, installation, or repair is authorized. The marker's offset does not
+identify a physical write target; raw GPT entries remain unavailable. Full
+Android restoration and recovery after ABL loss remain **NO-GO**.

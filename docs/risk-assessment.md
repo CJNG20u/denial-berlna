@@ -15,22 +15,25 @@ sample was captured before the immediate refusal return. See
 [#19](../reports/phase-9-boot19.md), [#20](../reports/phase-9-boot20.md),
 [#21](../reports/phase-9-boot21.md), and [#22](../reports/phase-9-boot22.md).
 
-**Inaccessible** — complete physical GPT inventory, entry-array contents on
-the phone, userdata offset, UFS/controller side effects, device-specific
-backup and full restoration, writable rescue, and independent cold boot.
-These block permanent installation and any later write-target inference.
-Linux disk letters do not identify physical userdata. Peripheral completeness
-is outside the installation gate.
+**Inaccessible** — raw per-entry GPT contents, physical-LUN/write-target
+mapping, UFS/controller side effects, device-specific backup and full
+restoration, writable rescue, and independent cold boot. Boot #23's marker
+reports userdata offset `15,989,735,424` bytes and a reference-matched
+capacity, but the raw entry arrays were not captured and the inventory is
+rejected for operation acceptance. These gaps block permanent installation
+and write-target inference. Linux disk letters do not identify physical
+userdata. Peripheral completeness is outside the installation gate.
 
 **Scope distinction** — Phase 9 permits a bounded RAM-only trial under the
 separate, exact operation gate in the
 [boot #23 record](../reports/phase-9-boot23-operation.md). The owner has
-conditionally approved the r6 wrapper; the operation review is recorded in
-[`phase-9-boot23-readiness-review.md`](../reports/phase-9-boot23-readiness-review.md),
-and the approval-scoped read-only preflight passed this session. Owner
-presence, cable, and power-key recovery remain execution-time confirmations.
-This does not close full-recovery gaps. The following historical assessments
-describe evidence available at earlier trials.
+conditionally approved the r6 wrapper, and Kimi's plan review is recorded in
+[`phase-9-boot23-readiness-review.md`](../reports/phase-9-boot23-readiness-review.md).
+Boot #23 ran once; its inspector emitted an inventory marker, but host-monitor
+startup failed and offline replay rejected acceptance after unexpected
+post-marker UFS events. The owner recovered Android with the Power key.
+Full-recovery gaps remain; see the [boot #23 result](../reports/phase-9-boot23.md).
+The following historical assessments describe evidence available at earlier trials.
 
 ## Phase 8 · Eighth boot thermal gate
 

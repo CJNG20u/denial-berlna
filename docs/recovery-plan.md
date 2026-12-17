@@ -73,15 +73,14 @@ no UFS/controller side effects, or establish full restoration. See the
 [Phase 9 boot #22 operation record](../reports/phase-9-boot22-operation.md).
 
 **Full restore and permanent storage/bootloader modifications remain
-NO-GO.** This remains separate from the current Phase 9 RAM-only trial.
-Boot #23 has conditional owner approval for one exact r6 wrapper. The
-operation-plan review is complete and the current read-only preflight passed.
-Fresh owner confirmation of physical presence, known-good cable, and
-power-key recovery is still required immediately before the operation. See
+NO-GO.** This remains separate from Phase 9 RAM-only diagnostics. Boot #23
+used its one conditional approval for the exact r6 wrapper and is complete;
+the monitor failed to start, offline replay rejected inventory acceptance,
+and the owner recovered with the Power key. See the
 [`recovery-readiness.md` §9](recovery-readiness.md#9-phase-9-ram-only-discovery-gate-boot-23)
-and [`phase-9-boot23-operation.md`](../reports/phase-9-boot23-operation.md).
-Prior boot approvals do not transfer. A successful RAM-only return or
-inventory does not satisfy full recovery readiness or authorize a write.
+and [boot #23 result](../reports/phase-9-boot23.md). The approval is spent.
+Prior boot approvals do not transfer. Neither the marker nor return satisfies
+full recovery readiness or authorizes a write.
 
 **Not guaranteed:** the prior boots observed a return, but key timings,
 watchdog and dump-mode behavior, and ABL's reaction to a U-Boot "kernel" are
