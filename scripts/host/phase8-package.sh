@@ -30,7 +30,7 @@
 #       network, RAM root and a 1800 s root wait (the only variant with them).
 #   P8-T1 is P8-G1 with the touch-diagnostic kernel Image (0006): the same
 #       cmdline, DTB and initramfs pins.
-#   P8_VARIANT=p8-1 (default), p8-1t, p8-1t-adc, p8-1t-gpio, p8-1t-adsp, p8-g1, p8-t1 or p8-t2 selects the pin file for both modes:
+#   P8_VARIANT=p8-1 (default), p8-1t, p8-1t-adc, p8-1t-gpio, p8-1t-adsp, p8-g1, p8-t1, p8-t2 or p8-g2 selects the pin file for both modes:
 #       kernel/phase8/p8-1.inputs or kernel/phase8/p8-1t.inputs (thermal layer
 #       and DSI refgen; packet sections 9 and 10). The package directory and image
 #       name carry the variant, so packaging P8-1T never touches the P8-1
@@ -55,8 +55,8 @@ mode=${1:-} run=${2:-}
 	die "usage: $0 validate RUN | package RUN REVIEW_RECORD"
 d="$REPO_ROOT/kernel/phase8"
 variant=${P8_VARIANT:-p8-1}
-[[ $variant == p8-1 || $variant == p8-1t || $variant == p8-1t-adc || $variant == p8-1t-gpio || $variant == p8-1t-adsp || $variant == p8-g1 || $variant == p8-t1 || $variant == p8-t2 ]] ||
-	die "P8_VARIANT must be p8-1 or p8-1t or p8-1t-adc or p8-1t-gpio or p8-1t-adsp or p8-g1 or p8-t1 or p8-t2"
+[[ $variant == p8-1 || $variant == p8-1t || $variant == p8-1t-adc || $variant == p8-1t-gpio || $variant == p8-1t-adsp || $variant == p8-g1 || $variant == p8-t1 || $variant == p8-t2 || $variant == p8-g2 ]] ||
+	die "P8_VARIANT must be p8-1 or p8-1t or p8-1t-adc or p8-1t-gpio or p8-1t-adsp or p8-g1 or p8-t1 or p8-t2 or p8-g2"
 inputs="$d/$variant.inputs"
 if [[ -n ${P8_INPUTS:-} ]]; then
 	[[ $mode == validate ]] || die "P8_INPUTS is for validate only; package uses P8_VARIANT (p8-1 or p8-1t or p8-1t-adc or p8-1t-gpio or p8-1t-adsp)"
@@ -82,7 +82,7 @@ if [[ $variant == p8-1t-adsp ]]; then
 	[[ $cmdfile == p8-1t-adsp.cmdline ]] || die "P8-1T-ADSP pins must name p8-1t-adsp.cmdline"
 fi
 # P8-T1 (touch diagnostics) is G1 with another kernel Image: same cmdline.
-if [[ $variant == p8-g1 || $variant == p8-t1 || $variant == p8-t2 ]]; then
+if [[ $variant == p8-g1 || $variant == p8-t1 || $variant == p8-t2 || $variant == p8-g2 ]]; then
 	[[ $cmdfile == p8-g1.cmdline ]] || die "P8-G1 and P8-T1 pins must name p8-g1.cmdline"
 fi
 if [[ $cmdfile == p8-1t-adsp.cmdline ]]; then
@@ -91,7 +91,7 @@ if [[ $cmdfile == p8-1t-adsp.cmdline ]]; then
 		die "only P8-1T-ADSP may name another command line"
 	[[ $cmdline == "$base $adsp_extra" ]] || die "p8-1t-adsp.cmdline must be p8-1.cmdline plus exactly: $adsp_extra"
 elif [[ $cmdfile == p8-g1.cmdline ]]; then
-	[[ $variant == p8-g1 || $variant == p8-t1 || $variant == p8-t2 || ( -n ${P8_INPUTS:-} && $mode == validate ) ]] ||
+	[[ $variant == p8-g1 || $variant == p8-t1 || $variant == p8-t2 || $variant == p8-g2 || ( -n ${P8_INPUTS:-} && $mode == validate ) ]] ||
 		die "only P8-G1 and P8-T1 may name p8-g1.cmdline"
 	[[ $cmdline == "$base $adsp_extra $g1_extra" ]] ||
 		die "p8-g1.cmdline must be p8-1t-adsp.cmdline plus exactly: $g1_extra"
@@ -144,15 +144,20 @@ diff <(dtc -q -I dtb -O dts "${path[dtb]}") <(dtc -q -I dtb -O dts "$w/payload.d
 	{ cat "$w/dtb.diff"; die "the payload DTB differs from the reviewed DTB by more than bootargs"; }
 status() { fdtget -t s "$w/payload.dtb" "$1" status 2>/dev/null || echo okay; }
 for n in /soc@0/gpu@3d00000 /soc@0/ufshc@1d84000 /soc@0/efuse@784000; do
+	# P8-G2 only: the GPU (its DTB delta is checked by phase8-gpu-dtb.py in the run).
+	[[ $variant == p8-g2 && $n == /soc@0/gpu@3d00000 ]] && continue
 	[[ $(status "$n") == disabled ]] || die "payload DTB enables $n"
 done
+gpu=disabled
+[[ $variant == p8-g2 ]] && gpu=okay
+[[ $(status /soc@0/gpu@3d00000) == "$gpu" ]] || die "payload DTB: GPU is not $gpu"
 # Touch (SPI13) only for P8-G1, whose pinned cmdline only P8-G1 may name.
 spi13=disabled
 [[ $cmdfile == p8-g1.cmdline ]] && spi13=okay
 [[ $(status /soc@0/geniqup@ac0000/spi@a94000) == "$spi13" ]] || die "payload DTB: SPI13 is not $spi13"
 size=$(stat -c %s "$w/payload.dtb")
 ((size <= 2 * 1024 * 1024)) || die "payload DTB exceeds U-Boot's FDT buffer"
-echo "PASS payload DTB: reviewed DTB + bootargs only; GPU, UFS, eFuse disabled; SPI13 $spi13; framebuffer on"
+echo "PASS payload DTB: reviewed DTB + bootargs only; GPU $gpu; UFS, eFuse disabled; SPI13 $spi13; framebuffer on"
 
 # Kernel: deterministic gzip, round-trip, U-Boot extraction limits (as 5H).
 gzip -9 -n -c "${path[image]}" >"$w/kernel.gz"
@@ -274,7 +279,7 @@ grep -q 'boot image header version: 3' "$w/unpack.txt" || die "not a v3 header"
 cmp -s "$w/unpack/kernel" "${path[uboot]}" && cmp -s "$w/unpack/ramdisk" "$w/payload.itb" || die "round trip"
 cp "$rec" "$pkg.partial/REVIEW-RECORD"
 cat >"$pkg.partial/DO-NOT-FLASH.txt" <<EOF
-Phase 8 $variant RAM-only image ($([[ $variant == p8-g1 ]] && echo "native display, touch, stock ADSP and
+Phase 8 $variant RAM-only image ($([[ $cmdfile == p8-g1.cmdline ]] && echo "native display, touch, stock ADSP and
 PMIC GLINK, RAM root over USB only after the G1 thermal admission" || echo "native display, no touch, no RAM root");
 pins kernel/phase8/$variant.inputs).
 Never flash it. fastboot boot needs the owner's written approval of that one

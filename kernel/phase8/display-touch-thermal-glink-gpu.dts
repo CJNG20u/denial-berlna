@@ -1,0 +1,8 @@
+// SPDX-License-Identifier: (GPL-2.0+ OR BSD-3-Clause)
+/*
+ * P8-G2 scratch-only composition: the P8-G1/P8-T2 DTB plus the Adreno 642L
+ * and the two GPU TSENS zones. Compiled outside the repository by
+ * tests/check-phase8.sh (PHASE8_GPU=1).
+ */
+#include "display-touch-thermal-glink.dts"
+#include "berlna-gpu-g2.dtsi"

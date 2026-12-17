@@ -68,6 +68,14 @@ touchdiag=${PHASE8_TOUCHDIAG:-0}
 touchcrc=${PHASE8_TOUCHCRC:-0}
 [[ $touchcrc == 0 || $touchcrc == 1 ]] || die "PHASE8_TOUCHCRC must be 0 or 1"
 (( !touchcrc || touchdiag )) || die "TOUCHCRC requires PHASE8_TOUCHDIAG=1"
+# PHASE8_GPU=1: P8-G2, P8-T2 plus the Adreno 642L (Phase 6F candidate:
+# 315/450 MHz, no speed-bin fuse, the berlna ZAP) and GPU thermal protection
+# (gpu.config: GPUCC, TSENS and, for TSENS's Kconfig dependency only, the
+# QFPROM driver with efuse@784000 still disabled; 6F F6 option A). Only the two
+# GPU TSENS zones stay enabled (berlna-gpu-g2.dtsi).
+gpu=${PHASE8_GPU:-0}
+[[ $gpu == 0 || $gpu == 1 ]] || die "PHASE8_GPU must be 0 or 1"
+(( !gpu || touchcrc )) || die "GPU requires PHASE8_TOUCHCRC=1"
 variant= thermal_syms= thermal_note=
 if ((thermal)); then
 	variant=-thermal thermal_syms="adc5_driver adc_tm5_driver qcom_refgen_driver"
@@ -96,6 +104,10 @@ fi
 if ((touchcrc)); then
 	variant=-thermal-glink-touchcrc
 	thermal_note+=", NT36675 golden CRCs from the image header"
+fi
+if ((gpu)); then
+	variant=-thermal-glink-gpu
+	thermal_note+=", Adreno 642L (315/450 MHz, berlna ZAP), GPUCC, TSENS gpuss0/1"
 fi
 if [[ ${PHASE8_GATE_ONLY:-0} == 1 ]]; then
 	echo "variant=${variant:-display}"
@@ -144,7 +156,7 @@ snapshot="$OUT_DIR/preserved-phase5h"
 art="$snapshot/artifacts"
 image="$snapshot/UNSAFE-chainload-diag-5h/chainload-diag-5h-UNSAFE.img"
 stock="$OUT_DIR/firmware/effective/berlna-effective.dtb"
-d6d=kernel/phase6d d6e=kernel/phase6e d6e1=kernel/phase6e1 d=kernel/phase8
+d6d=kernel/phase6d d6e=kernel/phase6e d6e1=kernel/phase6e1 d6f=kernel/phase6f d=kernel/phase8
 drv=drivers/input/touchscreen/nt36536
 baseline() {
 	(cd "$snapshot" && printf '%s  SHA256SUMS.baseline\n' \
@@ -161,6 +173,7 @@ baseline() {
 	echo "variant=${variant:-display}"
 	for x in "$d"/* "$d6d"/{display.config,berlna-display.dtsi,candidate.dts,panel-motorola-berlna-tianma.c,tianma.h,0001-*.patch} \
 		"$d6e"/{berlna-touch.dtsi,candidate.dts,0001-*.patch} "$d6e1"/{touch-builtin.config,0002-*.patch} \
+		"$d6f"/berlna-gpu.dtsi scripts/host/phase8-gpu-dtb.py \
 		device/berlna/sm7325-motorola-berlna.dts scripts/host/phase8-supplier-gate.py "$0"; do
 		echo "sha256 $(sha256sum "$x" | cut -d' ' -f1) $x"
 	done
@@ -190,7 +203,7 @@ else
 # 1. DT. Both candidates come from the unchanged board.
 dts() {
 	cpp -nostdinc -undef -D__DTS__ -x assembler-with-cpp -I "$KERNEL_SRC/include" \
-		-I "$KERNEL_SRC/arch/arm64/boot/dts/qcom" -I device/berlna -I "$d6d" -I "$d6e" -I "$d" "$1" -o "$work/$2.pp"
+		-I "$KERNEL_SRC/arch/arm64/boot/dts/qcom" -I device/berlna -I "$d6d" -I "$d6e" -I "$d6f" -I "$d" "$1" -o "$work/$2.pp"
 	dtc -q -I dts -O dtb -o "$work/$2.dtb" "$work/$2.pp"
 }
 dts device/berlna/sm7325-motorola-berlna.dts base
@@ -217,6 +230,12 @@ if ((glink)); then
 	python3 -I -B scripts/host/phase8-glink-dtb.py "$work/display-touch-thermal.dtb" \
 		"$work/display-touch-thermal-glink.dtb" | tee "$logs/dtb-glink.check" || die "the G1 DTB delta"
 	dtbs="$dtbs display-touch-thermal-glink"
+	if ((gpu)); then
+		dts "$d/display-touch-thermal-glink-gpu.dts" display-touch-thermal-glink-gpu
+		python3 -I -B scripts/host/phase8-gpu-dtb.py "$work/display-touch-thermal-glink.dtb" \
+			"$work/display-touch-thermal-glink-gpu.dtb" | tee "$logs/dtb-gpu.check" || die "the G2 DTB delta"
+		dtbs="$dtbs display-touch-thermal-glink-gpu"
+	fi
 elif ((adsp)); then
 	# Same display-thermal DTB as the ninth and tenth boots, plus the ADSP.
 	echo "daf2c522500bdf55ca864ba936b8ac84147dafca975e7df074a862b917a144ab  $work/display-thermal.dtb" | sha256sum -c -
@@ -249,6 +268,8 @@ fi
 status() { fdtget -t s "$1" "$2" status 2>/dev/null || echo okay; }
 for dtb in $dtbs; do
 	for node in /soc@0/gpu@3d00000 /soc@0/ufshc@1d84000 /soc@0/efuse@784000; do
+		# The G2 DTB enables the GPU (checked above by phase8-gpu-dtb.py), nothing else.
+		[[ $dtb == *-gpu && $node == /soc@0/gpu@3d00000 ]] && continue
 		[[ $(status "$work/$dtb.dtb" "$node") == disabled ]] || die "$dtb: $node is not disabled"
 	done
 	for node in /soc@0/display-subsystem@ae00000 /soc@0/display-subsystem@ae00000/display-controller@ae01000 \
@@ -269,7 +290,7 @@ done
 git -C "$KERNEL_SRC" show "$pinned:drivers/gpu/drm/msm/msm_drv.c" >"$work/msm_drv.c"
 grep -q 'if (!np || !of_device_is_available(np) || !adreno_has_gpu(np))' "$work/msm_drv.c" ||
 	die "msm no longer gates the GMU on an available GPU"
-echo "PASS GPU, UFS and eFuse disabled in both (GMU reachable only through the GPU); MDSS/DPU/DSI/PHY and panel enabled; touch only in display-touch"
+echo "PASS GPU (except in the G2 DTB), UFS and eFuse disabled in all (GMU reachable only through the GPU); MDSS/DPU/DSI/PHY and panel enabled; touch only in display-touch"
 schema="$OUT_DIR/kbuild/Documentation/devicetree/bindings/processed-schema.json"
 mkdir "$work/bindings"
 cp "$schema" "$work/bindings/"
@@ -363,14 +384,15 @@ fragments=("$d6d/display.config" "$d6e1/touch-builtin.config" "$d/display.config
 ((thermal)) && fragments+=("$d/thermal.config" "$d/refgen.config")
 ((adsp)) && fragments+=("$d/adsp.config")
 ((glink)) && fragments+=("$d/glink.config")
+((gpu)) && fragments+=("$d/gpu.config")
 ARCH=arm64 "$src/scripts/kconfig/merge_config.sh" -m -O "$obj" "$art/config-berlna-stage1" \
 	"${fragments[@]}" >"$logs/merge" 2>&1 ||
 	{ cat "$logs/merge"; die "merge failed"; }
 make -s -C "$src" O="$obj" ARCH=arm64 LLVM=1 olddefconfig >"$logs/olddefconfig" 2>&1 ||
 	{ cat "$logs/olddefconfig"; die "olddefconfig failed"; }
 cp "$obj/.config" "$logs/config-phase8"
-python3 -I - "$obj/.config" "${fragments[@]}" <<'PYCONFIG' ||
-import re, sys
+P8_GPU=$gpu python3 -I - "$obj/.config" "${fragments[@]}" <<'PYCONFIG' ||
+import os, re, sys
 def config(path):
     out = {}
     for line in open(path):
@@ -386,13 +408,24 @@ want.update({"CONFIG_DRM_SIMPLEDRM": "y", "CONFIG_DRM_FBDEV_EMULATION": "y", "CO
              "CONFIG_USB_CONFIGFS_ACM": "y", "CONFIG_USB_CONFIGFS_NCM": "y", "CONFIG_MODULES": "y",
              "CONFIG_NVMEM_QCOM_QFPROM": "n", "CONFIG_QCOM_TSENS": "n", "CONFIG_SC_GPUCC_7280": "m",
              "CONFIG_QCOM_SPMI_TEMP_ALARM": "y"})
+if os.environ.get("P8_GPU") == "1":
+    want.update({"CONFIG_NVMEM_QCOM_QFPROM": "y", "CONFIG_QCOM_TSENS": "y", "CONFIG_SC_GPUCC_7280": "y"})
 bad = {k: (v, have.get(k, "n")) for k, v in want.items() if have.get(k, "n") != v}
 if bad:
     sys.exit(f"unresolved: {bad}")
 PYCONFIG
 	die "config did not resolve"
 python3 -I -B scripts/host/phase6e1.py production-config "$obj/.config"
-tests/check-kernel-storage.sh "$obj/.config" || die "storage gate"
+if ((gpu)); then
+	# 6F F6 option A: the storage gate's only finding is the QFPROM driver, whose
+	# node stays disabled (phase8-gpu-dtb.py); anything else fails.
+	gate=$(tests/check-kernel-storage.sh "$obj/.config" 2>&1 || true)
+	[[ $gate == "FAIL enabled storage or persistent-state option: CONFIG_NVMEM_QCOM_QFPROM=y" ]] ||
+		{ echo "$gate"; die "storage gate (G2: only CONFIG_NVMEM_QCOM_QFPROM may be flagged)"; }
+	echo "PASS storage gate: only CONFIG_NVMEM_QCOM_QFPROM=y (6F F6 option A; efuse@784000 disabled)"
+else
+	tests/check-kernel-storage.sh "$obj/.config" || die "storage gate"
+fi
 python3 -I - "$art/config-berlna-stage1" "$obj/.config" >"$logs/config-delta" <<'PYDELTA' || die "config delta"
 import re, sys
 def config(path):
@@ -412,6 +445,7 @@ PYDELTA
 # are exempt by exact line, and only in the thermal variant.
 exempt='^$'
 ((thermal)) && exempt='^(CONFIG_THERMAL_EMERGENCY_POWEROFF_DELAY_MS 0 -> 5000|CONFIG_REGULATOR_QCOM_REFGEN m -> y)$'
+((gpu)) && exempt='^(CONFIG_THERMAL_EMERGENCY_POWEROFF_DELAY_MS 0 -> 5000|CONFIG_REGULATOR_QCOM_REFGEN m -> y|CONFIG_NVMEM_QCOM_QFPROM n -> y|CONFIG_QCOM_TSENS n -> y)$'
 if grep -vE "$exempt" "$logs/config-delta" |
 	grep -E '^CONFIG_(USB|PHY|TYPEC|EXTCON|SCSI|MMC|MTD|BLK|NVMEM|THERMAL|QCOM_TSENS|ARM_SMMU|CPU_FREQ|REGULATOR)'; then
 	die "the delta reaches USB, storage, thermal, SMMU, cpufreq or regulator options"
@@ -420,6 +454,7 @@ expected=$d/config-delta.expected
 ((thermal)) && expected=$d/config-delta-thermal.expected
 ((adsp)) && expected=$d/config-delta-thermal-adsp.expected
 ((glink)) && expected=$d/config-delta-thermal-glink.expected
+((gpu)) && expected=$d/config-delta-thermal-glink-gpu.expected
 if [[ -f $expected ]]; then
 	diff "$expected" "$logs/config-delta" || die "config delta differs from the recorded one"
 	echo "PASS config: $(wc -l <"$logs/config-delta") resolved changes over 5H, equal to the recorded delta"
@@ -464,7 +499,14 @@ if grep -iE ' [tTdD] [a-z0-9_]*kunit' "$map" | grep -vE ' __kunit_(init_)?suites
 	die "KUnit code in the Image"
 fi
 grep -q '^CONFIG_KUNIT=y' "$obj/.config" && die "CONFIG_KUNIT enabled"
-if grep -qE ' [tTdD] (qfprom_driver|tsens_driver|ufshcd_init)$' "$map"; then die "eFuse, TSENS or UFS built in"; fi
+if ((gpu)); then
+	grep -qE ' [tTdD] ufshcd_init$' "$map" && die "UFS built in"
+	for sym in adreno_driver a6xx_gpu_funcs gpu_cc_sc7280_driver tsens_driver qfprom_driver qcom_mdt_load; do
+		grep -qE " [tTdDbBrR] $sym$" "$map" || die "missing built-in $sym (G2)"
+	done
+elif grep -qE ' [tTdD] (qfprom_driver|tsens_driver|ufshcd_init)$' "$map"; then
+	die "eFuse, TSENS or UFS built in"
+fi
 adcmsg='channel %#x conversion timed out'
 if ((thermal)); then
 	grep -qaF "$adcmsg" "$obj/arch/arm64/boot/Image" || die "the ADC7 timeout patch is not in the Image"

@@ -1,0 +1,51 @@
+// SPDX-License-Identifier: (GPL-2.0+ OR BSD-3-Clause)
+/*
+ * P8-G2: the Adreno 642L on the P8-T2 (boot #16) base. Scratch-only
+ * composition, compiled by tests/check-phase8.sh PHASE8_GPU=1 and checked by
+ * scripts/host/phase8-gpu-dtb.py.
+ *
+ * The GPU node is the Phase 6F candidate unchanged (kernel/phase6f/
+ * berlna-gpu.dtsi): status okay, no speed-bin cell (the eFuse stays
+ * disabled), OPPs 315 and 450 MHz only (every stock bin supports both), and
+ * the device's own signed ZAP at qcom/sm7325/motorola/berlna/a660_zap.mdt.
+ * In P8-G2 the G2 initramfs carries that ZAP (and the stock SQE and GMU) and
+ * copies it into the RAM root; nothing is read from storage.
+ * msm.separate_gpu_kms=1 (p8-g1.cmdline) keeps the GPU apart from the display:
+ * a GPU failure cannot block MDSS.
+ */
+#include "berlna-gpu.dtsi"
+
+/*
+ * GPU thermal protection. With QCOM_TSENS built in, every TSENS zone of the
+ * board would register: 27 zones, and the G1 thermal admission, boot watch
+ * and session guard accept only the zones they know. Only the two GPU zones
+ * stay, with their kodiak.dtsi trips unchanged (passive 95 C cooling the GPU
+ * through devfreq, critical 110 C). thermal_of registers available zone nodes
+ * only, and tsens skips a sensor without a zone (Perpetua thermal_of.c,
+ * tsens.c). The CPU zones stay off as in G1 (no regression; a later step).
+ */
+&{/thermal-zones/cpu0-thermal} { status = "disabled"; };
+&{/thermal-zones/cpu1-thermal} { status = "disabled"; };
+&{/thermal-zones/cpu2-thermal} { status = "disabled"; };
+&{/thermal-zones/cpu3-thermal} { status = "disabled"; };
+&{/thermal-zones/cpu4-thermal} { status = "disabled"; };
+&{/thermal-zones/cpu5-thermal} { status = "disabled"; };
+&{/thermal-zones/cpu6-thermal} { status = "disabled"; };
+&{/thermal-zones/cpu7-thermal} { status = "disabled"; };
+&{/thermal-zones/cpu8-thermal} { status = "disabled"; };
+&{/thermal-zones/cpu9-thermal} { status = "disabled"; };
+&{/thermal-zones/cpu10-thermal} { status = "disabled"; };
+&{/thermal-zones/cpu11-thermal} { status = "disabled"; };
+&{/thermal-zones/aoss0-thermal} { status = "disabled"; };
+&{/thermal-zones/aoss1-thermal} { status = "disabled"; };
+&{/thermal-zones/cpuss0-thermal} { status = "disabled"; };
+&{/thermal-zones/cpuss1-thermal} { status = "disabled"; };
+&{/thermal-zones/nspss0-thermal} { status = "disabled"; };
+&{/thermal-zones/nspss1-thermal} { status = "disabled"; };
+&{/thermal-zones/video-thermal} { status = "disabled"; };
+&{/thermal-zones/ddr-thermal} { status = "disabled"; };
+&{/thermal-zones/mdmss0-thermal} { status = "disabled"; };
+&{/thermal-zones/mdmss1-thermal} { status = "disabled"; };
+&{/thermal-zones/mdmss2-thermal} { status = "disabled"; };
+&{/thermal-zones/mdmss3-thermal} { status = "disabled"; };
+&{/thermal-zones/camera0-thermal} { status = "disabled"; };

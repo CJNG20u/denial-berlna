@@ -1,0 +1,59 @@
+# P8-G2 GPU probe. SOURCED (BusyBox sh) by the G2 rootfs step, after the
+# root is verified and before the final G1 thermal admission and the switch,
+# so that admission re-checks every zone after the probe. Expects marker().
+#
+# It decides one thing: whether the session renders on the GPU. Only when
+# msm-gpu-diag info and submit both pass on the Adreno render node, within
+# their time limits, does it install the G2 session.conf (no software-render
+# overrides) into the new root. Any other outcome keeps the G1 software
+# session.conf of the root and appends one line to it: DENIAL_RENDER_DEVICE
+# set to the KMS display card. Without it, denial-session would hand the
+# Adreno render node (present now, absent in G1) to a session forced into
+# software rendering, a combination G1 never ran; with it, deniald renders
+# on the display card as in G1.
+# It never writes sysfs, debugfs, module parameters, firmware or storage;
+# msm-gpu-diag only opens the render node (tools/gpu-diag/msm-gpu-diag.c).
+#
+# The first render-node open loads the SQE, GMU and ZAP firmware from this
+# initramfs (/lib/firmware). The SQE and GMU are also copied into the new
+# root (the ZAP already is: the G1 step copies the berlna directory).
+
+g2_gpu_run() { # NAME: one msm-gpu-diag mode, bounded; its lines go to the markers
+	timeout 20 msm-gpu-diag "$1" >"/run/gpu-$1" 2>&1
+	rc=$?
+	while read -r line; do marker "GPU-DIAG $1 $line"; done <"/run/gpu-$1"
+	return "$rc"
+}
+
+g2_software() { # NEW_ROOT REASON
+	marker "GPU-PROBE $2; software rendering"
+	conf=$1/etc/denial/session.conf
+	[ -f "$conf" ] &&
+		echo 'DENIAL_RENDER_DEVICE=/dev/dri/by-path/platform-ae01000.display-controller-card' >>"$conf" ||
+		marker "GPU-PROBE software session: render device not pinned"
+	return 0
+}
+
+g2_gpu_probe() { # NEW_ROOT
+	if ! mkdir -p "$1/usr/lib/firmware/qcom" ||
+		! cp -a /lib/firmware/qcom/a660_sqe.fw /lib/firmware/qcom/a660_gmu.bin "$1/usr/lib/firmware/qcom/"; then
+		g2_software "$1" "SKIP firmware copy failed"
+		return 0
+	fi
+	if ! g2_gpu_run info; then
+		g2_software "$1" "FAIL info rc=$rc"
+		return 0
+	fi
+	if ! g2_gpu_run submit; then
+		g2_software "$1" "FAIL submit rc=$rc"
+		return 0
+	fi
+	conf=$1/etc/denial/session.conf
+	if [ -f "$conf" ] && cp /usr/lib/berlna/session-g2.conf "$conf.g2" && mv "$conf.g2" "$conf"; then
+		marker "GPU-PROBE PASS info and submit; GPU session installed"
+	else
+		rm -f "$conf.g2"
+		g2_software "$1" "FAIL session install"
+	fi
+	return 0
+}

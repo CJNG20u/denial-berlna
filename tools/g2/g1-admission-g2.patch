@@ -1,0 +1,79 @@
+--- g1-admission
++++ g1-admission
+@@ -16,6 +16,13 @@
+ # qcom-battmgr-bat is the ADSP fuel gauge's battery temperature (m degC,
+ # power_supply thermal zone). It reads ERR until the charger service answers;
+ # after its first valid reading it must stay valid.
++#
++# P8-G2 (tools/g2/g1-admission-g2.patch): TSENS is built in with only the two
++# GPU zones (gpuss0/gpuss1, SoC die sensors near the Adreno, m degC; kodiak
++# trips 95 C passive and 110 C critical unchanged). Each THERM row and the
++# live zones then hold exactly 8 zones; both GPU zones must read 10000 to
++# GPU_LIMIT (default 80000, the running limit; entry admission passes 55000).
++# Any other TSENS zone still refuses admission.
+ 
+ g1_valid_gpio2='type=10 subtype=11 mode=00 pull=04 enable=00'
+ 
+@@ -42,18 +49,18 @@
+ 	}' /run/kwatch
+ }
+ 
+-# g1_history LIMIT BATTERY_LIMIT
++# g1_history LIMIT BATTERY_LIMIT GPU_LIMIT
+ g1_history() {
+ 	since=$(g1_chgskin_since) || return 1
+ 	read -r now rest </proc/uptime || return 1
+-	awk -v now="$now" -v limit="${1:-40960}" -v blimit="${2:-40000}" -v since="$since" '
++	awk -v now="$now" -v limit="${1:-40960}" -v blimit="${2:-40000}" -v glimit="${3:-80000}" -v since="$since" '
+ 	function board(v) { return v ~ /^[1-9][0-9][0-9][0-9][0-9]$/ && v + 0 >= 10240 && v + 0 <= limit }
+ 	/^BERLNA-DIAG: THERM up=/ {
+ 		rows++
+ 		if ($3 !~ /^up=[0-9]+[.][0-9]+$/) bad = 1
+ 		last = substr($3, 4) + 0
+-		if (NF != 10 || $10 !~ /^cdev=/) bad = 1
+-		for (i = 4; i <= 9; i++) {
++		if (NF != 12 || $12 !~ /^cdev=/) bad = 1
++		for (i = 4; i <= 11; i++) {
+ 			if (split($i, a, "=") != 2 || seen[a[1]] == rows) bad = 1
+ 			seen[a[1]] = rows
+ 			n = a[1]; v = a[2]
+@@ -62,6 +69,8 @@
+ 			} else if (n == "qcom-battmgr-bat") {
+ 				if (v ~ /^[1-9][0-9][0-9][0-9][0-9]$/ && v + 0 >= 10000 && v + 0 <= blimit) bat++
+ 				else if (bat || v !~ /^(ERR|-?[0-9]+)$/ || v + 0 > blimit) bad = 1
++			} else if (n ~ /^gpuss[01]-thermal$/) {
++				if (v !~ /^[1-9][0-9][0-9][0-9][0-9]$/ || v + 0 < 10000 || v + 0 > glimit) bad = 1
+ 			} else if (n == "chg-skin-thermal") {
+ 				if (last >= since + 0) { chg++; if (!board(v)) bad = 1 }
+ 				else if (v !~ /^[0-9]+$/) bad = 1
+@@ -83,7 +92,7 @@
+ 	END {exit (bad || !initial || !gpio || config!=2 || samples!=8)}' /run/kwatch
+ }
+ 
+-# g1_thermal LIMIT BATTERY_LIMIT: the live zones, after g1_history.
++# g1_thermal LIMIT BATTERY_LIMIT GPU_LIMIT: the live zones, after g1_history.
+ g1_thermal() {
+ 	seen=" "
+ 	count=0
+@@ -99,15 +108,18 @@
+ 				[ "$value" -ge 10240 ] && [ "$value" -le "$1" ] || return 1 ;;
+ 			qcom-battmgr-bat)
+ 				[ "$value" -ge 10000 ] && [ "$value" -le "$2" ] || return 1 ;;
++			gpuss0-thermal|gpuss1-thermal)
++				[ "$value" -ge 10000 ] && [ "$value" -le "${3:-80000}" ] || return 1 ;;
+ 			*) return 1 ;;
+ 		esac
+ 		seen="$seen$name "
+ 		count=$((count+1))
+ 	done
+-	[ "$count" -eq 6 ]
++	[ "$count" -eq 8 ]
+ }
+ 
+-# Entry admission: board zones at most 40960 (40 degC), battery at most 40 degC.
++# Entry admission: board zones at most 40960 (40 degC), battery at most 40 degC,
++# GPU die zones at most 55 degC.
+ g1_admit() {
+-	g1_history 40960 40000 && g1_thermal 40960 40000
++	g1_history 40960 40000 55000 && g1_thermal 40960 40000 55000
+ }

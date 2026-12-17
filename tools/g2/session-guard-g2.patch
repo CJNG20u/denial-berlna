@@ -1,0 +1,46 @@
+--- session-guard
++++ session-guard
+@@ -13,6 +13,10 @@
+ # P8-G1 (tools/g1/session-guard-g1.patch): the sixth zone is the ADSP fuel
+ # gauge's battery temperature in m°C; it reads ERR (a stop) whenever the
+ # charger service is down.
++# P8-G2 (tools/g2/session-guard-g2.patch): the two GPU TSENS zones (m°C):
++# entry at most 55 °C, stop at 80 °C, well below the kernel's 95 °C passive
++# (GPU devfreq) and 110 °C critical trips. The 10 s line adds the GPU
++# frequency and the CPU policies' current and maximum frequencies.
+ sample() {
+ 	local phase=$1 z type mode t name
+ 	local -A seen=()
+@@ -32,13 +36,18 @@
+ 				(( t >= 10000 && t < 44000 )) || fail "$type unsafe $t"
+ 				[[ $phase != entry ]] || (( t <= 40000 )) || fail "$type entry $t"
+ 				;;
++			gpuss0-thermal|gpuss1-thermal)
++				(( t >= 10000 && t < 80000 )) || fail "$type unsafe $t"
++				[[ $phase != entry ]] || (( t <= 55000 )) || fail "$type entry $t"
++				;;
+ 			*) fail "unexpected zone $type" ;;
+ 		esac
+ 		[[ ! ${seen[$type]+yes} ]] || fail "duplicate $type"
+ 		seen[$type]=1
+ 		temps+=" $type=$t"
+ 	done
+-	for name in xo-thermal quiet-thermal sdm-skin-thermal chg-skin-thermal pm7325-thermal qcom-battmgr-bat; do
++	for name in xo-thermal quiet-thermal sdm-skin-thermal chg-skin-thermal pm7325-thermal qcom-battmgr-bat \
++		gpuss0-thermal gpuss1-thermal; do
+ 		[[ ${seen[$name]+yes} ]] || fail "missing $name"
+ 	done
+ 	avail=$(awk '/^MemAvailable:/ {print $2}' /proc/meminfo)
+@@ -69,7 +78,11 @@
+ 		rss=$([ -n "$pid" ] && awk '/^VmRSS:/ {print $2}' "/proc/$pid/status" 2>/dev/null)
+ 		bat=/sys/class/power_supply/qcom-battmgr-bat
+ 		say "t=$elapsed avail=${avail}KiB deniald_rss=${rss:-none}KiB temps:$temps" \
+-			"battery=$(cat "$bat/status" 2>/dev/null)/$(cat "$bat/capacity" 2>/dev/null)%/$(cat "$bat/current_now" 2>/dev/null)uA"
++			"battery=$(cat "$bat/status" 2>/dev/null)/$(cat "$bat/capacity" 2>/dev/null)%/$(cat "$bat/current_now" 2>/dev/null)uA" \
++			"gpu=$(cat /sys/class/devfreq/3d00000.gpu/cur_freq 2>/dev/null || echo none)Hz" \
++			"cpu=$(for p in /sys/devices/system/cpu/cpufreq/policy*; do
++				printf '%s:%s/%s,' "${p##*policy}" "$(cat "$p/scaling_cur_freq" 2>/dev/null)" \
++					"$(cat "$p/scaling_max_freq" 2>/dev/null)"; done)"
+ 	fi
+ done
+ fail "poll loop exited"

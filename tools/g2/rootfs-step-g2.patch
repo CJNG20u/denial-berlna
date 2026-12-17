@@ -1,0 +1,16 @@
+--- rootfs-step
++++ rootfs-step
+@@ -63,6 +63,13 @@
+ 		marker "ROOTFS-CANCELLED after verification; root removed, shell stays"
+ 		return 0
+ 	fi
++	# P8-G2 (tools/g2/rootfs-step-g2.patch): GPU or software rendering is
++	# decided here, before the final admission re-check below.
++	if [ -r /usr/lib/berlna/g2-gpu-probe ] && . /usr/lib/berlna/g2-gpu-probe; then
++		g2_gpu_probe "$new"
++	else
++		marker "GPU-PROBE SKIP no probe library; software rendering"
++	fi
+ 	if ! g1_admit; then
+ 		umount "$new" 2>/dev/null; rmdir "$new" 2>/dev/null
+ 		marker "ROOTFS-REFUSED G1 thermal admission expired; root removed, shell stays"
