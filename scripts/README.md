@@ -15,6 +15,7 @@ device operations.
 | `host/acm-log.py` | Host-side timestamped logger for the USB ACM diagnostic console (read-only). |
 | `host/phase9-package-r5.sh` | Fail-closed host-only packager for the reviewed, owner-signed Phase 9 r5 RAM diagnostic; it cannot authorize a boot. |
 | `host/phase9-review-pins.py` | Require exact committed pins for the independent review report and owner-signed record before r5 packaging. |
+| `host/phase9-inputs-r6.sh`, `host/phase9-repack-r6.sh` | Host-only r6 inspector/initramfs and FIT candidate preparation; reuse the pinned r5 DTBs/cmdline and r2 kernel, with no Android wrapper or device access. |
 
 Tests live in `tests/`; `tests/test-memory-contract.py` covers the placement
 contract, `tests/test-recovery-audit.py` the package audit parsers,

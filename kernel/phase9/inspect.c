@@ -49,6 +49,22 @@ static uint32_t crc32(const void *buf, size_t len)
 static const char *stage = "unknown";
 static unsigned slot;
 static char placement[112];
+static uint64_t inspected_bytes;
+static unsigned entry_count, used_entries, unused_entries, partial_unused_entries;
+
+enum {
+	ENTRY_BAD_UNIQUE_GUID = 1U << 0,
+	ENTRY_BAD_REVERSED_RANGE = 1U << 1,
+	ENTRY_BAD_USABLE_RANGE = 1U << 2,
+	ENTRY_CONFLICT_GUID = 1U << 0,
+	ENTRY_CONFLICT_OVERLAP = 1U << 1,
+};
+
+static int unused_entry(const struct part *p)
+{
+	/* UEFI 2.10 §5.3.3 Table 5.6: a zero PartitionTypeGUID is unused. */
+	return !memcmp(p->type, (char[16]){0}, 16);
+}
 
 static int reject(const char *why, unsigned index)
 {
@@ -78,6 +94,9 @@ static int tables(int fd, uint64_t bytes, struct part *parts)
 {
 	struct header a, b;
 	struct part mirror[maxparts];
+	inspected_bytes = bytes;
+	entry_count = used_entries = unused_entries = partial_unused_entries = 0;
+	placement[0] = '\0';
 	if (bytes < 12 * sector || bytes % sector || bytes > (1ULL << 40))
 		return reject("capacity", 0);
 	uint64_t end = bytes / sector - 1;
@@ -117,18 +136,58 @@ static int tables(int fd, uint64_t bytes, struct part *parts)
 		return reject("table-pair", 0);
 	if (crc32(parts, n) != a.table_crc)
 		return reject("table-crc", 0);
+	entry_count = a.count;
+	/* Summarize unused slots in memory; do not emit their bytes or identities. */
 	for (unsigned i = 0; i < a.count; i++) {
 		struct part *p = parts + i;
-		if (!memcmp(p, &(struct part){0}, sizeof(*p)))
+		if (unused_entry(p)) {
+			unused_entries++;
+			if (memcmp(p, &(struct part){0}, sizeof(*p)))
+				partial_unused_entries++;
 			continue;
-		if (!memcmp(p->type, (char[16]){0}, 16) || !memcmp(p->guid, (char[16]){0}, 16) ||
-		    !p->name[0] || p->first < a.first || p->last > a.last || p->first > p->last)
-			return reject("entry", i+1);
+		}
+		used_entries++;
+	}
+	for (unsigned i = 0; i < a.count; i++) {
+		struct part *p = parts + i;
+		if (unused_entry(p))
+			continue;
+		unsigned checks = 0;
+		if (!memcmp(p->guid, (char[16]){0}, 16))
+			checks |= ENTRY_BAD_UNIQUE_GUID;
+		if (p->first > p->last)
+			checks |= ENTRY_BAD_REVERSED_RANGE;
+		if (p->first < a.first || p->last > a.last)
+			checks |= ENTRY_BAD_USABLE_RANGE;
+		if (checks) {
+			const char *why = checks & ENTRY_BAD_UNIQUE_GUID ? "entry-unique-guid" :
+					  checks & ENTRY_BAD_REVERSED_RANGE ? "entry-range-order" :
+					  "entry-outside-usable";
+			snprintf(placement, sizeof(placement),
+				 " checks=0x%02x entries=%u used=%u unused=%u unused-partial=%u",
+				 checks, entry_count, used_entries, unused_entries,
+				 partial_unused_entries);
+			return reject(why, i+1);
+		}
+		unsigned conflicts = 0;
 		for (unsigned j = 0; j < i; j++) {
 			struct part *q = parts + j;
-			if (q->first && (!memcmp(p->guid, q->guid, 16) ||
-			    (p->first <= q->last && p->last >= q->first)))
-				return reject("overlap-or-guid", i+1);
+			if (unused_entry(q))
+				continue;
+			if (!memcmp(p->guid, q->guid, 16))
+				conflicts |= ENTRY_CONFLICT_GUID;
+			if (p->first <= q->last && p->last >= q->first)
+				conflicts |= ENTRY_CONFLICT_OVERLAP;
+		}
+		if (conflicts) {
+			const char *why = conflicts == ENTRY_CONFLICT_GUID ? "entry-duplicate-guid" :
+					  conflicts == ENTRY_CONFLICT_OVERLAP ? "entry-overlap" :
+					  "entry-guid-and-overlap";
+			snprintf(placement, sizeof(placement),
+				 " conflicts=0x%02x entries=%u used=%u unused=%u unused-partial=%u",
+				 conflicts, entry_count, used_entries, unused_entries,
+				 partial_unused_entries);
+			return reject(why, i+1);
 		}
 	}
 	return 1;
@@ -141,7 +200,7 @@ static int matches(char disk, uint64_t bytes, const struct part *parts)
 {
 	int present = 0, expected = 0, capacity = 0;
 	for (int i = 0; i < maxparts; i++)
-		present += !!parts[i].first;
+		present += !unused_entry(&parts[i]);
 	for (size_t i = 0; i < sizeof(reference) / sizeof(*reference); i++) {
 		const struct entry *e = &reference[i];
 		if (disk != e->disk)
@@ -152,7 +211,8 @@ static int matches(char disk, uint64_t bytes, const struct part *parts)
 		}
 		expected++;
 		const struct part *p = &parts[e->index - 1];
-		if (!p->first || (p->last - p->first + 1) * sector != e->bytes)
+		if (unused_entry(p) || !p->first ||
+		    (p->last - p->first + 1) * sector != e->bytes)
 			return reject("partition-size", e->index);
 		size_t len = strlen(e->name);
 		for (size_t j = 0; j < 36; j++)
@@ -167,10 +227,23 @@ int main(int argc, char **argv)
 {
 	struct part parts[maxparts] = {0};
 	struct stat st;
-	int fd = argc == 2 ? open(argv[1], O_RDONLY | O_NOFOLLOW) : -1;
-	int ok = fd >= 0 && !fstat(fd, &st) && S_ISREG(st.st_mode) &&
-		 tables(fd, st.st_size, parts) && matches('e', st.st_size, parts);
-	if (!ok) puts(stage);
+	char disk = 'e';
+	if (argc == 3 && argv[2][0] >= 'a' && argv[2][0] <= 'f' && !argv[2][1])
+		disk = argv[2][0];
+	int fd = argc >= 2 ? open(argv[1], O_RDONLY | O_NOFOLLOW) : -1;
+	int ok = fd >= 0 && !fstat(fd, &st) && S_ISREG(st.st_mode);
+	if (ok)
+		ok = tables(fd, st.st_size, parts) && matches(disk, st.st_size, parts);
+	if (!ok) {
+#ifdef FIXTURE_DIAGNOSTICS
+		printf("stage=%s index=%u bytes=%llu%s\n", stage, slot,
+		       (unsigned long long)inspected_bytes, placement);
+#else
+		puts(stage);
+#endif
+	}
+	if (fd >= 0)
+		close(fd);
 	return !ok;
 }
 #else
@@ -190,6 +263,8 @@ static int sysvalue(char letter, int number, const char *field, uint64_t value)
 static int inspect(char letter, unsigned *seen, uint64_t *offset)
 {
 	char node[] = "/dev/sda", sys[] = "/sys/class/block/sda", path[PATH_MAX];
+	inspected_bytes = 0;
+	placement[0] = '\0';
 	node[sizeof(node)-2] = sys[sizeof(sys)-2] = letter;
 	if (!realpath(sys, path))
 		return reject("sysfs-path", 0);
@@ -231,7 +306,7 @@ static int inspect(char letter, unsigned *seen, uint64_t *offset)
 		*seen |= bit;
 		for (int i = 0; i < maxparts; i++) {
 			const struct part *p = &parts[i];
-			if (!p->first)
+			if (unused_entry(p))
 				continue;
 			if (!sysvalue(letter, i+1, "ro", 1))
 				return reject("partition-ro", i+1);
@@ -254,7 +329,8 @@ int main(void)
 	uint64_t offset = 0;
 	for (char d = 'a'; d <= 'f'; d++)
 		if (!inspect(d, &seen, &offset)) {
-			printf("lun=%c stage=%s index=%u%s\n", d, stage, slot, placement);
+			printf("lun=%c bytes=%llu stage=%s index=%u%s\n", d,
+			       (unsigned long long)inspected_bytes, stage, slot, placement);
 			return 1;
 		}
 	if (seen != 63 || !offset || !access("/sys/class/block/sdg", F_OK)) {

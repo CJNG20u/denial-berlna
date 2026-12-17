@@ -21,6 +21,8 @@ for line in capture.decode().splitlines():
     entries.append((disk, int(index or 0), name, int(size)))
 assert len(entries) == 83 and ("e", 27, "userdata", 237371371520) in entries
 assert all(0 <= i <= 128 for _, i, _, _ in entries)
+assert next(n for d, i, _, n in entries if d == "a" and i == 0) == 16777216
+assert not any(d == "a" and i == 3 for d, i, _, _ in entries)
 
 
 def fixture(path, fault, disk="e"):
@@ -51,9 +53,24 @@ def fixture(path, fault, disk="e"):
                 pos = end
             if fault == "missing":
                 continue
+        last_entry_lba = pos - 1
+        if i == 3:
+            if fault == "entry-outside":
+                start = first - 1
+            if fault == "entry-reversed":
+                last_entry_lba = start - 1
+            if fault == "entry-empty-name":
+                name = ""
         guid = 1 if fault == "guid" else i
+        if i == 3 and fault in ("entry-unique-guid", "entry-unique-guid-partial"):
+            guid = 0
         struct.pack_into("<16s16sQQQ72s", table, 128*(i-1), b"type", bytes([guid]),
-                         start, pos-1, 0, name.encode("utf-16-le"))
+                         start, last_entry_lba, 0, name.encode("utf-16-le"))
+    if fault in ("partial-unused-e3", "partial-unused-tail", "entry-unique-guid-partial"):
+        unused_index = 3 if fault == "partial-unused-e3" else 128
+        struct.pack_into("<16s16sQQQ72s", table, 128*(unused_index-1),
+                         bytes(16), bytes([0xa5]), 2**64-1, 0, 0xdeadbeef,
+                         "stale".encode("utf-16-le"))
     with path.open("wb") as f:
         f.truncate(size)
         mbr = bytearray(512)
@@ -102,14 +119,23 @@ with tempfile.TemporaryDirectory() as tmp:
             print(f"""{{'{d}', {i}, "{name}", {n}ULL}},""", file=out)
         print("};", file=out)
     flags = ["-I", tmp, "-Wall", "-Wextra", "-Werror", "-O2", str(source)]
-    subprocess.run(["cc", "-DFIXTURE", *flags, "-o", work/"inspect"], check=True)
+    subprocess.run(["cc", "-DFIXTURE", "-DFIXTURE_DIAGNOSTICS", *flags,
+                    "-o", work/"inspect"], check=True)
+    subprocess.run(["cc", *flags, "-o", work/"inspect-host"], check=True)
     cases = {
         "": "", "compact": "", "compact-gap": "", "shifted": "",
         "header": "header-layout", "mirror": "table-pair",
-        "label": "partition-label", "overlap": "overlap-or-guid",
-        "size": "partition-size", "bounds": "entry", "missing": "partition-size",
-        "guid": "overlap-or-guid", "count": "entry-format", "crc": "table-crc",
+        "label": "partition-label", "overlap": "entry-overlap",
+        "size": "partition-size", "bounds": "entry-outside-usable",
+        "missing": "partition-size", "guid": "entry-duplicate-guid",
+        "count": "entry-format", "crc": "table-crc",
         "low": "reserved-space", "high": "reserved-space",
+        "entry-unique-guid": "entry-unique-guid",
+        "entry-reversed": "entry-range-order",
+        "entry-outside": "entry-outside-usable",
+        # Empty names are legal GPT strings; this known Motorola layout still
+        # refuses one later as a reference-label mismatch.
+        "entry-empty-name": "partition-label",
     }
     for side in ("primary", "backup"):
         for fault in ("header", "data", "wrap", "window"):
@@ -117,9 +143,31 @@ with tempfile.TemporaryDirectory() as tmp:
     for fault, expected in cases.items():
         fixture(work/"disk", fault)
         result = subprocess.run([work/"inspect", work/"disk"], capture_output=True, text=True)
-        if result.returncode != int(bool(expected)) or result.stdout.strip() != expected:
+        match = re.match(r"stage=([^ ]+)", result.stdout.strip())
+        actual = match.group(1) if match else ""
+        if result.returncode != int(bool(expected)) or actual != expected:
             sys.exit(f"unexpected parser result {fault=} {result.returncode=} {result.stdout=}")
-    print("PASS four GPT layouts and 20 refusals")
+    fixture(work/"disk", "partial-unused-tail")
+    result = subprocess.run([work/"inspect", work/"disk"], capture_output=True, text=True)
+    if result.returncode:
+        sys.exit(f"partially populated unused type-GUID entry rejected: {result.stdout=}")
+    print("PASS partially populated zero-type entry is treated as unused")
+
+    fixture(work/"disk", "partial-unused-e3", "a")
+    result = subprocess.run([work/"inspect", work/"disk", "a"], capture_output=True, text=True)
+    if result.returncode:
+        sys.exit(f"Motorola LUN-a unused entry 3 rejected: {result.stdout=}")
+    print("PASS partial unused entry 3 on the reference 16 MiB LUN")
+
+    fixture(work/"disk", "entry-unique-guid-partial")
+    result = subprocess.run([work/"inspect", work/"disk"], capture_output=True, text=True)
+    if (result.returncode != 1 or
+            not re.search(r"stage=entry-unique-guid index=3 .*unused-partial=1",
+                          result.stdout.strip())):
+        sys.exit(f"missing bounded entry diagnostics: {result.returncode=} {result.stdout=}")
+    print("PASS precise entry predicate and bounded unused-slot diagnostics")
+
+    print(f"PASS four valid layouts and {sum(bool(v) for v in cases.values())} refusal cases")
     if len(sys.argv) == 4 and sys.argv[3] == "--qemu-fixtures":
         target = Path(sys.argv[2])
         target.mkdir()
