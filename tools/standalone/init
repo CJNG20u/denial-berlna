@@ -1,0 +1,52 @@
+#!/bin/sh
+# Dedicated read-only qualification bootstrap. No interactive shell or network.
+export PATH=/bin:/sbin:/usr/bin:/usr/sbin
+stop() {
+    echo "DENIAL STOP $*" >/dev/console
+    poweroff -f
+    while :; do sleep 1; done
+}
+marker() {
+    echo "BERLNA-DIAG: $*" >>/run/markers
+    echo "BERLNA-DIAG: $*" >/dev/kmsg
+}
+mount -t devtmpfs devtmpfs /dev || stop dev
+mount -t proc proc /proc && mount -t sysfs sysfs /sys || stop sys
+mkdir -p /store /new /run /tmp /dev/pts
+mount -t tmpfs -o mode=0755,size=32m tmpfs /run &&
+    mount -t tmpfs -o mode=1777,size=16m tmpfs /tmp &&
+    mount -t devpts devpts /dev/pts &&
+    mount -t debugfs -o mode=0700 debugfs /sys/kernel/debug || stop early
+grep -qw berlna.installed=1 /proc/cmdline || stop mode
+. /usr/lib/berlna/boot-watch
+. /usr/lib/berlna/g1-admission
+. /usr/lib/berlna/g2-gpu-probe
+. /usr/lib/berlna/rootfs-step
+boot_watch_start
+# Bootstrap hash and helper are generated from private pinned inputs.
+echo '@ROOT@  root.img' >/root.pin
+tries=0
+until [ -b /dev/sdf ] && g1_admit; do
+    tries=$((tries + 1))
+    [ "$tries" -lt 30 ] || stop admission
+    sleep 1
+done
+timeout -s KILL 10 /usr/bin/inspect-ufs >/run/target || stop binding
+node=$(tail -n 1 /run/target)
+case "$node" in /dev/sd[a-f]27) ;; *) stop target ;; esac
+mount -t ext4 -o ro,noload,nosuid,nodev,noexec "$node" /store || stop store
+verify_release && g1_admit && mount_release || stop release
+# G2 writes its two firmware copies and config to RAM only. Check them
+# against the bytes already provisioned in the verified immutable image.
+mkdir -p /run/probe/etc/denial &&
+    cp /new/etc/denial/session.conf /run/probe/etc/denial/ &&
+    g2_gpu_probe /run/probe || stop gpu
+for f in etc/denial/session.conf usr/lib/firmware/qcom/a660_sqe.fw usr/lib/firmware/qcom/a660_gmu.bin; do
+    cmp "/new/$f" "/run/probe/$f" || stop gpu-files
+done
+g1_admit || stop thermal
+kill -TERM -1 2>/dev/null
+sleep 1
+kill -KILL -1 2>/dev/null
+start_system
+stop switch

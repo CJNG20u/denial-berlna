@@ -1,0 +1,88 @@
+# Standalone Denial installation and emergency recovery
+
+**Scope** — Motorola Edge (2021) XT2141-2 RETUS berlna. The owner accepts
+loss of existing userdata and wants one standalone OS. No physical operation
+is authorized. [Boot #24](../reports/phase-9-boot24.md) completes discovery.
+Do not repeat discovery as a separate trial unless evidence invalidates it.
+
+## Fixed boundaries
+
+| Object | Scope and required validation |
+|---|---|
+| userdata | Only filesystem destination. UFS controller 1d84000, LUN 4, entry 27. Parent 253361127424 bytes, logical sector 4096 bytes, byte interval [15989735424, 253361106944). Compare the private #24 UUID in GPT byte order. |
+| boot_a | Only proposed bootstrap destination. Reference size 100663296 bytes. Confirm independently against the active device before a separate operation. Its physical binding was outside #24's userdata probe. |
+| Other 75 partitions | No changes. This includes super, metadata, boot_b, vendor_boot, vbmeta, bootloader firmware, calibration and identity. Preserve both GPTs and the active slot. |
+
+**Verified** — the last allowed userdata LBA is 61855738. LBA 3903743
+belongs to super and the last five disk sectors are outside userdata.
+The Software Fix template corroborates the starting LBA only. Never use
+its UUID, its open-ended length, a Linux disk letter or a package recipe
+to select the destination.
+
+## Qualification sequence
+
+1. **Full recovery gate.** Complete and record [§7](recovery-plan.md#7-recovery-readiness-checklist-for-full-recovery-and-modifying-operations).
+   The recovered Android system after #24 proves a temporary return path
+   only. The installed patched boot backup and the newer 17-12 package
+   do not replace exact stock 17-8-2 recovery evidence. Establish and
+   test independent recovery media, the original boot restore path,
+   verified private backup of unique data, owner data disposition, and
+   recovery if ABL or USB is lost. Resolve outstanding rollback, review,
+   human and power/cable checks. Stop at any missing item.
+2. **One combined qualification trial when separately reviewed and
+   approved.** Use an independent RAM rescue bootstrap with the release
+   supplied from a verified external source. Keep internal media read-only.
+   Exercise the exact target checker, storage protections, external rescue
+   source authentication, root handoff, touchscreen, accelerated desktop,
+   eight-zone thermal admission, watchdog and clean shutdown in one
+   session where timing permits. Exercise repair on a disposable RAM
+   fixture only. This requires a new reviewed payload and operation limits.
+   The current boot_a FIT expects an installed store and cannot serve as
+   that rescue payload. The #24 approval and monitor timings are spent.
+3. **Persistent userdata operation, separately gated.** Immediately
+   before any authorized write, require the private #24 capture pin,
+   unique matching controller and LUN, fresh dual GPT CRCs, equal mirrors,
+   valid distinct GUIDs, exact reference labels and sizes, adjacency,
+   exact userdata UUID, boundaries, device numbers and sector geometry.
+   Check all six LUNs and reject mounts, holders, stale or changed devices.
+   Keep the checked handle exclusively bound through the operation. A
+   reset, re-enumeration, transport error, loss of thermal evidence or
+   timeout must close the write window. Require default-deny transport
+   enforcement even for raw parent requests. Test cache flush and power
+   loss before use. The offline C predicate does not enforce these rules
+   on hardware. No discard, partition-table adjustment, or whole-disk
+   transfer. A sparse host file is not a transfer protocol. Define and
+   verify all logical bytes, including holes, before selecting a method.
+4. **Verify before changing boot.** With writes closed, independently
+   read back the authorized result, check filesystem consistency and
+   release hashes, and compare protected evidence and both GPTs. Prove
+   boot from the installed release using a separately approved temporary
+   bootstrap while the independent rescue path remains available. Treat
+   Android as potentially unusable from the first userdata modification.
+   Never rely on Android to finish the installation.
+5. **Dedicated boot_a operation.** Require an independently reviewed,
+   signed and placement-tested boot wrapper, verified original boot
+   backup and independent rescue access. Recheck slot, target and all
+   artifact digests. Require fresh written approval for this target alone.
+   After verification, test a full power-off and disconnected cold start.
+   Acceptance requires Denial systemd, graphical session, input, GPU,
+   sustained thermal protection, a persisted home marker across another
+   disconnected boot and orderly shutdown. Leave the older slot untouched.
+
+## Emergency procedure
+
+**Proposed, blocked for physical use.** If startup fails, stop normal boot
+attempts. Use the independently qualified return path. With a reachable
+bootloader, a separately approved RAM rescue must run without the installed
+root, keep storage read-only by default, repeat the full binding checks
+and classify the failure. On a healthy outer store with a damaged release,
+stage the trusted replacement beside the damaged image, verify its digest,
+sync, atomically publish the image, then publish the selector and sync.
+Reopen read-only, check home preservation, verify the release and test
+boot with rescue media detached. Any physical repair needs its own exact
+approval. A missing home, corrupt outer filesystem, altered GPT, different
+UUID, failed readback or loss of bootloader transport stops this procedure.
+No automatic formatting, slot fallback, firmware replacement or retry.
+Escalate loss of ABL to the [recovery plan](recovery-plan.md#6-if-the-bootloader-becomes-inaccessible).
+
+[Implementation and evidence](../reports/standalone-installation.md)

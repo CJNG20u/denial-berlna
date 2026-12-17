@@ -1655,3 +1655,20 @@ fixed sizes. The template cannot supply the installed GUID or capacity.
 Target mutation tests, layout regressions and the offline escape kit
 passed locally. No remote CI run for this delta. Physical writes, writable
 rescue and standalone cold boot remain unverified and unauthorized.
+
+## Standalone installation qualification after boot #24
+
+**Verified** — pushed 6fbcc59 and confirmed origin/main with git ls-remote.
+On that baseline plus this host change, prepared the dedicated read-only
+boot_a trial FIT, pinned Denial ext4 release and exact-capacity sparse
+userdata store. See [build hashes and test evidence](standalone-installation.md).
+Corrected fakeroot input, FIT size, console checks and shutdown mount order.
+Both ARM64 QEMU paths passed with systemd PID 1 and clean loop release.
+The rescue fixture rejected a bad seed and restored the release while
+retaining home. The full-size guest booted with read-only media. The phone
+kernel refused missing media in QEMU. Offline boundary tests passed.
+No remote CI result for these changes.
+
+**Inaccessible** — physical writable rescue and disconnected cold boot.
+[Recovery §7](../docs/recovery-plan.md#7-recovery-readiness-checklist-for-full-recovery-and-modifying-operations)
+remains incomplete. No phone command, repeat discovery or write approval.

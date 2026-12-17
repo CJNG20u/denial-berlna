@@ -113,13 +113,13 @@ directs proceeding once its readiness conditions pass.
 | 2 | Exact stock firmware XT2141-2 RETUS `T1RM33.1-110-17-8-2` obtained, **official source preferred**; vbmeta digest matched against the phone's `ro.boot.vbmeta.digest`; checksums recorded privately | 🟡 **partial (Phase 3.6).** Extracted slot-A vbmeta chain matches the phone's digest; vendor_boot_a/dtbo_a verified. **Missing:** stock `boot_a`, super (system/vendor/product), radio/dsp/bluetooth/logo |
 | 3 | Firmware inspected on the host: boot, vendor_boot, dtbo, vbmeta, stock DTB/DTBO, cmdline, msm/board IDs, carveouts compared with `tests/check-reserved-memory.py` | ✅ **done on the installed firmware (Phase 3.6, `scripts/verify-device-backup.sh`)**; earlier on `T1RMS33.1-110-17-8` (`scripts/analyze-firmware.sh`, `docs/firmware-analysis.md`): carveouts identical, USB rails/keys match, one discrepancy fixed (`lpass_audiocc`). Re-run on the exact build when obtained |
 | 4 | Bootloader compatibility: firmware's bootloader version == installed `MBM-3.0-berlna_global-…-240529`; no older bootloader-chain image ever flashed (anti-rollback) | 🟡 slot-A bootloader chain (240529, == `ro.boot.bootloader`) backed up and verified against the device; signatures not independently checkable. Slot B holds an **older** chain (231104): **never switch to slot B** |
-| 5 | Motorola Software Fix/RSA confirmed to offer this SKU and build for the phone (owner action on Windows) | ❌ owner action |
-| 6 | Fastboot mode entered manually by the owner (Power + Volume Down) and seen in `fastboot devices` on the host | ❌ needs an approved reboot |
-| 7 | `fastboot getvar all` reviewed privately (serial redacted): slot, unlocked, anti-rollback | ❌ needs 6 |
+| 5 | Motorola Software Fix/RSA confirmed to offer this SKU and build for the phone (owner action on Windows) | 🟡 Software Fix selected [17-12](../reports/phase-4.6-progress.md). Exact installed 17-8-2 still missing. |
+| 6 | Fastboot mode entered manually by the owner (Power + Volume Down) and seen in `fastboot devices` on the host | ✅ manual entry and single matching target in [boot #24](../reports/phase-9-boot24.md). Recheck identity before any new operation. |
+| 7 | `fastboot getvar all` reviewed privately (serial redacted): slot, unlocked, anti-rollback | ❌ #24 checked identity and product only. Full rollback review remains pending. |
 | 8 | Forced-reset key combination and timing confirmed on this unit | ❌ owner action |
 | 9 | Battery > 60 %, known-good USB cable, host `android-tools` version recorded | ❌ |
-| 10 | Owner data backed up (spare device, but confirm) | ❌ owner |
-| 11 | Written plan: operation, image SHA-256, expected outputs, abort and recovery | 🟡 review-only [Phase 4 draft](first-boot-procedure.md); no command approved |
+| 10 | Owner data backed up (spare device, but confirm) | 🟡 Owner accepts loss of userdata. No verified backup of device-specific data. |
+| 11 | Written plan: operation, image SHA-256, expected outputs, abort and recovery | 🟡 [Standalone procedure](standalone-installation.md) and [host qualification](../reports/standalone-installation.md). No qualified physical release or approved command. |
 | 12 | Explicit approval of that single command by the human owner | ❌ |
 
 Until every item is ✅, full recovery and modifying operations remain

@@ -1,0 +1,100 @@
+#!/usr/bin/env bash
+# Host-only FIT for a read-only installed-root trial. No boot.img or device operation.
+source "$(dirname "$0")/../lib.sh"
+assert_no_device_ops
+umask 077
+root=$(realpath -e "${1:?private standalone root}")
+template=$(realpath -e "${2:?17-12 Software Fix GPT template}")
+fit=("$OUT_DIR"/p9-fit-r6.*)
+[[ ${#fit[@]} == 1 && -f $root/root.img && ! -L $root/root.img ]]
+(cd "$fit" && sha256sum -c --quiet "$REPO_ROOT/kernel/phase9/discovery-r6.sha256" &&
+    echo 'a170a847204c8af63a0e54acb456ae31dedacfb8373d50f7aaffa30319ac9cf9  archive.cpio' | sha256sum -c --quiet - &&
+    echo '580ecbb58b759411f2d729cbc70097fd2006d0cd5122412612f39865dcddf6e9  payload.its' | sha256sum -c --quiet -)
+declare -A part
+while read -r key file hash; do
+    case $key in
+        uboot|ubootcf|control|ablfdt)
+            echo "$hash  $OUT_DIR/$file" | sha256sum -c --quiet -
+            part[$key]=$OUT_DIR/$file ;;
+    esac
+done <"$REPO_ROOT/kernel/phase8/p8-g2.inputs"
+w=$(mktemp -d "$OUT_DIR/standalone-fit.XXXXXXXX")
+echo "$w"
+cd "$w"
+src=$REPO_ROOT/tools/standalone
+python3 -I -B "$REPO_ROOT/scripts/host/standalone-inputs.py" "$OUT_DIR" "$fit" "$root" "$template"
+[[ $(fdtget -ts payload.dtb /chosen bootargs) == "$(cat cmdline)" ]]
+sh -n init
+flags=(-I . -Wall -Wextra -Werror -Os "$src/target.c")
+cc -DTARGET_TEST "${flags[@]}" -o target-check
+./target-check
+aarch64-linux-gnu-gcc -static -s "${flags[@]}" -o target
+python3 -I -B - "$fit" "$src" <<'PY'
+from pathlib import Path
+import sys
+fit, src = map(Path, sys.argv[1:])
+changes = {b'init': Path('init'), b'usr/bin/inspect-ufs': Path('target'),
+           b'usr/lib/berlna/rootfs-step': src/'root-store'}
+data = (fit/'archive.cpio').read_bytes()
+pos = 0
+out = bytearray()
+while True:
+    h = bytearray(data[pos:pos+110])
+    if h[:6] != b'070701':
+        sys.exit('invalid newc')
+    length, namesize = (int(h[k:k+8], 16) for k in (54,94))
+    name = data[pos+110:pos+109+namesize]
+    start = (pos+110+namesize+3) & ~3
+    end = (start+length+3) & ~3
+    if name in changes:
+        body = changes.pop(name).read_bytes()
+        h[54:62] = f'{len(body):08x}'.encode()
+        out.extend(h + data[pos+110:start] + body)
+        out.extend(bytes(-len(out) % 4))
+    else:
+        out.extend(data[pos:end])
+    pos = end
+    if name == b'TRAILER!!!':
+        break
+if changes or any(data[pos:]):
+    sys.exit('unexpected r6 archive')
+out.extend(bytes(-len(out) % 512))
+Path('archive.cpio').write_bytes(out)
+PY
+cpio -i --quiet --to-stdout init <archive.cpio | cmp - init
+cpio -i --quiet --to-stdout usr/bin/inspect-ufs <archive.cpio | cmp - target
+cpio -i --quiet --to-stdout usr/lib/berlna/rootfs-step <archive.cpio | cmp - "$src/root-store"
+zstd -q -6 -T1 --zstd=wlog=21 -c <archive.cpio >frame.zst
+zstd -q -dc frame.zst | cmp - archive.cpio
+size=$(stat -c %s "$fit/ramdisk.cpio.zst")
+pad=$((size-$(stat -c %s frame.zst)))
+((pad >= 0 && pad <= 131072)) || die "unexpected padding: $pad"
+cp frame.zst ramdisk.cpio.zst
+truncate -s "$size" ramdisk.cpio.zst
+cp "$fit/kernel.gz" .
+sed 's/berlna phase 9 discovery/berlna phase 10 trial r1/' "$fit/payload.its" >payload.its
+"$OUT_DIR/uboot-berlna-diag/tools/mkimage" -f payload.its payload.itb >mkimage.log
+[[ $(stat -c %s payload.itb) == 28683921 ]] || die "FIT geometry changed"
+python3 -I -B - "$REPO_ROOT/scripts/firmware" <<'VERIFY'
+import sys
+from pathlib import Path
+sys.path.insert(0, sys.argv[1])
+from memory_contract import Fdt, parse_fit, verify_fit_hashes
+dt = Fdt(Path('payload.itb').read_bytes())
+items = parse_fit(dt)
+verify_fit_hashes(dt, items)
+for key, path in [('kernel-1','kernel.gz'), ('fdt-1','payload.dtb'), ('ramdisk-1','ramdisk.cpio.zst')]:
+    if items[key].data != Path(path).read_bytes():
+        sys.exit('FIT bytes differ: '+key)
+VERIFY
+python3 -I -B "$REPO_ROOT/scripts/firmware/memory_contract.py" \
+    --abl-fdt "${part[ablfdt]}" --control-dtb "${part[control]}" \
+    --payload-dtb payload.dtb --uboot "${part[uboot]}" --kernel "$fit/Image" \
+    --fit payload.itb --initramfs ramdisk.cpio.zst --uboot-config "${part[ubootcf]}" \
+    --runtime-reloc-guard >contract.log 2>&1 || { tail -12 contract.log; exit 1; }
+tail -1 contract.log
+cp "$root/root.pin" .
+sha256sum payload.itb kernel.gz payload.dtb cmdline ramdisk.cpio.zst archive.cpio target init root.pin >SHA256SUMS
+sha256sum -c --quiet SHA256SUMS
+head -1 SHA256SUMS
+echo "PASS private read-only boot_a FIT input only. Not signed or approved for hardware."

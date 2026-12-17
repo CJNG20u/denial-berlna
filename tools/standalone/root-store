@@ -1,0 +1,64 @@
+# Common read-only handoff for the dedicated kernel and the ARM64 fixture.
+# Inputs are a trusted bootstrap pin and an already mounted store.
+plain_file() { [ -f "$1" ] && [ ! -L "$1" ]; }
+plain_dir() { [ -d "$1" ] && [ ! -L "$1" ]; }
+valid_store() {
+    plain_dir /store/stable && plain_dir /store/home &&
+        [ ! -e /store/.pending ] && [ ! -L /store/.pending ] &&
+        plain_file /store/active && [ "$(stat -c %s /store/active)" = 7 ] &&
+        [ "$(cat /store/active)" = stable ] && plain_file /store/stable/root.img
+}
+verify_release() {
+    valid_store && (cd /store/stable && sha256sum -c /root.pin)
+}
+mount_release() {
+    mount -t ext4 -o loop,ro,noload /store/stable/root.img /new &&
+        [ -x /new/usr/lib/systemd/systemd ] && [ -x /new/usr/bin/deniald ] &&
+        [ -x /new/usr/lib/berlna/session-guard ] &&
+        [ "$(readlink /new/etc/systemd/system/serial-getty@ttyGS0.service)" = /dev/null ] &&
+        [ ! -e /new/etc/systemd/system/serial-getty@ttyGS0.service.d/autologin.conf ] &&
+        mount --bind /store/home /new/home || return 1
+    # Transient system state. The verified ext4 image stays read-only.
+    for tree in etc var; do
+        mkdir -p "/run/$tree" &&
+            mount -t tmpfs -o mode=0755,size=384m tmpfs "/run/$tree" &&
+            cp -a "/new/$tree/." "/run/$tree/" &&
+            mount --move "/run/$tree" "/new/$tree" || return 1
+    done
+}
+prepare_shutdown() {
+# Exercise final root teardown from RAM, after systemd leaves the loop mount.
+mount -t tmpfs -o mode=0755,size=128m tmpfs /new/run || return 1
+ram=/new/run/initramfs
+mkdir -p "$ram/bin" "$ram/oldroot" "$ram/dev" "$ram/proc" "$ram/sys" &&
+    cp /bin/busybox "$ram/bin/" && ln -s busybox "$ram/bin/sh" || return 1
+cat >"$ram/shutdown" <<'END'
+#!/bin/sh
+export PATH=/bin
+/bin/busybox --install -s /bin
+[ -e /sys/block/loop0 ] || mount -t sysfs sysfs /sys
+cd /
+[ -r /proc/mounts ] || mount -t proc proc /proc
+# Drop child mounts first, including any private bind mounts left at pivot.
+awk '$2 ~ /^\/oldroot\// {print $2}' /proc/mounts | sort -r |
+    while read -r child; do umount "$child"; done
+if umount /oldroot; then
+    sync
+    sleep 1
+    if [ -d /sys/block/loop0 ] && [ ! -e /sys/block/loop0/loop/backing_file ]; then
+        echo "P10 LOOP RELEASED" >/dev/console
+    fi
+fi
+poweroff -f
+END
+chmod 0755 "$ram/shutdown" || return 1
+mkdir -p /new/etc/systemd/journald.conf.d || return 1
+printf '[Journal]\nStorage=volatile\n' >/new/etc/systemd/journald.conf.d/standalone.conf
+}
+start_system() {
+    prepare_shutdown || return 1
+    for tree in proc sys dev; do
+        mount --move "/$tree" "/new/$tree" || return 1
+    done
+    exec switch_root /new /usr/lib/systemd/systemd
+}

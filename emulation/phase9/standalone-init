@@ -1,0 +1,58 @@
+#!/bin/sh
+# virtio test images only. The rescue branch is absent from the phone bootstrap.
+export PATH=/bin
+/bin/busybox --install -s /bin
+. /root-store
+stop() { echo "P10 $*"; sync; poweroff -f; sleep 10; }
+mount -t devtmpfs devtmpfs /dev && mount -t proc proc /proc &&
+    mount -t sysfs sysfs /sys || stop MOUNTS
+mount -t ext4 -o ro,noload /dev/vda /store || stop BAD-STORE
+if grep -qw p10.rescue=1 /proc/cmdline; then
+    # Stage and publish as in the P9 handoff test, with the rescue seed
+    # on a detached, read-only disk instead of inside the first ramdisk.
+    safe() {
+        plain_dir /store/stable && plain_dir /store/home &&
+            [ ! -e /store/.pending ] && [ ! -L /store/.pending ] || return 1
+        for p in /store/active /store/stable/root.img; do
+            [ ! -L "$p" ] && { [ ! -e "$p" ] || plain_file "$p"; } || return 1
+        done
+    }
+    safe && [ "$(cat /sys/block/vdb/ro)" = 1 ] || stop UNSAFE
+    umount /store && mount -t ext4 /dev/vda /store && safe || stop REFUSE
+    tmp=$(mktemp -d /store/stable/.restore.XXXXXX) || stop SPACE
+    cat /dev/vdb >"$tmp/root.img" && sync || stop COPY
+    (cd "$tmp" && sha256sum -c /root.pin) || {
+        rm -f "$tmp/root.img" && rmdir "$tmp" && umount /store || stop CLEANUP
+        stop BAD-SEED
+    }
+    mv -f "$tmp/root.img" /store/stable/root.img &&
+        rmdir "$tmp" && sync && echo stable >/store/.pending && sync &&
+        mv -f /store/.pending /store/active && sync && umount /store || stop PUBLISH
+    stop RESTORED
+fi
+if grep -qw p10.full=1 /proc/cmdline; then
+    [ "$(cat /sys/block/vda/ro)" = 1 ] &&
+        [ "$(cat /sys/block/vda/size)" = 463615960 ] || stop GEOMETRY
+    [ -z "$(ls -A /store/home)" ] || stop UNEXPECTED-HOME
+    echo 'P10 FULL STORE'
+else
+    [ "$(cat /store/home/retained)" = previous ] || stop HOME
+fi
+verify_release || stop RESCUE
+mount_release || stop ROOT
+# This override lives only in the guest tmpfs. No thermal bypass in the release.
+cat >/new/etc/systemd/system/fixture.service <<'UNIT'
+[Unit]
+Description=Standalone systemd disk test
+After=basic.target
+Requires=basic.target
+[Service]
+Type=oneshot
+StandardOutput=tty
+TTYPath=/dev/ttyAMA0
+StandardError=inherit
+ExecStart=/usr/bin/bash -ec 'test "$(cat /proc/1/comm)" = systemd; mountpoint -q /home; test -x /usr/bin/deniald; test "$(cat /etc/denial-release)" = berlna-standalone-trial-1; test ! -b /dev/vdb; echo "P10 SYSTEMD DISK ROOT"'
+ExecStartPost=/usr/bin/systemctl --no-block poweroff
+UNIT
+start_system
+stop HANDOFF
