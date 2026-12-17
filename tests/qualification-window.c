@@ -7,7 +7,7 @@ int main(void)
 {
 	int h, p;
 	for (int i = 0; i <= 15; i++) {
-		struct qualification_window w = {&h, &p, 8, 3, 10000, 3903744, 1};
+		struct qualification_window w = {&h, &p, 8, 3, 10000, 3903744, 1, {0}};
 		uint64_t block = 3903744;
 		if (i == 10) block = w.lba = 3903743;
 		if (i == 11) block = w.lba = 61855739;

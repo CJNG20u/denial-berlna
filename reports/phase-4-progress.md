@@ -1873,3 +1873,17 @@ Clang syntax passed against the virtual UFS source after retaining the
 fixture header needed by the reset hook. No driver hook, permit issuer,
 payload authentication, hardware enforcement or remote CI. §7 remains
 closed.
+
+**Host-only delta after bc8aecd** — Integrated the one-shot qualification
+window into the disposable virtual PCI UFS fixture with SHA-256 payload
+authentication, partition/controller/diskseq pinning, lock-serialized
+revocation on host reset, and exact 4 KiB FUA request enforcement.
+`tests/check-standalone-window.sh` passed three QEMU boots: stale thermal
+witness, single-bit wrong payload, and one admitted write followed by
+flush, readback, denied retry and adjacent request; all protected regions
+and both GPTs matched the baseline. `tests/qualification-window.c`,
+`tests/standalone-window.c` under UBSan and the existing durable
+`tests/check-standalone-binding.sh` path passed. New kernel fixture Image
+SHA-256 `dc870641b03eb81cf8167961fa3c483e21ef1b6c452ae3d2ca23aad07130b3a7`.
+No platform controller activation, physical operation, new package or
+recovery-authority claim; §7 remains closed.
