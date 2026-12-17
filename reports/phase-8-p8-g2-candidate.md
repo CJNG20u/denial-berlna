@@ -1,6 +1,9 @@
 # P8-G2 candidate: Adreno 642L GPU acceleration (host only)
 
-**Status 2026-12-17: r1 built and host-tested; awaiting independent review.**
+**Status 2026-12-17: r2 (resolves r1 review B1–B3); awaiting focused re-review.**
+The r1 independent review ([verbatim](phase-8-p8-g2-r1-independent-review.md))
+gave GO for host packaging and NO-GO for the boot, with three blocking
+findings. §10 answers each one.
 No device authorization. P8-G2 is the P8-T2 image (boot #16: display, touch,
 stock ADSP, PMIC GLINK battery and the thermal layer all working) plus the
 Phase 6F GPU candidate and GPU thermal protection. It changes the kernel Image
@@ -53,17 +56,29 @@ trips: passive 95 °C cooling the GPU through devfreq, critical 110 °C. The CPU
 TSENS zones stay off, as in G1: no regression, and enabling them is a later
 step (§7).
 
-The checker compares the full node and property set against the G1 DTB.
-Phandle renumbering is accepted only when both values name the same node.
-The speed-bin cell loses its `phandle` because nothing references it now.
-It also states the invariants directly:
+**r2 (review B1).** r1 normalized renumbered phandles numerically. A plain
+integer that happened to equal a phandle could therefore pass: the review's
+CPU `reg` change did. r2 does no phandle normalization at all:
+1. The checker recompiles each preprocessed source and requires a byte-equal
+   DTB, proving it is the pinned DTB's source.
+2. It compares `dtc`'s source-to-source output, in which every reference
+   stays symbolic (`<&label …>`). The comparison is literal, with only the
+   generated `phandle` properties dropped.
+3. Labels must name the same nodes, and `/memreserve/` entries must be equal.
+
+Any changed integer is a difference. The checker also states the invariants
+directly:
 - eFuse and UFS are off;
 - GMU, GPUCC, the Adreno SMMU, both TSENS blocks, display and touch SPI are on;
 - the OPPs are exactly 315 and 450 MHz;
 - the ZAP is named, with its carve-out;
 - each GPU zone has its two trips and a passive map to the GPU.
 
-It rejects 20 mutations of the passing DTB, among them:
+It rejects 25 mutations of the passing tree, among them:
+- the review's CPU `reg` change;
+- an interrupt number;
+- a retargeted reference;
+- an added `/memreserve/`;
 - a re-enabled CPU zone;
 - a raised GPU trip;
 - a dropped cooling map;
@@ -91,40 +106,58 @@ is the G1 `--glink` build (still reproduces G1 r2 `19827fbe…` exactly) plus:
 - **`msm-gpu-diag`**: static aarch64, `-Werror`, pinned UAPI.
 - **[g1-admission-g2.patch](../tools/g2/g1-admission-g2.patch)**: each THERM
   row and the live zones hold exactly 8 zones. `gpuss0/1` must read 10000 to
-  55000 for entry admission; the default limit is 80000, used by the
-  running checks of `admit-glink`. Any other TSENS zone, a G1 6-zone row or a
+  55000 for entry admission. The default limit is 79999, used by the running
+  checks of `admit-glink`; like the guard, 80 °C and above fail. Any other TSENS zone, a G1 6-zone row or a
   missing, duplicate or invalid GPU reading refuses admission.
 - **[session-guard-g2.patch](../tools/g2/session-guard-g2.patch)**: GPU zones
   at most 55 °C at entry; the session stops at 80 °C, 15 °C under the
   kernel's passive trip. The 10 s line adds the GPU frequency and each CPU
   policy's current and maximum frequency.
-- **[g2-gpu-probe](../tools/g2/g2-gpu-probe)** via
-  [rootfs-step-g2.patch](../tools/g2/rootfs-step-g2.patch). It runs after the
-  root is verified and before the final admission and the switch.
-  1. It copies the SQE and GMU into the new root.
-  2. It runs `msm-gpu-diag info`, then `submit`, each under `timeout 20`, and
-     logs every line as a `GPU-DIAG` marker.
-  3. Only if both pass, it replaces the root's `session.conf` with
-     [session-g2.conf](../tools/g2/session-g2.conf), which drops
+- **[g2-gpu-probe](../tools/g2/g2-gpu-probe) r2** via
+  [rootfs-step-g2.patch](../tools/g2/rootfs-step-g2.patch). The step runs:
+  1. a cancel check;
+  2. the probe, which may refuse;
+  3. a cancel check;
+  4. the final 8-zone admission, which re-reads both GPU zones after the
+     probe;
+  5. the firmware and guard steps;
+  6. a cancel check;
+  7. the switch.
+
+  A refusal removes the root and keeps the initramfs shell (ACM) for
+  diagnosis, like an admission refusal. A missing probe library also
+  refuses. The probe:
+  1. copies the SQE and GMU into the new root (a failure refuses);
+  2. runs `msm-gpu-diag info` under `timeout 20`, logging every line as a
+     `GPU-DIAG` marker;
+  3. **software**, only when `info` reports `SKIP no msm render node`. No
+     msm render node means the GPU never bound, so nothing opened, powered or
+     loaded it. G1's software `session.conf` stays, plus one line pinning
+     `DENIAL_RENDER_DEVICE` to the KMS card. Without that pin,
+     `denial-session` would hand the Adreno node to a session forced into
+     software rendering. If the pin cannot be written, it refuses;
+  4. **refuses** on any other `info` result, a `submit` failure or timeout;
+  5. after both pass, waits 2 s and scans `/run/kwatch` (boot-watch's
+     continuous kernel-record copy) from the probe's start. Any GPU, GMU,
+     GPUCC, ZAP or SMMU line with fault, error, fail, timeout, hang,
+     hangcheck, lockup, recover, crash, WARNING, BUG or oops, or any
+     devcoredump, refuses and is logged as `GPU-FAULT`;
+  6. only then replaces `session.conf` with
+     [session-g2.conf](../tools/g2/session-g2.conf). That file drops
      `LIBGL_ALWAYS_SOFTWARE`, `MESA_LOADER_DRIVER_OVERRIDE`,
      `GBM_ALWAYS_SOFTWARE` and `LP_NUM_THREADS`, and keeps
-     `DENIAL_NO_VULKAN=1`.
-  4. Any failure keeps G1's software `session.conf` and appends
-     `DENIAL_RENDER_DEVICE=` pointing at the KMS card.
+     `DENIAL_NO_VULKAN=1`. A failed install refuses.
 
-  Without that pin, `denial-session` would now pass the Adreno render node
-  to a session forced into software rendering, a combination G1 never ran.
-  The admission re-check after the probe covers the GPU zones.
-
-Archive `8fc3422f653e8731246fa0fad7cbbd4ce2a364ceff60694ff2464251dd7506dc`
-(456 entries, 45 pinned firmware files), rebuilt byte-identically.
+Archive r2 `04b210fc08e215a21c58c18a31ee4242a66abfdcbfb76d441881c5d2c7829701`
+(456 entries, 45 pinned firmware files), rebuilt byte-identically. (r1 was
+`8fc3422f…`.)
 
 ## 5. Host tests (Verified)
 
 | Test | Result |
 |---|---|
-| `PHASE8_… PHASE8_GPU=1 tests/check-phase8.sh` (clean tree, `c7f68f1`) | PASS; config delta equal to the record; the G1 DTB in the same run is byte-identical to T2's (`056ce90f…`) |
-| `tests/check-phase8-g2.sh display-gpu-r1` | PASS. Static order and read-only checks; 17 admission cases under host sh and the initramfs BusyBox; 6 guard cases; 8 probe cases, including a hung diag stopped by `timeout`; the archive against its sources and pins |
+| `PHASE8_… PHASE8_GPU=1 tests/check-phase8.sh` (clean tree: r1 `c7f68f1`, r2 `1e6f22d`) | PASS both; config delta equal to the record; the G1 DTB in the same run is byte-identical to T2's (`056ce90f…`); r2 runs the symbolic checker |
+| `tests/check-phase8-g2.sh display-gpu-r2` | PASS. Static order (cancel, probe, cancel, admission, cancel, switch) and read-only checks; 18 admission cases under host sh and the initramfs BusyBox, including the 79999/80000 boundary; 6 guard cases; 16 probe cases (pass, unbound GPU, SKIP for another reason, info/submit failure and timeout, missing firmware, SMMU fault, GMU timeout, hangcheck, devcoredump, a fault from before the probe ignored, missing session) plus a hung diag stopped by `timeout`; 5 stubbed rootfs-step runs (pass switches; probe refusal, missing library and cancellation during or after the probe keep the shell and remove the root); the archive against its sources and pins |
 | `tests/check-phase8-g1.sh` | PASS (G1 layer unchanged) |
 | `msm-gpu-diag selftest` (QEMU user) | PASS; `info` on the host: SKIP, no msm node |
 
@@ -136,24 +169,31 @@ Archive `8fc3422f653e8731246fa0fad7cbbd4ce2a364ceff60694ff2464251dd7506dc`
 
 ## 6. Bottlenecks: CPU, memory, rendering
 
-Verified, from the G1 boot logs (private ACM logs, boot #14 era):
+Evidence: the private ACM logs `boot13-g1-r2-*/acm.log` and
+`boot15-p8-t1-r2-*/acm.log` (policy lines), and `boot14-g1-r2-*/acm.log`
+(guard series), under the private log directory.
 
-- **Rendering is the dominant cost.** Flutter (Impeller) composites
-  1080×2460 at 144 Hz through llvmpipe, limited to 4 threads
-  (`LP_NUM_THREADS=4`), on a CPU capped by the guard. G2 targets exactly this.
-- **CPU cap.** The guard limits every policy to ≤ 1.8 GHz:
+- **Software rendering (Verified configuration; cost is an Assumption).**
+  Flutter (Impeller) composites 1080×2460 at 144 Hz, a 6.94 ms frame
+  interval, through llvmpipe limited to 4 threads (`LP_NUM_THREADS=4`), on a
+  capped CPU. That this is the dominant cost is an **Assumption**: no frame
+  times or CPU utilization were measured. G2 targets it.
+- **CPU cap (Verified).** The guard's cap is 1804800 kHz. Each policy takes
+  its highest frequency at or under the cap:
   - policy0 1804800 kHz;
   - policy4 1651200 kHz;
   - policy7 1766400 kHz.
 
-  All three policies exist; the earlier "policy7 only" reading came from a
-  log tail. The governor is schedutil (cpufreq-hw). The cap stays in G2,
-  because no CPU TSENS zone or LMh is active, so the guard is the only CPU
-  thermal bound. Raising it needs the CPU TSENS zones first (§7).
-- **Memory is not a bottleneck.** MemAvailable stayed at 4.8–5.3 GB in the
-  session, far above the guard's 512 MiB floor. deniald RSS grew from 492 MB
-  (t=110 s) to 586 MB (t=530 s). That growth is worth watching across a longer
-  G2 session.
+  Boots #13 and #15 log all three. The earlier "policy7 only" reading came
+  from a log tail. The cap stays in G2: no CPU TSENS zone or LMh is active,
+  so the guard is the only CPU thermal bound. Raising it needs the CPU TSENS
+  zones first (§7).
+- **Memory capacity (Verified for the interval; broader claims are an
+  Assumption).** MemAvailable stayed at 4.8–5.3 GB in the boot #14 session,
+  far above the guard's 512 MiB floor. There was no capacity pressure in
+  that interval. Bandwidth, cache and allocation latency were not measured.
+  deniald RSS grew from 492 MB (t=110 s) to 586 MB (t=530 s). That growth is
+  worth watching across a longer G2 session.
 - **GPU clock ceiling (G2).** 450 MHz until the speed bin can be read: 6F
   option B, a read-only eFuse node. Stock bins go higher.
 - **Refresh rate.** 144 Hz doubles the frame budget pressure versus 72 Hz. If
@@ -161,8 +201,10 @@ Verified, from the G1 boot logs (private ACM logs, boot #14 era):
   (not done; display mode is unchanged).
 
 Assumption: freedreno at 450 MHz composites this UI far faster than llvmpipe
-on 4 capped cores. G2 measures it: `GPU-DIAG` lines, the guard's `gpu=` and
-`cpu=` fields, and the session's renderer line.
+on 4 capped cores. G2's markers (`GPU-DIAG`, the guard's `gpu=` and `cpu=`
+fields, the renderer) show function and operating state, not speed. A claim
+of acceleration needs comparative frame times and CPU utilization, measured
+in the same scene on a software and a GPU session (a later step).
 
 ## 7. Not in G2 (later steps)
 
@@ -171,21 +213,22 @@ on 4 capped cores. G2 measures it: `GPU-DIAG` lines, the guard's `gpu=` and
 - Turnip/Vulkan: not in the rootfs.
 - linux-firmware SQE/GMU instead of stock.
 
-## 8. Pins
+## 8. Pins (r2)
 
 [p8-g2.inputs](../kernel/phase8/p8-g2.inputs), from the clean-tree run
-`20261217T010819Z-c7f68f15590b-thermal-glink-gpu` (`repo_changes=0`, PASS):
+`20261217T012611Z-1e6f22d1e95c-thermal-glink-gpu` (`repo_changes=0`, PASS,
+with the r2 checker):
 
 | Item | SHA-256 |
 |---|---|
-| Image | `6501e7bc…f17c604` (masked `6b98d070…`, equal to the earlier dirty build) |
-| G2 DTB | `e336d9e4…12181a17c` |
-| initramfs `display-gpu-r1` | `8fc3422f…5d7506dc` (rebuilt byte-identically) |
+| Image | `2e0e7df4…83a07987`. Masked `6b98d070…`, equal to the r1 run (`c7f68f1`) and the dirty build: the same kernel, only build IDs differ |
+| G2 DTB | `e336d9e4…12181a17c` (unchanged from r1) |
+| initramfs `display-gpu-r2` | `04b210fc…7829701` (rebuilt byte-identically) |
 | cmdline, U-Boot, control DTB, ABL FDT | G1/T2's, unchanged |
-| derived payload.dtb / kernel.gz / payload.itb | `2048c9ef…` / `ea566ea9…` / `f1ff3878…` |
+| derived payload.dtb / kernel.gz / payload.itb | `2048c9ef…` / `7cf8b047…` / `9804e445…` |
 
 `P8_VARIANT=p8-g2 phase8-package.sh validate` passes: GPU okay, UFS and eFuse
-disabled, SPI13 okay. p8-t2 still validates unchanged.
+disabled (each node must exist), SPI13 okay. p8-t2 and p8-g1 still validate.
 
 ## 9. Boot plan (needs owner signature and approval)
 
@@ -195,15 +238,30 @@ Same gates and steps as boot #16:
 3. Rootfs `6cea4766` over NCM.
 4. `reboot -f` back to Android.
 
-**Success criteria:**
-- `GPU-PROBE PASS info and submit`;
-- `GPU-DIAG` shows chip `0x06030500`, a valid GMEM and 315/450 MHz;
-- the session starts with the GPU session;
+**Deadlines:**
+- the probe's `GPU-PROBE` result within 60 s of `ROOTFS` verification;
+- the session's `ready` within 120 s of the switch;
+- otherwise stop.
+
+The session window is the guard's 900 s maximum, or less at the owner's word.
+
+**Success criteria (full):**
+- `GPU-PROBE PASS info and submit, no fault records`;
+- `GPU-DIAG` shows chip `0x06030500`, a valid GMEM and a frequency of 315 or
+  450 MHz;
+- the guard is `ready` with all 8 zones, both GPU zones valid after the probe;
+- **positive renderer evidence**: deniald holds the Adreno render node, and
+  its DRM fdinfo (`/proc/<deniald>/fdinfo/<fd>`, read-only) shows a
+  `drm-engine-gpu` time that grows while the owner uses the UI. A freedreno
+  renderer string from the session journal, if logged, corroborates it. The
+  guard's `gpu=` field changing under use is supporting evidence only;
 - the owner sees the home screen and touch still works;
 - `gpuss0/1` stay below 55 °C idle and the board zones behave as on boot #16.
 
-A software fallback (`GPU-PROBE FAIL …`) that still reaches the home screen
-is a safe partial result, not success.
+**Partial results (safe, not success):**
+- `GPU-PROBE SOFTWARE` (GPU never bound) reaching the home screen;
+- `ROOTFS-REFUSED GPU probe` leaving the initramfs shell with the
+  `GPU-DIAG`/`GPU-FAULT` evidence. Return with `reboot -f`.
 
 **Stop promptly and return to Android** (in addition to the standing
 cool-board, thermal, recovery and time-window gates) on any of:
@@ -211,7 +269,11 @@ cool-board, thermal, recovery and time-window gates) on any of:
 - an SMMU or GMU fault storm, a GPU hang/recovery loop or devcoredump;
 - display corruption or flicker;
 - a touch regression;
-- kernel warnings, a lockup or loss of console response.
+- kernel warnings, a lockup or loss of console response;
+- a missing or invalid thermal reading (any zone, GPU included);
+- unexpected battery behaviour (discharge under charge, temperature jump);
+- repeated runtime-PM, GDSC or interconnect errors;
+- either deadline above missed.
 
 **Residual risks:**
 - A diag call blocked uninterruptibly in the kernel cannot be stopped by
@@ -220,3 +282,20 @@ cool-board, thermal, recovery and time-window gates) on any of:
 - A GPU-driver oops panics and reboots after 45 s (`panic_on_oops=1 panic=45`).
 - If TSENS registered late, early THERM rows would lack the GPU zones, and
   admission would refuse. That fails safe: no session.
+
+## 10. Responses to the r1 independent review
+
+| Finding | r2 |
+|---|---|
+| **B1** DTB checker accepts unrelated integers that equal phandles | Fixed (§3). Literal comparison of the symbolic sources, each proven to compile to its pinned DTB; labels and `/memreserve/` compared; the review's CPU `reg` mutation and three more are self-test cases (25 in all) |
+| **B2** fallback after GPU failures | Fixed (§4). Software only for an unbound GPU. Every other failure, and any fault record or devcoredump after a pass, refuses the switch and keeps the shell (16 probe and 5 step cases) |
+| **B3** no cancel check after the probe | Fixed (§4). Cancellation is re-checked after the probe and right before the switch; both are tested |
+| Pin-write failure and missing library continued | Both refuse now |
+| 80000 accepted by admission, refused by the guard | Admission default 79999; tested at the boundary |
+| `status()` reads a missing node as okay | `phase8-package.sh` requires the GPU, UFS and eFuse nodes to exist |
+| QFPROM wording | The driver is compiled in; no provider binds, because `efuse@784000` stays disabled and nothing references a cell |
+| §9 criteria | Deadlines, positive renderer evidence, missing telemetry, battery and PM errors added |
+| §6 labels | Evidence files named; dominant-cost, memory and speed claims relabelled as Assumptions |
+
+Unchanged by design: the kernel Image, the G2 DTB, the firmware choice and
+the OPPs. The review found them nonblocking and asked to keep the pins.
