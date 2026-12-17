@@ -1278,3 +1278,11 @@ No flash, slot change or UFS enablement. No CI run for this physical test.
 
 **Inaccessible from telemetry** — visual correctness and perceived latency
 require owner confirmation. [Storage follow-up](phase-9-ufs.md).
+
+### Boot #17 owner confirmation
+
+**Verified** by owner report — the desktop was extremely responsive.
+Rechecked the private ACM evidence at e33537a, including client 6,
+fd 39 and the 29,504,567,127 ns final counter. The preserved archive
+passed checksum verification. [Milestone record](phase-8-boot17.md).
+No new phone access. Documentation only, no CI requested.

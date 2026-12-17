@@ -11,16 +11,14 @@ This project isn't affiliated with Motorola, Qualcomm, or the Denial project.
 
 ## Status
 
-**Verified · Phase 5H reached an interactive Linux shell on physical berlna.**
-The fifth RAM-only trial ran ARM64 Linux 7.3.7-berlna-stage1 with eight CPUs
-online, 7,458,660 kB RAM, a framebuffer console and USB ACM. Internal storage
-stayed disabled. Init reported zero errors before a later Adreno SMMU timeout.
+**Verified on physical berlna** · [Boot #17](reports/phase-8-boot17.md)
+ran Denial Mobile with native display, touch activity and Adreno 642L
+acceleration. The owner reported an extremely responsive desktop. This was
+a temporary RAM session with the root filesystem delivered over USB.
 
-See the [physical boot evidence and baseline hashes](reports/phase-5h-physical-boot.md)
-and [Phase 6A host results](reports/phase-6a-progress.md). Native LCD control, touch,
-GPU acceleration and Denial Mobile remain unverified. **Recovery and all
-further device access remain NO-GO** under the [review gate](docs/first-boot-checklist.md)
-and [recovery assessment](docs/recovery-readiness.md).
+The next priority is [independent boot and persistent storage](reports/phase-9-ufs.md).
+Internal storage remained disabled throughout boot #17. Full restoration
+remains unverified. See [recovery readiness](docs/recovery-readiness.md).
 
 | Phase | State |
 |---|---|
@@ -34,8 +32,9 @@ and [recovery assessment](docs/recovery-readiness.md).
 | 6A. [Dependency inventory](docs/phase-6a-inventory.md) and regression checks | Host checks passed against 5H |
 | 6B. [PM7325B bias and backlight](reports/phase-6b-progress.md) | RAM model tested, Linux adapter compile-checked, hardware disabled |
 | 6C. [Tianma panel and DSC](reports/phase-6c-progress.md) | Offline replay, PPS comparison and ARM64 compile passed. Physical throughput unverified |
-| 6D–6H. [Native graphics, input and userspace](docs/phase-6-plan.md) | Proposed, starting with isolated DRM/KMS host work |
-| 7. [Denial Mobile graphical session](reports/phase-7-graphics.md) | QEMU RAM transfer and software GLES on Bochs. Adreno remains untested |
+| 6D–6H. [Native graphics, input and userspace](docs/phase-6-plan.md) | Host development followed by physical tests in Phase 8 |
+| 7. [Denial Mobile graphical session](reports/phase-7-graphics.md) | QEMU RAM transfer and software GLES on Bochs |
+| 8. [Physical graphical session](reports/phase-8-boot17.md) | Boot #16 touch baseline and boot #17 GPU milestone preserved |
 | Further device experiments | **NO-GO**: see [docs/boot-blockers.md](docs/boot-blockers.md) and [docs/recovery-plan.md](docs/recovery-plan.md) §7 |
 
 Build instructions and handoff: [docs/BUILDING.md](docs/BUILDING.md). Historical build results: [reports/build-report.md](reports/build-report.md).
