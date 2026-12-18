@@ -30,12 +30,12 @@ Kernel `Image` (`a7ec7722…`), `kernel.gz` (`382a1a70…`), payload DTB
 | `ramdisk.cpio` | 23,268,864 | `c484eef3ba480a7e0df2c97f27f3572014399a464badedaefd1704aeff1cafdf` |
 | `tail.erofs` | 14,249,984 | `46ddf69bd13f74e2ba023717ca6540358bcada0e2db449c0a13fca9d2aa5c194` |
 | `contract.log` | 1,487 | `3f478e08684dcdb9900c7e2354228d7f5ad881dc1c04c62477ef26f1959d68d9` |
-| `monitor/SHA256SUMS` | 237 | `180b3bd27dad311a25357fde99e6528cf75b4514e59767cb29d15ed53a040ff4` |
-| `monitor/monitor.py` | — | `14979b557840deeaeeb492cf59c7479bb53c9fc11f13fadd6724df06f92e1f50` |
+| `monitor/SHA256SUMS` | 237 | `3bc7b1ac326771aeb45e3c547db1fbdb6190544976a947f74fdec052c35ff502` |
+| `monitor/monitor.py` | — | `ee6e4d053e566026d9296b03d06e26ae9bd5480a89e3e73e7943af94cfb072d6` |
 | `hook/phonewave-init` | 8,689 | `cb2ea7d0b2dcfadfeec539643d907e1d1d84c14ab0fc86faae18e3bb3a795d1d` |
 
 The package `SHA256SUMS` digest is
-`c75c499a818c1ca71455f7d195a9c6c8f672d86ae2e286598dcd5733d9723d2e`.
+`78aede5d43d1225acc7526f87a5cd42552bf2bbd41e195e4b482c09adf23e1c8`.
 The monitor bundle keeps the pinned `phase9_events.py` (`e0287a84…`) and
 `acm-log.py` (`2cd8675a…`) and replaces `monitor.py` with the bounded rescue
 qualification monitor described below.
@@ -121,27 +121,41 @@ bounded rescue qualification and fail-closed emergency response:
   `(bootloader) ` prefix), optional blank lines and at most one exact
   `Finished. Total time: <decimal>s` line; any extra, wrong, duplicate, wrongly
   prefixed, malformed or contradictory line, including failure markers in a
-  timing line, is invalid for all four query names. Each command refreshes the
-  monotonic clock before launch, completion observation and acceptance, and
-  rechecks the 0.75 s command deadline and the absolute observation deadline
-  after output collection before accepting a completed result. A stale caller
-  timestamp cannot extend either deadline. Timeout, abort, return, disconnect
-  or expiry kills the process group even if its leader already exited, records
-  cleanup failure, and never starts a query after return or disconnect.
+  timing line, is invalid for all four query names. Each command uses the
+  worker's own monotonic clock, refreshed before launch, after spawning, after
+  output collection and immediately before accepting or advancing identity; it
+  rechecks the 0.75 s command deadline and both clocks of the absolute
+  observation deadline before committing any intermediate or final response. A
+  stale caller timestamp cannot extend either deadline. Timeout, abort, return,
+  disconnect or expiry kills the process group even if its leader already
+  exited, records cleanup failure, and never starts a query after return or
+  disconnect.
 - Owner visual confirmation must be a regular `owner.ok` containing exactly
   `SCREEN-OK`, created atomically after the handoff line timestamp and no later
   than the observation deadline; a wrong, symlinked, pre-handoff, late or
-  removed file aborts qualification. The monitor revalidates the intact owner
-  file and its mtime again after acceptance, after writing qualification
-  evidence, immediately before success/return, and at disconnect.
+  removed file aborts qualification. Owner metadata is obtained once through a
+  single exception-safe validation helper that retains the validated mtime and
+  rechecks file identity, size and mtime after reading; disappearance,
+  replacement or metadata-read failure is routed through the normal latched
+  abort and emergency-return decision rather than escaping the monitor. Fresh
+  monotonic and wall-clock observation-window checks occur before and after the
+  blocking owner-file read and before acceptance. The monitor revalidates the
+  intact owner file and its mtime again after acceptance, after writing
+  qualification evidence, immediately before success/return, and at disconnect.
 - The three-second observation window begins only when valid `P9BAT` output
   proves actual shell execution; its deadline is `shell_ready + 3.0 s` both on
   the live monotonic clock and in the logged host timestamps. Fastboot queries
   run concurrently from Linux ACM open, so they normally finish before the
   window starts; tests cover 0.4 s per-query delays and a shell response
-  3.2 s after probe dispatch. New qualification evidence after either deadline
-  (query start/completion, owner confirmation, ext4/probe/storage evidence) is
-  rejected; continuing `THERM`/`WATCH` safety lines remain allowed. The single
+  3.2 s after probe dispatch. Before query launch, after process spawn/output
+  collection and before any intermediate/final query acceptance, and before
+  owner-evidence acceptance, the monitor checks both the live monotonic clock
+  and the host wall clock against the absolute observation deadline; expiry on
+  either clock terminates qualification work while preserving the verified
+  shell's monitored return or owner Power recovery. New qualification evidence
+  after either deadline (query start/completion, owner confirmation,
+  ext4/probe/storage evidence) is rejected; continuing `THERM`/`WATCH` safety
+  lines remain allowed. The single
   expected ext4 probe failure must name the same disk as the mapped userdata
   partition and may arrive before or after P9END but before return; duplicate,
   wrong-disk, unrelated or late filesystem events abort. Any
@@ -182,9 +196,10 @@ or owner-Power paths for verified/unverified shells, and abort before/after
 the readiness hint or in the same read before/after shell evidence without
 selecting the wrong response; verifies process-group cleanup for running and
 already-exited leaders with surviving children, temporary-file cleanup
-ownership, live qualification/owner tamper rejection, live monotonic
-late-evidence rejection, inclusive dispatch-boundary enforcement,
-confirmation timing, and replay with fail-closed mutations for
+ownership, live qualification/owner tamper rejection, live monotonic and
+wall-clock dual-deadline rejection, query launch/commit guard refusal after
+window expiry, exception-safe owner metadata removal, inclusive
+dispatch-boundary enforcement, confirmation timing, and replay with fail-closed mutations for
 missing/duplicate/wrong-disk/late ext4, wrong LUN/RO/PARTNAME, thermal bounds,
 missing denial, late RTC error, poweroff marker, trailing capture,
 unconfirmed/premature/late return, delayed confirmation with fresh thermal
@@ -276,9 +291,9 @@ retry or unrelated command.
 **Exact host orchestration contract:**
 
 1. Verify the package `SHA256SUMS` digest
-   `c75c499a818c1ca71455f7d195a9c6c8f672d86ae2e286598dcd5733d9723d2e`
+   `78aede5d43d1225acc7526f87a5cd42552bf2bbd41e195e4b482c09adf23e1c8`
    and monitor `SHA256SUMS`
-   `180b3bd27dad311a25357fde99e6528cf75b4514e59767cb29d15ed53a040ff4`.
+   `3bc7b1ac326771aeb45e3c547db1fbdb6190544976a947f74fdec052c35ff502`.
    Run `python3 -I -B tests/test-phonewave-monitor.py` from the repository as
    the host rehearsal. Confirm `fastboot --version` is the expected host tool
    (37.0.0p1 recorded in preflight) and no competing ACM/serial/fastboot
@@ -321,12 +336,16 @@ retry or unrelated command.
    The first abort in any read latches its contemporaneous shell-verification
    state: any error before a verified shell exits immediately and requires
    owner Power recovery; any error after a verified shell sends the monitored
-   abort return and rejects the attempt. The global return deadline uses the
-   same verified-shell abort path. The 4 s shell-response timeout and 3 s
-   observation deadline are enforced on both fresh live monotonic and logged
-   timestamps before accepting new evidence. Pending queries are killed on
-   abort, return, disconnect or deadline and cannot attach to a later USB
-   session.
+   abort return and rejects the attempt. Owner-file metadata is obtained once
+   through an exception-safe helper and disappearance/replacement/read failure
+   routes to that same latched abort decision. The global return deadline uses
+   the same verified-shell abort path. The 4 s shell-response timeout is
+   enforced on fresh live monotonic and logged probe/P9BAT timestamps; the 3 s
+   observation deadline is enforced on both fresh live monotonic and host
+   wall-clock/logged timestamps before starting/accepting query work, before
+   accepting owner evidence, and before accepting new evidence. Pending queries
+   are killed on abort, return, disconnect or deadline and cannot attach to a
+   later USB session.
 7. Limits without relaxation: one attempt; charger ≤30.5 °C, XO ≤30.0 °C,
    battery above 60% and below 40 °C, eight valid thermal zones, reviewed
    GPU/rising-temperature and ADC/PM7325 checks, 20-second handoff window,

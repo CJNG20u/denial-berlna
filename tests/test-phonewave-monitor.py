@@ -646,6 +646,81 @@ with tempfile.TemporaryDirectory() as tmp:
                          (3500, True), (3501, False), (4000, False)):
         assert monitor.dispatch_timestamp_ok(shell_stamp, (shell_ms + delta_ms) / 1000) is ok
 
+    # Dual-clock observation window, query launch/commit guard, and
+    # exception-safe owner metadata handling.
+    window_state = monitor.Monitor()
+    window_state.shell_ready = 0.0
+    window_state.observation_deadline = base + 3.2
+    old_time = monitor.time
+
+    class DualClock:
+        def __init__(self, monotonic_value, wall_value):
+            self.monotonic_value = monotonic_value
+            self.wall_value = wall_value
+
+        def monotonic(self):
+            return self.monotonic_value
+
+        def time(self):
+            return self.wall_value
+
+    try:
+        for mono, wall, expected in (
+                (2.95, base + 3.19, True),
+                (2.95, base + 3.30, False),
+                (3.01, base + 3.19, False),
+                (3.00, base + 3.20, True),
+                (3.00, base + 3.21, False)):
+            monitor.time = DualClock(mono, wall)
+            assert monitor.observation_window_open(window_state) is expected, (mono, wall)
+    finally:
+        monitor.time = old_time
+
+    saved = {k: os.environ.get(k) for k in ('PHONEWAVE_FASTBOOT', 'FAKE_FASTBOOT_MODE')}
+    os.environ.update({'PHONEWAVE_FASTBOOT': str(fake), 'FAKE_FASTBOOT_MODE': 'good'})
+    clock = [0.0]
+    try:
+        blocked = monitor.QueryRunner()
+        blocked.clock = lambda: clock[0]
+        blocked.tick(0.0, window_check=lambda: False)
+        assert blocked.proc is None and blocked.index == 0
+        assert 'late query' in blocked.errors and blocked.done
+        blocked.stop()
+
+        blocked_after = monitor.QueryRunner()
+        blocked_after.clock = lambda: clock[0]
+        clock[0] = 0.0
+        blocked_after.tick(0.0, window_check=lambda: True)
+        for _ in range(100):
+            if blocked_after.proc.poll() is not None:
+                break
+            time.sleep(.01)
+        clock[0] = 0.1
+        blocked_after.tick(0.0, window_check=lambda: False)
+        assert blocked_after.index == 0 and not blocked_after.values
+        assert 'late query' in blocked_after.errors and blocked_after.done
+        blocked_after.stop()
+    finally:
+        for k, v in saved.items():
+            if v is None:
+                os.environ.pop(k, None)
+            else:
+                os.environ[k] = v
+
+    owner_dir = tmp / 'owner-helper'
+    owner_dir.mkdir()
+    owner_state = monitor.Monitor()
+    owner_state.start = base
+    owner_state.observation_deadline = base + 3.0
+    owner_file = owner_dir / 'owner.ok'
+    owner_file.write_text('SCREEN-OK\n')
+    os.utime(owner_file, (base + 1.0, base + 1.0))
+    assert monitor.validated_owner_mtime(owner_dir, owner_state) is not None
+    owner_state.errors.clear()
+    owner_file.unlink()
+    assert monitor.validated_owner_mtime(owner_dir, owner_state) is None
+    assert owner_state.errors
+
     # Replay mutations against the good capture and qualification evidence.
     root = tmp / 'good'
     replay(bundle, root, good_log, True)

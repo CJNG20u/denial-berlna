@@ -2116,8 +2116,20 @@ through the monitored return and unverified shells to owner Power recovery,
 qualification timestamps use exact canonical six-decimal comparisons and
 owner-mtime validation, and dispatch bounds use inclusive integer-millisecond
 comparison `[2.999 s, 3.500 s]`. New deterministic regressions cover each
-case, and the full isolated PTY/replay suite passes (`rc=0`). Current package
-`SHA256SUMS` `c75c499a…`, monitor `SHA256SUMS` `180b3bd2…`, `monitor.py`
-`14979b55…`; boot image remains `ac1ec914…` unchanged. Fresh independent
-delta re-review is required before any owner approval request; no physical
-operation has occurred.
+case, and the full isolated PTY/replay suite passes (`rc=0`). Commit
+`6130871` recorded those corrections. A follow-up host-only delta after the
+same `5042e9f` review completed the remaining conditions: live queries and
+owner evidence now evaluate both the monotonic and host wall-clock absolute
+observation deadlines freshly around launch, blocking I/O, completion
+collection and each intermediate/final acceptance; owner metadata is validated
+once through an exception-safe retaining helper so removal/replacement/read
+failure enters the latched abort and emergency-return path; qualification
+integrity uses exact canonical six-decimal serialization for all timestamps and
+owner mtime; and strict query footer/response grammar plus post-collection
+deadline checks cover all four query names. New deterministic tests cover the
+wall-clock mismatch, query launch/commit guard, owner metadata removal and
+canonical timestamp tampering; `python3 -I -B tests/test-phonewave-monitor.py`
+passes (`rc=0`, ~72 s). Current package `SHA256SUMS` `78aede5d…`, monitor
+`SHA256SUMS` `3bc7b1ac…`, `monitor.py` `ee6e4d05…`; boot image remains
+`ac1ec914…` unchanged. Fresh independent delta re-review is required before
+any owner approval request; no physical operation has occurred.

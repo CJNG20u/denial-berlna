@@ -61,38 +61,52 @@ def canonical_seconds(value):
     return f'{value:.6f}'
 
 
-def check_owner(root, state, expected_mtime=None):
+def validated_owner_mtime(root, state, expected_mtime=None):
     path = root / 'owner.ok'
     try:
         info = path.lstat()
     except FileNotFoundError:
         state.fail('owner confirmation missing')
-        return False
+        return None
     except OSError:
         state.fail('invalid owner confirmation')
-        return False
+        return None
     if not stat.S_ISREG(info.st_mode) or info.st_size > 64:
         state.fail('invalid owner confirmation')
-        return False
+        return None
     try:
         text = path.read_text(errors='replace').strip()
+        after = path.lstat()
+    except FileNotFoundError:
+        state.fail('owner confirmation missing')
+        return None
     except OSError:
         state.fail('invalid owner confirmation')
-        return False
+        return None
+    if (not stat.S_ISREG(after.st_mode) or after.st_ino != info.st_ino or
+            after.st_dev != info.st_dev or after.st_size != info.st_size or
+            after.st_mtime_ns != info.st_mtime_ns):
+        state.fail('owner evidence changed')
+        return None
     if text != OWNER_TOKEN:
         state.fail('invalid owner confirmation')
-        return False
+        return None
     if (expected_mtime is not None and
             canonical_seconds(info.st_mtime) != canonical_seconds(expected_mtime)):
         state.fail('owner evidence changed')
-        return False
+        return None
     if state.start is None or info.st_mtime < state.start:
         state.fail('owner confirmation before handoff')
-        return False
-    if state.observation_deadline is not None and info.st_mtime > state.observation_deadline + 0.001:
+        return None
+    if (state.observation_deadline is not None and
+            info.st_mtime > state.observation_deadline + TIME_TOLERANCE):
         state.fail('owner confirmation after deadline')
-        return False
-    return True
+        return None
+    return info.st_mtime
+
+
+def check_owner(root, state, expected_mtime=None):
+    return validated_owner_mtime(root, state, expected_mtime) is not None
 
 
 def load_qualification(root):
@@ -316,10 +330,16 @@ class QueryRunner:
         self._finish()
         return not self.errors
 
-    def tick(self, now=None, observation_deadline=None):
+    def tick(self, now=None, observation_deadline=None, window_check=None):
         if self.stopped or self.done:
             return
         now = self.clock()
+        if window_check is not None and not window_check():
+            if self.proc is not None:
+                self._finish()
+            self.errors.add('late query')
+            self.done = True
+            return
         if observation_deadline is not None and now > observation_deadline:
             if self.proc is not None:
                 self._finish()
@@ -350,11 +370,26 @@ class QueryRunner:
                 if not self.stopped:
                     self.next = completed + QUERY_RETRY
                 return
+            if window_check is not None and not window_check():
+                self.errors.add('late query')
+                self.done = True
+                return
             name, expected = EXPECTED_QUERIES[self.index]
             lines = [line.strip() for line in (out or '').replace('\r', '').splitlines()]
             if rc == 0:
                 matched = parse_query_output(out, name, expected)
                 if matched == (name, expected):
+                    commit = self.clock()
+                    if (commit >= self.deadline or
+                            (observation_deadline is not None and
+                             commit > observation_deadline)):
+                        if not self.stopped:
+                            self.next = commit + QUERY_RETRY
+                        return
+                    if window_check is not None and not window_check():
+                        self.errors.add('late query')
+                        self.done = True
+                        return
                     if self.index > 0 and not self.identity:
                         self.errors.add('rescue identity missing')
                         self.done = True
@@ -389,6 +424,10 @@ class QueryRunner:
         launch = self.clock()
         if observation_deadline is not None and launch > observation_deadline:
             return
+        if window_check is not None and not window_check():
+            self.errors.add('late query')
+            self.done = True
+            return
         if self.next is not None and launch < self.next:
             return
         try:
@@ -401,6 +440,11 @@ class QueryRunner:
             self.done = True
             return
         self.deadline = launch + QUERY_TIMEOUT
+        if window_check is not None and not window_check():
+            self._finish()
+            self.errors.add('late query')
+            self.done = True
+            return
 
 
 def dispatch_timestamp_ok(shell_ready_stamp, stamp):
@@ -409,6 +453,15 @@ def dispatch_timestamp_ok(shell_ready_stamp, stamp):
     earliest = shell_ms + round((OBSERVATION_SECONDS - TIME_TOLERANCE) * 1000)
     latest = shell_ms + round((OBSERVATION_SECONDS + RETURN_DISPATCH_LIMIT) * 1000)
     return earliest <= stamp_ms <= latest
+
+
+def observation_window_open(state):
+    if state.shell_ready is None:
+        return True
+    if state.observation_deadline is None:
+        return False
+    return (time.monotonic() <= state.shell_ready + OBSERVATION_SECONDS and
+            time.time() <= state.observation_deadline + TIME_TOLERANCE)
 
 
 class Monitor:
@@ -781,31 +834,55 @@ def run(root, baseline, replay=False):
                 time.sleep(.04)
                 continue
             now = time.monotonic()
-            within = state.shell_ready is None or now <= state.shell_ready + OBSERVATION_SECONDS
             obs_deadline = (state.shell_ready + OBSERVATION_SECONDS
                             if state.shell_ready is not None else None)
-            if state.console and state.handoff is not None and not state.queries_ok and within:
-                queries.tick(time.monotonic(), obs_deadline)
-                for error in sorted(queries.errors):
-                    state.fail(error)
-                if queries.done and not queries.errors:
-                    state.queries_complete_at = time.time()
-                    if (state.observation_deadline is not None and
-                            state.queries_complete_at > state.observation_deadline + 0.001):
+            if state.console and state.handoff is not None and not state.queries_ok:
+                if state.shell_ready is not None and not observation_window_open(state):
+                    state.fail('late query')
+                elif observation_window_open(state):
+                    queries.tick(now, obs_deadline,
+                                 window_check=lambda: observation_window_open(state))
+                    for error in sorted(queries.errors):
+                        state.fail(error)
+                    if (not state.errors and state.shell_ready is not None and
+                            not observation_window_open(state)):
                         state.fail('late query')
-                    else:
-                        state.queries_ok = True
-                        state.qual_values = dict(queries.values)
-            if (state.console and state.handoff is not None and not state.owner_ok and
-                    within and not state.errors):
-                owner_path = root / 'owner.ok'
-                if owner_path.exists() or owner_path.is_symlink():
-                    if check_owner(root, state):
-                        state.owner_ok = True
-                        state.owner_mtime = owner_path.lstat().st_mtime
+                    if queries.done and not queries.errors and not state.errors:
+                        state.queries_complete_at = time.time()
                         if (state.observation_deadline is not None and
-                                state.owner_mtime > state.observation_deadline + 0.001):
+                                (state.queries_complete_at > state.observation_deadline + TIME_TOLERANCE or
+                                 not observation_window_open(state))):
+                            state.fail('late query')
+                        else:
+                            state.queries_ok = True
+                            state.qual_values = dict(queries.values)
+            if (state.console and state.handoff is not None and not state.owner_ok and
+                    not state.errors):
+                if state.shell_ready is not None and not observation_window_open(state):
+                    state.fail('owner confirmation after deadline')
+                elif observation_window_open(state):
+                    owner_path = root / 'owner.ok'
+                    try:
+                        owner_path.lstat()
+                    except FileNotFoundError:
+                        pass
+                    except OSError:
+                        state.fail('invalid owner confirmation')
+                    else:
+                        if not observation_window_open(state):
                             state.fail('owner confirmation after deadline')
+                        else:
+                            owner_mtime = validated_owner_mtime(root, state)
+                            if owner_mtime is not None:
+                                if (state.shell_ready is not None and
+                                        not observation_window_open(state)):
+                                    state.fail('owner confirmation after deadline')
+                                elif (state.observation_deadline is not None and
+                                        owner_mtime > state.observation_deadline + TIME_TOLERANCE):
+                                    state.fail('owner confirmation after deadline')
+                                else:
+                                    state.owner_ok = True
+                                    state.owner_mtime = owner_mtime
             if state.queries_ok and state.owner_ok and state.handoff_iso is not None:
                 state.qual_session = state.handoff_iso
             if state.errors:
