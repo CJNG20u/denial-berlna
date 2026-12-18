@@ -396,7 +396,6 @@ class QueryRunner:
                 self.done = True
                 return
             name, expected = EXPECTED_QUERIES[self.index]
-            lines = [line.strip() for line in (out or '').replace('\r', '').splitlines()]
             if rc == 0:
                 matched = parse_query_output(out, name, expected)
                 if matched == (name, expected):
@@ -423,14 +422,10 @@ class QueryRunner:
                         self.done = True
                     self.next = commit
                     return
-                if not lines:
-                    self.next = completed + QUERY_RETRY
-                    return
                 self.errors.add('invalid rescue query')
                 self.done = True
                 return
-            nonempty = [text for text in lines if text]
-            if not nonempty or nonempty == [QUERY_TRANSIENT_ERROR]:
+            if rc == 1 and out in (QUERY_TRANSIENT_ERROR, QUERY_TRANSIENT_ERROR + '\n'):
                 self.next = completed + QUERY_RETRY
                 return
             self.errors.add('invalid rescue query')
@@ -573,6 +568,7 @@ class Monitor:
         if self.stamp is not None and stamp-self.stamp > 3:
             return self.fail('thermal gap')
         live_wall_late = (not self.replay and self.shell_ready is not None and
+                          self.observation_deadline is not None and
                           time.time() > self.observation_deadline + TIME_TOLERANCE)
         if (self.shell_ready_stamp is not None and not self.returning and not self.sent and
                 ((stamp > self.observation_deadline + TIME_TOLERANCE) or
@@ -731,11 +727,14 @@ class Monitor:
         return True
 
 
-def send(path, command):
+def send(path, command, guard):
     data = (command+'\n').encode()
     fd = os.open(path, os.O_WRONLY | os.O_NONBLOCK | os.O_NOFOLLOW)
     try:
-        if not stat.S_ISFIFO(os.fstat(fd).st_mode) or os.write(fd, data) != len(data):
+        if not stat.S_ISFIFO(os.fstat(fd).st_mode):
+            raise SystemExit('invalid command FIFO')
+        guard()
+        if os.write(fd, data) != len(data):
             raise SystemExit('invalid command FIFO')
     finally:
         os.close(fd)
@@ -769,6 +768,11 @@ def run(root, baseline, replay=False):
             return True
         return False
 
+    def guard_command():
+        if (time.time() >= state.start + 60 or
+                time.monotonic() >= min(state.handoff + 60, limit + 5)):
+            sys.exit('hard deadline, owner power key required')
+
     def request_return(now):
         nonlocal returning, until
         stop_queries()
@@ -784,7 +788,8 @@ def run(root, baseline, replay=False):
             print('RETURN', sorted(state.errors), flush=True)
         else:
             print('RETURN rescue result', flush=True)
-        send(root/'acm.cmd', RETURN)
+        guard_command()
+        send(root/'acm.cmd', RETURN, guard_command)
         returning = True
         state.returning = True
         until = min(now + RETURN_CONFIRM_LIMIT, limit + RETURN_CONFIRM_LIMIT)
@@ -948,7 +953,8 @@ def run(root, baseline, replay=False):
                     if expired():
                         request_return(now)
                         continue
-                    send(root/'acm.cmd', PROBE)
+                    guard_command()
+                    send(root/'acm.cmd', PROBE, guard_command)
                     probed = True
                     probe_at = now
                     state.probe_at = now

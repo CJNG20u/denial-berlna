@@ -930,7 +930,7 @@ with tempfile.TemporaryDirectory() as tmp:
         old_queries = monitor.QueryRunner
         output = io.StringIO()
 
-        def fake_send(path, command):
+        def fake_send(path, command, guard):
             sent.append(command)
             if command == monitor.RETURN:
                 if name == 'global-buffered' and command == monitor.PROBE:
@@ -983,7 +983,104 @@ with tempfile.TemporaryDirectory() as tmp:
             assert not sent, (message, sent, output.getvalue())
             assert 'no verified console' in message, (message, output.getvalue())
 
+    for rc, data in ((0, ''), (1, ''), (1, ' fastboot: error: no devices found \n')):
+        worker = monitor.QueryRunner()
+        worker.clock = lambda: .1
+        worker.proc = type('Process', (), {'poll': lambda self: rc})()
+        worker.deadline = .75
+        worker._finish = lambda: data
+        worker.tick(0)
+        assert worker.done and 'invalid rescue query' in worker.errors
+
     global_deadline_case('global-buffered', True)
     global_deadline_case('global-verified', True)
     global_deadline_case('global-unverified', False)
+
+    # A completed qualification whose next loop crosses the global deadline
+    # must take the global-deadline abort path, not report qualification success.
+    class CompletedQueries:
+        def __init__(self):
+            self.errors = set()
+            self.done = False
+            self.values = {}
+
+        def tick(self, *args, **kwargs):
+            self.done = True
+            self.values = {name: expected for name, expected in monitor.EXPECTED_QUERIES}
+
+        def stop(self):
+            return True
+
+    wall_t0 = 1800000000.0
+    initial = (
+        '# phase9 single Linux session\n'
+        f'[{stamp_prefix(wall_t0)}] Starting kernel ...\n'
+        f'# opened /dev/pts/1 usb=1d6b:0104 {stamp_prefix(wall_t0 + 0.01)}\n'
+        f"[{stamp_prefix(wall_t0 + 0.2)}] BERLNA-DIAG: KERNEL-OK "
+        "7.3.7-berlna-stage1 on 'Motorola Edge (2021)'\n"
+        f'[{stamp_prefix(wall_t0 + 0.2)}] BERLNA-DIAG: DIAG-SUMMARY errors=0 (test)\n'
+        f'[{stamp_prefix(wall_t0 + 0.2)}] ' + thermal(1.57) + '\n'
+        f'[{stamp_prefix(wall_t0 + 0.2)}] BERLNA-DIAG: SHELL-READY ttyGS0 (USB ACM)\n'
+        f'[{stamp_prefix(wall_t0 + 0.2)}] === BERLNA kernel watch (since boot) ===\n'
+        f'[{stamp_prefix(wall_t0 + 0.2)}] K[    0.502778] ' + monitor.SUPPLIES[0] + '\n'
+        f'[{stamp_prefix(wall_t0 + 0.2)}] K[    0.502779] ' + monitor.SUPPLIES[1] + '\n'
+        f'[{stamp_prefix(wall_t0 + 0.2)}] K[    0.900000] <3> EXT4-fs (sdb27): '
+        "VFS: Can't find ext4 filesystem\n"
+        + ''.join(f'[{stamp_prefix(wall_t0 + 0.2)}] K[    0.990000] {msg}\n'
+                  for msg in EXPECTED)
+        + f'[{stamp_prefix(wall_t0 + 0.3)}] >>> {monitor.PROBE}\n'
+        + f'[{stamp_prefix(wall_t0 + 0.3)}] P9BAT Charging\n'
+        + f'[{stamp_prefix(wall_t0 + 0.3)}] P9MAP /sys/devices/platform/soc@0/'
+          '1d84000.ufshc/host0/target0:0:0/0:0:0:4/block/sdb/sdb27 '
+          '494845952 4096 1 31229952 463615960 1 65:11 MAJOR=65 MINOR=11 '
+          'DEVNAME=sdb27 DEVTYPE=partition PARTN=27 PARTNAME=userdata '
+          'PARTUUID=11111111-2222-3333-4444-555555555555\n'
+        + f'[{stamp_prefix(wall_t0 + 0.3)}] P9END\n'
+    )
+    for jump in (60.0, 60.1, 61.1):
+        complete_case = tmp / f'global-completed-{jump}'
+        complete_case.mkdir()
+        os.mkfifo(complete_case / 'acm.cmd')
+        (complete_case / 'acm.log').write_text(initial)
+        (complete_case / 'owner.ok').write_text('SCREEN-OK\n')
+        os.utime(complete_case / 'owner.ok', (wall_t0 + 0.5, wall_t0 + 0.5))
+        clock = FakeClock(wall_t0)
+        jumped = [False]
+
+        def jump_writer(clk):
+            if not jumped[0]:
+                clk.now = jump
+                jumped[0] = True
+
+        clock.writer = jump_writer
+        sent = []
+        old_time = monitor.time
+        old_send = monitor.send
+        old_queries = monitor.QueryRunner
+        output = io.StringIO()
+
+        def fake_send(path, command, guard):
+            sent.append(command)
+
+        try:
+            monitor.time = clock
+            monitor.send = fake_send
+            monitor.QueryRunner = CompletedQueries
+            with contextlib.redirect_stdout(output):
+                try:
+                    monitor.run(complete_case, 0.0, False)
+                except SystemExit as exc:
+                    reason = str(exc)
+                else:
+                    raise AssertionError('completed global-deadline case did not exit')
+        finally:
+            monitor.time = old_time
+            monitor.send = old_send
+            monitor.QueryRunner = old_queries
+        if jump >= 60.1:
+            assert not sent and 'hard deadline' in reason, (sent, reason)
+            continue
+        assert sent == [monitor.RETURN], (sent, output.getvalue())
+        assert "global deadline" in output.getvalue(), output.getvalue()
+        assert 'RETURN rescue result' not in output.getvalue(), output.getvalue()
     print('PASS Phonewave monitor PTY lifecycle, queries, owner handshake, replay and refusals')

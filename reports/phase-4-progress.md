@@ -2146,3 +2146,13 @@ query completion against a separate session record. Isolated
 Both private manifests passed `sha256sum -c` (package `331cb259…`, monitor
 `2bb2f343…`, image unchanged `ac1ec914…`). Independent delta review pending.
 CI unverified. No device access or boot by this session.
+
+**Verified, boot #25 host delta.** Independent Codex CLI review of
+`fbd8f9f` returned NO-GO for automated return past 60 s and retryable
+malformed query output. The revised monitor guards command dispatch and
+FIFO writes on both clocks and restricts failed-process retries to the
+exact no-device diagnostic. An initial deadline fixture also saw a thermal
+gap, then reused stale capture evidence. Separate synthetic captures now
+pass the focused boundary tests. Package `7aa05570…` and monitor `97098ec6…`
+passed both manifest checks with the same image. No device access or CI run.
+The full `python3 -I -B tests/test-phonewave-monitor.py` suite passed.
