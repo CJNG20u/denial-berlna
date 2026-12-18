@@ -2094,7 +2094,30 @@ completion, return dispatch and five-second confirmation timing are validated
 live and in replay, qualification contents are reloaded and validated after
 write and at disconnect, and temporary cleanup is invocation-owned. The plan
 documents the allowed owner publication interval, exact orchestration and
-timing contract. Current package `SHA256SUMS` `64147e4f…`, monitor
+timing contract. Package at `5042e9f` was `SHA256SUMS` `64147e4f…`, monitor
 `SHA256SUMS` `e50193b1…`, `monitor.py` `87bcfd88…`; boot image remains
 `ac1ec914…` unchanged. Final independent delta re-review is required before
 any owner approval request; no physical operation has occurred.
+
+Delta re-review at `5042e9f` (recorded in
+[`phonewave-berlna-boot25-delta-review-5042e9f.md`](phonewave-berlna-boot25-delta-review-5042e9f.md))
+returned NO-GO for remaining host-side findings: a malformed timing line could
+smuggle contradictory/failure output past query validation; query
+launch/completion used a caller timestamp that could be stale at actual
+observation; the global return deadline bypassed the verified-shell emergency
+return path; qualification revalidation tolerated 9 ms timestamp changes; and
+the inclusive 2.999 s dispatch boundary had a floating-point discrepancy. The
+host monitor, tests and plan were corrected without changing the boot image:
+strict full-line query grammar validates the timing line format and rejects
+failure markers/contradictory output, QueryRunner refreshes the monotonic clock
+before launch, completion observation and acceptance and rechecks both
+deadlines after collection, global deadline expiry routes verified shells
+through the monitored return and unverified shells to owner Power recovery,
+qualification timestamps use exact canonical six-decimal comparisons and
+owner-mtime validation, and dispatch bounds use inclusive integer-millisecond
+comparison `[2.999 s, 3.500 s]`. New deterministic regressions cover each
+case, and the full isolated PTY/replay suite passes (`rc=0`). Current package
+`SHA256SUMS` `c75c499a…`, monitor `SHA256SUMS` `180b3bd2…`, `monitor.py`
+`14979b55…`; boot image remains `ac1ec914…` unchanged. Fresh independent
+delta re-review is required before any owner approval request; no physical
+operation has occurred.

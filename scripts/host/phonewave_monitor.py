@@ -57,6 +57,10 @@ def lstat_regular(path, limit=1024):
     return info
 
 
+def canonical_seconds(value):
+    return f'{value:.6f}'
+
+
 def check_owner(root, state, expected_mtime=None):
     path = root / 'owner.ok'
     try:
@@ -78,7 +82,8 @@ def check_owner(root, state, expected_mtime=None):
     if text != OWNER_TOKEN:
         state.fail('invalid owner confirmation')
         return False
-    if expected_mtime is not None and abs(info.st_mtime - expected_mtime) > 0.01:
+    if (expected_mtime is not None and
+            canonical_seconds(info.st_mtime) != canonical_seconds(expected_mtime)):
         state.fail('owner evidence changed')
         return False
     if state.start is None or info.st_mtime < state.start:
@@ -125,6 +130,9 @@ def load_qualification(root):
     for name, expected in EXPECTED_QUERIES:
         if values.get(name) != expected:
             return None
+    for key in ('shell-ready', 'observation-deadline', 'queries-complete', 'owner-mtime'):
+        if not re.fullmatch(r'-?[0-9]+\.[0-9]{6}', values[key]):
+            return None
     try:
         shell_ready = float(values['shell-ready'])
         deadline = float(values['observation-deadline'])
@@ -135,7 +143,8 @@ def load_qualification(root):
     if (not math.isfinite(shell_ready) or not math.isfinite(deadline) or
             not math.isfinite(queries_done) or not math.isfinite(owner_mtime)):
         return None
-    if abs(deadline - (shell_ready + OBSERVATION_SECONDS)) > 0.01:
+    if (canonical_seconds(deadline) !=
+            canonical_seconds(shell_ready + OBSERVATION_SECONDS)):
         return None
     if queries_done > deadline + 0.001 or owner_mtime > deadline + 0.001:
         return None
@@ -143,7 +152,7 @@ def load_qualification(root):
         actual = (root / 'owner.ok').lstat().st_mtime
     except OSError:
         return None
-    if abs(actual - owner_mtime) > 0.01:
+    if canonical_seconds(actual) != values['owner-mtime']:
         return None
     result = {
         'session': values['session'], 'shell-ready': shell_ready,
@@ -161,10 +170,12 @@ def qualification_matches(state, qual):
         state.shell_ready_stamp is not None and
         state.observation_deadline is not None and
         state.queries_complete_at is not None and state.owner_mtime is not None and
-        abs(qual['shell-ready'] - state.shell_ready_stamp) <= 0.01 and
-        abs(qual['observation-deadline'] - state.observation_deadline) <= 0.01 and
-        abs(qual['queries-complete'] - state.queries_complete_at) <= 0.01 and
-        abs(qual['owner-mtime'] - state.owner_mtime) <= 0.01)
+        canonical_seconds(qual['shell-ready']) == canonical_seconds(state.shell_ready_stamp) and
+        canonical_seconds(qual['observation-deadline']) ==
+        canonical_seconds(state.observation_deadline) and
+        canonical_seconds(qual['queries-complete']) ==
+        canonical_seconds(state.queries_complete_at) and
+        canonical_seconds(qual['owner-mtime']) == canonical_seconds(state.owner_mtime))
 
 
 def validate_evidence(root, state):
@@ -221,9 +232,42 @@ def write_qualification(root, state):
         raise
 
 
+QUERY_SUMMARY = re.compile(r'Finished\. Total time: [0-9]+(?:\.[0-9]+)?s')
+
+
+def parse_query_output(out, name, expected):
+    response = False
+    summaries = 0
+    for raw in (out or '').replace('\r', '').splitlines():
+        if not raw.strip():
+            continue
+        if raw in (f'{name}: {expected}', f'(bootloader) {name}: {expected}'):
+            if response:
+                return None
+            response = True
+            continue
+        if QUERY_SUMMARY.fullmatch(raw):
+            summaries += 1
+            if summaries > 1:
+                return None
+            continue
+        return None
+    return (name, expected) if response else None
+
+
+def has_keyed_query_line(lines):
+    prefixes = tuple(f'{name}:' for name, _ in EXPECTED_QUERIES)
+    for text in lines:
+        rest = text[len('(bootloader) '):] if text.startswith('(bootloader) ') else text
+        if rest.startswith(prefixes):
+            return True
+    return False
+
+
 class QueryRunner:
     def __init__(self):
         self.exe = os.environ.get('PHONEWAVE_FASTBOOT', 'fastboot')
+        self.clock = time.monotonic
         self.index = 0
         self.proc = None
         self.deadline = None
@@ -272,8 +316,15 @@ class QueryRunner:
         self._finish()
         return not self.errors
 
-    def tick(self, now):
+    def tick(self, now=None, observation_deadline=None):
         if self.stopped or self.done:
+            return
+        now = self.clock()
+        if observation_deadline is not None and now > observation_deadline:
+            if self.proc is not None:
+                self._finish()
+            if self.errors:
+                self.done = True
             return
         if self.proc is not None:
             if now >= self.deadline:
@@ -282,39 +333,28 @@ class QueryRunner:
                     self.done = True
                     return
                 if not self.stopped:
-                    self.next = now + QUERY_RETRY
+                    self.next = self.clock() + QUERY_RETRY
                 return
             rc = self.proc.poll()
             if rc is None:
                 return
+            observed = self.clock()
             out = self._finish()
+            completed = self.clock()
             if self.errors or self.stopped:
                 self.done = True
                 return
+            if (observed >= self.deadline or completed >= self.deadline or
+                    (observation_deadline is not None and
+                     (observed > observation_deadline or completed > observation_deadline))):
+                if not self.stopped:
+                    self.next = completed + QUERY_RETRY
+                return
             name, expected = EXPECTED_QUERIES[self.index]
             lines = [line.strip() for line in (out or '').replace('\r', '').splitlines()]
-            known = [n for n, _ in EXPECTED_QUERIES]
-            responses = []
-            other = []
-            for text in lines:
-                if not text or text.startswith('Finished. Total time:'):
-                    continue
-                rest = text
-                if rest.startswith('(bootloader) '):
-                    rest = rest[len('(bootloader) '):]
-                matched = None
-                for candidate in known:
-                    prefix = candidate + ':'
-                    if rest.startswith(prefix):
-                        matched = (candidate, rest[len(prefix):].strip())
-                        break
-                if matched is None:
-                    other.append(text)
-                else:
-                    responses.append(matched)
             if rc == 0:
-                if (not other and len(responses) == 1 and
-                        responses[0] == (name, expected)):
+                matched = parse_query_output(out, name, expected)
+                if matched == (name, expected):
                     if self.index > 0 and not self.identity:
                         self.errors.add('rescue identity missing')
                         self.done = True
@@ -325,19 +365,19 @@ class QueryRunner:
                     self.index += 1
                     if self.index == len(EXPECTED_QUERIES):
                         self.done = True
-                    self.next = now
+                    self.next = self.clock()
                     return
-                if not responses and not other:
-                    self.next = now + QUERY_RETRY
+                if not lines:
+                    self.next = completed + QUERY_RETRY
                     return
                 self.errors.add('invalid rescue query')
                 self.done = True
                 return
-            if responses:
+            if has_keyed_query_line(lines):
                 self.errors.add('invalid rescue query')
                 self.done = True
                 return
-            self.next = now + QUERY_RETRY
+            self.next = completed + QUERY_RETRY
             return
         if self.next is not None and now < self.next:
             return
@@ -345,6 +385,11 @@ class QueryRunner:
         if self.index > 0 and not self.identity:
             self.errors.add('rescue identity missing')
             self.done = True
+            return
+        launch = self.clock()
+        if observation_deadline is not None and launch > observation_deadline:
+            return
+        if self.next is not None and launch < self.next:
             return
         try:
             self.proc = subprocess.Popen(
@@ -355,7 +400,15 @@ class QueryRunner:
             self.errors.add('fastboot unavailable')
             self.done = True
             return
-        self.deadline = now + QUERY_TIMEOUT
+        self.deadline = launch + QUERY_TIMEOUT
+
+
+def dispatch_timestamp_ok(shell_ready_stamp, stamp):
+    shell_ms = round(shell_ready_stamp * 1000)
+    stamp_ms = round(stamp * 1000)
+    earliest = shell_ms + round((OBSERVATION_SECONDS - TIME_TOLERANCE) * 1000)
+    latest = shell_ms + round((OBSERVATION_SECONDS + RETURN_DISPATCH_LIMIT) * 1000)
+    return earliest <= stamp_ms <= latest
 
 
 class Monitor:
@@ -506,11 +559,15 @@ class Monitor:
                     self.return_line_stamp = stamp
                     if self.shell_ready_stamp is None:
                         return self.fail('early return')
-                    earliest = self.shell_ready_stamp + OBSERVATION_SECONDS - TIME_TOLERANCE
-                    latest = self.shell_ready_stamp + OBSERVATION_SECONDS + RETURN_DISPATCH_LIMIT
-                    if stamp < earliest:
-                        return self.fail('early return')
-                    if stamp > latest:
+                    shell_ms = round(self.shell_ready_stamp * 1000)
+                    stamp_ms = round(stamp * 1000)
+                    earliest = shell_ms + round(
+                        (OBSERVATION_SECONDS - TIME_TOLERANCE) * 1000)
+                    latest = shell_ms + round(
+                        (OBSERVATION_SECONDS + RETURN_DISPATCH_LIMIT) * 1000)
+                    if not dispatch_timestamp_ok(self.shell_ready_stamp, stamp):
+                        if stamp_ms < earliest:
+                            return self.fail('early return')
                         return self.fail('late return')
                     if not self.complete():
                         return self.fail('early return')
@@ -723,9 +780,12 @@ def run(root, baseline, replay=False):
                 request_return(now)
                 time.sleep(.04)
                 continue
+            now = time.monotonic()
             within = state.shell_ready is None or now <= state.shell_ready + OBSERVATION_SECONDS
+            obs_deadline = (state.shell_ready + OBSERVATION_SECONDS
+                            if state.shell_ready is not None else None)
             if state.console and state.handoff is not None and not state.queries_ok and within:
-                queries.tick(now)
+                queries.tick(time.monotonic(), obs_deadline)
                 for error in sorted(queries.errors):
                     state.fail(error)
                 if queries.done and not queries.errors:
@@ -792,8 +852,15 @@ def run(root, baseline, replay=False):
                     request_return(now)
                     time.sleep(.04)
                     continue
-            if not returning and now >= limit:
-                sys.exit('no verified console, owner power key required')
+            if not returning:
+                now = time.monotonic()
+                if now >= limit:
+                    if state.shell_ready is not None:
+                        state.fail('global deadline')
+                        request_return(now)
+                        time.sleep(.04)
+                        continue
+                    sys.exit('no verified console, owner power key required')
             time.sleep(.04)
     finally:
         queries.stop()

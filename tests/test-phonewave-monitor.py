@@ -1,6 +1,8 @@
 """Host-only PTY/replay tests for the adapted Phonewave monitor bundle."""
+import contextlib
 import hashlib
 import importlib.util
+import io
 import os
 from pathlib import Path
 import pty
@@ -77,6 +79,10 @@ if mode in ('incomplete', 'no_identity', 'contradictory', 'no_device'):
 if mode == 'prefixed_contradictory' and name == os.environ.get('FAKE_QUERY_TARGET'):
     print(f"{name}: {values.get(name, 'unknown')}")
     print(f"(bootloader) {name}: no")
+    sys.exit(0)
+if mode == 'timing_contradictory' and name == os.environ.get('FAKE_QUERY_TARGET'):
+    print(f"{name}: {values.get(name, 'unknown')}")
+    print(f"Finished. Total time: 0.001s FAILED {name}: no")
     sys.exit(0)
 if mode == 'no_device':
     print('fastboot: error: no devices found')
@@ -462,29 +468,93 @@ with tempfile.TemporaryDirectory() as tmp:
 
     # Prefixed contradictory response must fail for every query name.
     query_names = ('denial-install', 'product', 'partition-size:userdata', 'max-download-size')
-    for target in query_names:
-        saved = {k: os.environ.get(k) for k in (
-            'PHONEWAVE_FASTBOOT', 'FAKE_FASTBOOT_MODE', 'FAKE_QUERY_TARGET')}
-        os.environ.update({'PHONEWAVE_FASTBOOT': str(fake),
-                           'FAKE_FASTBOOT_MODE': 'prefixed_contradictory',
-                           'FAKE_QUERY_TARGET': target})
-        runner = None
-        try:
-            runner = monitor.QueryRunner()
-            for _ in range(100):
-                runner.tick(time.monotonic())
-                if runner.done or runner.errors:
-                    break
-                time.sleep(.01)
-            assert runner.errors and runner.done, (target, runner.errors, runner.values)
-        finally:
-            if runner is not None:
-                runner.stop()
-            for k, v in saved.items():
-                if v is None:
-                    os.environ.pop(k, None)
-                else:
-                    os.environ[k] = v
+    for name, expected in monitor.EXPECTED_QUERIES:
+        good = f'{name}: {expected}\n'
+        assert monitor.parse_query_output(good, name, expected) == (name, expected)
+        assert monitor.parse_query_output(
+            f'(bootloader) {name}: {expected}\n', name, expected) == (name, expected)
+        assert monitor.parse_query_output(
+            good + 'Finished. Total time: 0.002s\n', name, expected) == (name, expected)
+        for bad in (
+                good + 'FAILED (remote: nope)\n',
+                good + f'Finished. Total time: 0.001s FAILED {name}: no\n',
+                good + f'Finished. Total time: 0.001s {name}: no\n',
+                good + f'Finished. Total time: 0.001s (bootloader) {name}: no\n',
+                good + f'{name}: no\n',
+                good + f'(bootloader) {name}: no\n',
+                good + f'other: {expected}\n',
+                good + 'Finished. Total time: 0.001s\nFinished. Total time: 0.002s\n',
+                good + 'Finished. Total time: oops\n'):
+            assert monitor.parse_query_output(bad, name, expected) is None, bad
+    for mode in ('prefixed_contradictory', 'timing_contradictory'):
+        for target in query_names:
+            saved = {k: os.environ.get(k) for k in (
+                'PHONEWAVE_FASTBOOT', 'FAKE_FASTBOOT_MODE', 'FAKE_QUERY_TARGET')}
+            os.environ.update({'PHONEWAVE_FASTBOOT': str(fake),
+                               'FAKE_FASTBOOT_MODE': mode,
+                               'FAKE_QUERY_TARGET': target})
+            runner = None
+            try:
+                runner = monitor.QueryRunner()
+                for _ in range(100):
+                    runner.tick(time.monotonic())
+                    if runner.done or runner.errors:
+                        break
+                    time.sleep(.01)
+                assert runner.errors and runner.done, (mode, target, runner.errors, runner.values)
+            finally:
+                if runner is not None:
+                    runner.stop()
+                for k, v in saved.items():
+                    if v is None:
+                        os.environ.pop(k, None)
+                    else:
+                        os.environ[k] = v
+
+    # Query timing uses the internal monotonic clock, including at completion
+    # and observation deadline boundaries despite stale caller timestamps.
+    saved = {k: os.environ.get(k) for k in ('PHONEWAVE_FASTBOOT', 'FAKE_FASTBOOT_MODE')}
+    os.environ.update({'PHONEWAVE_FASTBOOT': str(fake), 'FAKE_FASTBOOT_MODE': 'good'})
+    clock = [0.0]
+    try:
+        stale = monitor.QueryRunner()
+        stale.clock = lambda: clock[0]
+        stale.tick(0.0)
+        for _ in range(100):
+            if stale.proc.poll() is not None:
+                break
+            time.sleep(.01)
+        clock[0] = 0.8
+        stale.tick(0.749)
+        assert stale.index == 0 and not stale.values, (stale.index, stale.values)
+        assert not stale.errors and not stale.done, stale.errors
+        stale.stop()
+
+        stale_obs = monitor.QueryRunner()
+        stale_obs.clock = lambda: clock[0]
+        clock[0] = 0.0
+        stale_obs.tick(0.0, observation_deadline=0.5)
+        for _ in range(100):
+            if stale_obs.proc.poll() is not None:
+                break
+            time.sleep(.01)
+        clock[0] = 0.6
+        stale_obs.tick(0.0, observation_deadline=0.5)
+        assert stale_obs.index == 0 and not stale_obs.values, stale_obs.values
+        stale_obs.stop()
+
+        late_launch = monitor.QueryRunner()
+        late_launch.clock = lambda: clock[0]
+        clock[0] = 0.8
+        late_launch.tick(0.0, observation_deadline=0.75)
+        assert late_launch.proc is None and late_launch.index == 0
+        late_launch.stop()
+    finally:
+        for k, v in saved.items():
+            if v is None:
+                os.environ.pop(k, None)
+            else:
+                os.environ[k] = v
 
     # Live monotonic observation deadline, shell-response timeout, return
     # dispatch and confirmation timing, and qualification file validation.
@@ -544,6 +614,37 @@ with tempfile.TemporaryDirectory() as tmp:
     (qdir / 'rescue-qualification.txt').write_text('invalid\n')
     assert not monitor.validate_evidence(qdir, qstate)
     assert qstate.errors
+    (qdir / 'rescue-qualification.txt').unlink()
+    qstate.errors.clear()
+    monitor.write_qualification(qdir, qstate)
+    assert monitor.validate_evidence(qdir, qstate)
+    good_qual = (qdir / 'rescue-qualification.txt').read_text()
+
+    def shift_qual_timestamp(text, key, delta):
+        return '\n'.join(
+            f'{key}={float(line.split("=", 1)[1]) + delta:.6f}'
+            if line.startswith(key + '=') else line
+            for line in text.splitlines()) + '\n'
+
+    (qdir / 'rescue-qualification.txt').write_text(
+        shift_qual_timestamp(good_qual, 'queries-complete', 0.009))
+    qstate.errors.clear()
+    assert not monitor.validate_evidence(qdir, qstate), qstate.errors
+    (qdir / 'rescue-qualification.txt').write_text(good_qual.replace(
+        'queries-complete=', 'queries-complete=0.0'))
+    qstate.errors.clear()
+    assert not monitor.validate_evidence(qdir, qstate)
+    (qdir / 'rescue-qualification.txt').write_text(good_qual)
+    os.utime(qdir / 'owner.ok', (base + 1.009, base + 1.009))
+    qstate.errors.clear()
+    assert not monitor.validate_evidence(qdir, qstate), qstate.errors
+    os.utime(qdir / 'owner.ok', (base + 1.0, base + 1.0))
+
+    shell_ms = 1800000000123
+    shell_stamp = shell_ms / 1000
+    for delta_ms, ok in ((2998, False), (2999, True), (3000, True),
+                         (3500, True), (3501, False), (4000, False)):
+        assert monitor.dispatch_timestamp_ok(shell_stamp, (shell_ms + delta_ms) / 1000) is ok
 
     # Replay mutations against the good capture and qualification evidence.
     root = tmp / 'good'
@@ -621,4 +722,100 @@ with tempfile.TemporaryDirectory() as tmp:
                 f'owner-mtime={old_mtime:.6f}' if line.startswith('owner-mtime=') else line
                 for line in q.read_text().splitlines()) + '\n')
         replay(bundle, moved, good_log)
+
+    # Live-loop global deadline: a verified shell gets the monitored return,
+    # while an unverified shell must exit to owner Power recovery.
+    class FakeClock:
+        def __init__(self, wall_base):
+            self.now = 0.1
+            self.wall_base = wall_base
+            self.writer = None
+
+        def monotonic(self):
+            return self.now
+
+        def time(self):
+            return self.wall_base + (self.now - 0.1)
+
+        def sleep(self, _):
+            self.now += 0.2
+            if self.now > 75:
+                raise AssertionError('global deadline test did not terminate')
+            if self.writer is not None:
+                self.writer(self)
+
+    class DummyQueries:
+        def __init__(self):
+            self.errors = set()
+            self.done = False
+            self.values = {}
+
+        def tick(self, *args, **kwargs):
+            pass
+
+        def stop(self):
+            return True
+
+    def global_deadline_case(name, verified):
+        case = tmp / name
+        case.mkdir()
+        os.mkfifo(case / 'acm.cmd')
+        wall_base = 1800000000.0
+        log = case / 'acm.log'
+        log.write_text(
+            '# phase9 single Linux session\n'
+            f'[{stamp_prefix(wall_base)}] Starting kernel ...\n'
+            f'# opened /dev/pts/1 usb=1d6b:0104 {stamp_prefix(wall_base + 0.01)}\n'
+            f"[{stamp_prefix(wall_base + 0.02)}] BERLNA-DIAG: KERNEL-OK "
+            "7.3.7-berlna-stage1 on 'Motorola Edge (2021)'\n")
+        clock = FakeClock(wall_base)
+        ready_written = False
+        sent = []
+        old_time = monitor.time
+        old_send = monitor.send
+        old_queries = monitor.QueryRunner
+        output = io.StringIO()
+
+        def fake_send(path, command):
+            sent.append(command)
+            if command == monitor.PROBE and verified:
+                stamp = stamp_prefix(clock.time())
+                with log.open('a') as handle:
+                    handle.write(f'[{stamp}] >>> {monitor.PROBE}\n')
+                    handle.write(f'[{stamp}] P9BAT Charging\n')
+
+        def writer(clk):
+            nonlocal ready_written
+            if verified and not ready_written and clk.now >= 53.8:
+                with log.open('a') as handle:
+                    handle.write(f'[{stamp_prefix(clk.time())}] '
+                                 'BERLNA-DIAG: SHELL-READY ttyGS0 (USB ACM)\n')
+                ready_written = True
+
+        clock.writer = writer
+        message = ''
+        try:
+            monitor.time = clock
+            monitor.send = fake_send
+            monitor.QueryRunner = DummyQueries
+            with contextlib.redirect_stdout(output):
+                try:
+                    monitor.run(case, 0.0, False)
+                except SystemExit as exc:
+                    message = str(exc)
+                else:
+                    raise AssertionError('global deadline did not exit')
+        finally:
+            monitor.time = old_time
+            monitor.send = old_send
+            monitor.QueryRunner = old_queries
+        if verified:
+            assert sent == [monitor.PROBE, monitor.RETURN], (message, sent, output.getvalue())
+            assert 'global deadline' in output.getvalue(), output.getvalue()
+        else:
+            assert not sent, (message, sent, output.getvalue())
+            assert 'no verified console' in message, (message, output.getvalue())
+
+    global_deadline_case('global-verified', True)
+    global_deadline_case('global-unverified', False)
     print('PASS Phonewave monitor PTY lifecycle, queries, owner handshake, replay and refusals')
