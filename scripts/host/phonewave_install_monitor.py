@@ -85,7 +85,9 @@ class Capture:
                     require(text == self.wb_pending[0])
                     self.wb_pending = self.wb_pending[1:]
                 elif (self.started and self.denials == len(DENIALS) and
-                        self.rtc < len(RTC_PAIR) and text == RTC_PAIR[self.rtc]):
+                        self.rtc < len(RTC_PAIR) and
+                        (self.rtc == 1 or text == RTC_PAIR[0])):
+                    require(text == RTC_PAIR[self.rtc])
                     self.rtc += 1
                 elif self.challenges:
                     groups = [g for g in WB_GROUPS if text == g[0]]

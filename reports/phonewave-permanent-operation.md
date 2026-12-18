@@ -170,9 +170,9 @@ boot` of the RAM-only installer image, and the persistent rewrite of the
 logical 237,371,371,520-byte `userdata` partition performed automatically by
 that boot.
 
-- **Artifact and proposed command** from the repository root (new candidate,
-  pending independent review and fresh approval):
-  `fastboot boot ../denial-berlna-out/phonewave-berlna/permanent-host/UNREVIEWED-dgcirx7i/installer/installer.img`
+- **Artifact and proposed command** from the repository root (final release
+  candidate, pending independent review and fresh approval):
+  `fastboot boot ../denial-berlna-out/phonewave-berlna/release/berlna-standalone/installer.img`
 - **Automatic behavior inside that boot:** verify all six mirrored GPTs,
   userdata UUID and target geometry; open the exclusive userdata descriptor;
   repeat six-LUN binding under the held handle; start the eight-zone thermal
@@ -185,21 +185,27 @@ that boot.
   absent unless the image's compiled gate token is on the command line; it
   permits only the exact userdata range and closes on refusal, stale thermal
   evidence, reset/error, transport loss or deadline.
-- **Host server command:**
-  `python3 -I -B scripts/host/standalone_install.py ../denial-berlna-out/phonewave-berlna/permanent-host --phonewave --bind 172.16.42.2 --port 8080`
-  The host must assign `172.16.42.2/24` only to the installer's new NCM
-  interface, allow only that interface to reach port 8080, and serve nothing
-  else.
-- **Host supervision:** the reviewed
-  `scripts/host/phonewave_install_monitor.py` `supervise()` consumes the
-  exclusive raw ACM tty, preserves the raw private log, checks the exact
-  ordered 35 UFS denials and the same per-zone thermal limits as the kernel
-  (board ceiling 45000, battery <40000, critical 60000 unchanged), and
-  acknowledges each unpredictable LEASE challenge over the serial link before
-  the kernel renews the 3 s thermal lease. No ACK means no renewal. The
-  owner/operator must
-  pre-arm both host processes before transfer; no competing tty/serial/
-  fastboot/network consumer is permitted.
+- **Host command (single manual runner):**
+  `python3 -I -B "$PKG/install-berlna.py" "$PKG"` with
+  `PKG="$PWD/../denial-berlna-out/phonewave-berlna/release/berlna-standalone"`.
+  The full operator guide is [docs/install-berlna.md](../docs/install-berlna.md).
+  Before first use the complete release `SHA256SUMS` must be verified; the
+  runner requires the manifest, checks the image/store pins, preauthorizes
+  host `ip` use, waits for one new installer USB ACM device (identity
+  `1d6b:0104`, exclusive ownership), binds the new NCM interface to the same
+  USB parent, configures only `172.16.42.2/24` on that interface, and starts
+  the stream server fixed to `172.16.42.2:8080`, peer `172.16.42.1`, bound to
+  that interface, with single-shot `/table` then `/stream`. It does not run
+  `adb` or `fastboot` and never writes the phone.
+- **Host supervision:** the runner preserves the raw private ACM log,
+  checks the exact ordered 35 UFS denials and the same per-zone thermal limits
+  as the kernel (board ceiling 45000, battery <40000, critical 60000
+  unchanged), revalidates the same new USB ACM/NCM pair before every ACK,
+  and acknowledges each unpredictable LEASE challenge over the serial link
+  before the kernel renews the 3 s thermal lease. No ACK means no renewal.
+  The ACK path is consequential: each ACK permits the device side to continue
+  writing until the lease expires. Keep the host awake and exclusive; no
+  competing tty/serial/fastboot/network consumer is permitted.
 - **Protected for this operation:** all 76 other partitions, including
   `boot_a`, `boot_b`, `vendor_boot`, `vbmeta*`, `super`, `metadata`, `radio`,
   modem/DSP/Bluetooth firmware, bootloader chain, calibration, persist and
@@ -213,20 +219,27 @@ that boot.
   ≤30.5 °C, XO ≤30.0 °C and cool gate; exclusive host USB; known-good cable;
   owner present with the demonstrated Power-key recovery; no competing USB/
   ACM/serial/fastboot consumer; both package manifests and the stream pins
-  rechecked; one manual bootloader entry after owner confirmation. One
-  attempt only; no retry.
-- **Success evidence:** `P10 INSTALL verified`, `P10 INSTALL COMPLETE
-  readback=verified`, verified readback of every frame, full private host
-  log replay, and clean guest power-off. Admission accounting alone is not
-  durable success.
+  rechecked; one manual bootloader entry after owner confirmation. If Android
+  cannot start after the interrupted attempt, those Android-only preflight
+  items are unavailable: **STOP** and do not substitute unverified values
+  until an independently reviewed replacement preflight exists. One attempt
+  only; no retry.
+- **Success evidence:** ordered binding record, monotonic complete write
+  progress and readback progress to all 56,594 frames / 237,371,371,520 bytes,
+  and the direct `P10 INSTALL COMPLETE readback=verified` trailer after the
+  finish lease; full private host log replay and clean guest power-off. The
+  `P10 INSTALL verified` kernel line is informational only because the
+  witness has already exited when the installer prints it. Admission
+  accounting alone is not durable success.
 - **Failure handling:** stop at any refusal, mismatch, thermal/battery/
   transport error, missing or reordered kernel record, host log gap, stream
   error, timeout or unexpected output. The installer refuses before arming
   when the binding, FUA or thermal gate fails; any later failure closes the
   write window and powers off. Do not retry. Preserve logs; if the phone does
-  not power off, hold Power until it restarts. ABL, fastboot, GPT and
-  `boot_a` remain untouched, so manual bootloader entry and RAM images remain
-  available unless the hardware/loader fails independently.
+  not power off, hold Power until it restarts. **Assumption, conditional on
+  the failure mode:** targeting only `userdata` leaves ABL, fastboot, GPT and
+  `boot_a` untouched, but a failure does not guarantee transport or loader
+  availability. Any recovery write requires separate review and approval.
 
 **Owner approval requested (stage 1 only):** explicit written approval of
 this exact `installer.img` hash, one `fastboot boot`, the automatic persistent
@@ -238,30 +251,38 @@ later stage is included in this approval.
 
 1. **Stage 2 · verify Denial from internal storage (RAM-only temporary boot).**
    After stage 1 success is recorded, request fresh approval for one
-   `fastboot boot .../boot_a/boot_a.img` without flashing it. That permanent
-   image's installed init revalidates the six LUNs/GPT/userdata identity,
-   binds the root, mounts the installed ext4 root, supplies the FIT firmware
-   by read-only bind mount and starts systemd from `userdata`. This is the
-   first test of installed-root handoff; it may replay the ext4 journal and
-   grow the filesystem, which is userdata-only and accepted. Accept stage 2
-   only after Denial starts from internal storage and the session is
-   observable; `boot_a` remains unchanged throughout this stage. Return with
-   `reboot -f` or the physical Power key; verify Android is not required.
+   `fastboot boot ../denial-berlna-out/phonewave-berlna/release/berlna-standalone/boot_a.img`
+   without flashing it. That permanent image's installed init revalidates the
+   six LUNs/GPT/userdata identity, binds the root, mounts the installed ext4
+   root, supplies the FIT firmware by read-only bind mount and starts systemd
+   from `userdata`. This leaves `boot_a` unchanged but is **not read-only**:
+   the installed userspace may replay the ext4 journal or grow the filesystem,
+   modifying installed `userdata`. Accept stage 2 only after Denial starts
+   from internal storage and the session is observable; return with `reboot
+   -f` or the physical Power key. If it fails, stop and do not proceed to
+   stage 3; recovery writes require a separate reviewed approval.
 2. **Stage 3 · replace only `boot_a`.** Only after stage 2 verification,
    request a separate owner approval for one explicit fastboot write of the
-   same `boot_a.img` to partition `boot_a`. Before writing, recheck product
-   `berlna`, unlocked state, `current-slot: a`, `has-slot:boot: yes`,
-   `partition-size:boot_a = 100663296`, artifact hash, and protected
-   bootloader/GPT accessibility. Do not write `boot_b`, `init_boot`,
-   `vendor_boot`, `vbmeta`, `super`, GPT, modem or firmware; never change
-   slots. A failed write leaves the loader and fastboot intact because only
-   `boot_a` is targeted; reflashing that same partition is the recovery.
-   Verification is the successful disconnected cold boot of the permanent
-   image plus the artifact write status; no exact fastboot content readback
-   is claimed.
+   same `boot_a.img` to partition `boot_a`. Before writing, recheck with
+   read-only fastboot commands: one device, product `berlna`, unlocked state
+   `yes`, `current-slot: a`, `has-slot:boot: yes`,
+   `partition-size:boot_a = 100663296`, and the exact artifact SHA-256
+   `f64135050b21bb1eae8311195be1320e79d4554a02b08f2bf6fd328968574882`;
+   manual bootloader entry demonstrates loader/fastboot access. Do not write
+   `boot_b`, `init_boot`, `vendor_boot`, `vbmeta`, `super`, GPT, modem or
+   firmware; never change slots. **Assumption, conditional on the failure
+   mode:** targeting only `boot_a` supports the expectation that the loader
+   and fastboot remain intact, but it does not guarantee transport
+   availability or recovery after every failure. A recovery reflash of
+   `boot_a` is another persistent write requiring separate review and
+   approval. Verification is the successful disconnected cold boot of the
+   permanent image plus the artifact write status; no exact fastboot content
+   readback is claimed.
 3. **Stage 4 · cold boot.** Power off, disconnect USB, and cold start from
    `boot_a`. Accept when Denial reaches its graphical session from internal
-   storage, thermal protection is active and a home marker persists across
-   another disconnected boot. If startup fails, force-reset with Power and
-   use bootloader fastboot to recover `boot_a`; no automatic slot fallback,
-   retry or Android restoration is part of this plan.
+   storage, sustained thermal protection is active (no thermal STOP or
+   unexpected power-off during a short responsive session), and a home marker
+   persists across another disconnected boot. If startup fails, force-reset
+   with Power and use bootloader fastboot for separately reviewed recovery of
+   `boot_a`; no automatic slot fallback, retry or Android restoration is part
+   of this plan.

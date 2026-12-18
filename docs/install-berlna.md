@@ -53,12 +53,18 @@ approval for the exact operation and artifact:
 - Target is the privately identified XT2141-2 RETUS `berlna`, unlocked/orange
   state, healthy slot A, matching verified-boot (`vbmeta`) baseline, and the
   intended installed build. Recheck these read-only in Android as required by
-  the operation record before entering bootloader.
+  the operation record before entering bootloader. **If Android cannot start
+  after the interrupted attempt, those Android-only preflight items are
+  unavailable: STOP.** Do not substitute unverified values until an
+  independently reviewed replacement preflight exists.
 - Phone is cool on a hard ventilated surface, battery is healthy above 60 %
   and below 40 °C, charger is at most 30.5 °C and XO is at most 30.0 °C, with
   a known-good USB data cable.
 - Host USB is exclusive: close other serial/fastboot/network tools and do not
-  unplug, suspend or sleep the host during installation.
+  unplug, suspend or sleep the host during installation. The runner refuses
+  another accessible process holding the same ACM device, requests `TIOCEXCL`,
+  and requires no competing host consumer; only root could override tty
+  exclusivity, so keep the host exclusive.
 - The owner is present with the physically demonstrated Power-key forced
   reset and manual Power + Volume Down bootloader entry.
 - Read the detailed scope in `reports/phonewave-permanent-operation.md`: stage
@@ -83,15 +89,24 @@ python3 -I -B "$PKG/install-berlna.py" "$PKG"
 ```
 
 If you are not root, the script asks for `sudo` authorization once now, before
-the phone boots, so it can configure the isolated host NCM interface later
-without an interactive prompt. Wait until it prints:
+the phone boots, so it can configure the isolated host NCM interface with
+bounded noninteractive commands. Wait until it prints:
 
 ```text
-STREAM SERVER READY ...
 HOST READY - now enter bootloader manually and run in another terminal:
-...
-Waiting for the same new installer USB NCM and ACM device ...
+  fastboot devices
+  fastboot getvar product
+  fastboot getvar current-slot
+Only after one device, product=berlna, current-slot=a and your separate written approval, run:
+  fastboot boot ".../installer.img"
+Waiting for the new installer USB ACM device ...
 ```
+
+The runner opens the ACM device and starts continuous thermal lease
+acknowledgement as soon as the installer appears; it configures `172.16.42.2/24`
+on the new NCM interface, starts the fixed-endpoint single-shot stream server
+bound to that interface, and reports readiness automatically. It does not wait
+for network setup before acknowledging the first thermal lease.
 
 Terminal A is the **supervision authority**: every ACK it sends renews the
 device's 3-second thermal lease and permits the device-side write window to
@@ -188,13 +203,14 @@ PKG="$PWD/../denial-berlna-out/phonewave-berlna/release/berlna-standalone"
 fastboot devices
 fastboot getvar product
 fastboot getvar current-slot
+fastboot getvar unlocked
 fastboot getvar has-slot:boot
 fastboot getvar partition-size:boot_a
 sha256sum "$PKG/boot_a.img"
 ```
 
 Before going further, confirm: exactly one device, product `berlna`, current
-slot `a`, `has-slot:boot` is `yes`, `partition-size:boot_a` is `100663296`
+slot `a`, `unlocked` is `yes`, `has-slot:boot` is `yes`, `partition-size:boot_a` is `100663296`
 bytes (`0x6000000`), and `boot_a.img` SHA-256 is
 `f64135050b21bb1eae8311195be1320e79d4554a02b08f2bf6fd328968574882`.
 Stop if any value differs.
@@ -226,7 +242,10 @@ fastboot reboot
 
 For the cold-start verification, disconnect USB, power the phone off, and
 start it normally. The Denial Mobile home screen should appear from internal
-storage; a new home marker should persist across another disconnected boot.
+storage; leave it running briefly and confirm the responsive session does not
+show a thermal STOP or unexpectedly power off. Then create a new home marker,
+power off, disconnect, and cold start again to confirm the marker persists
+across another disconnected boot.
 
 ## Emergency recovery
 

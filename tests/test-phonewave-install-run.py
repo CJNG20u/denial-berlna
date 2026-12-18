@@ -1,6 +1,8 @@
-"""Host-only helper and production-order tests for the manual installer runner."""
+"""Host-only parser, transport and timeout tests for the manual installer runner."""
 from pathlib import Path
+import subprocess
 import sys
+from unittest.mock import patch
 
 repo = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(repo / 'scripts/host'))
@@ -14,6 +16,14 @@ class FakeReporter:
 
     def __call__(self, message):
         self.messages.append(message)
+
+
+def must_reject(call):
+    try:
+        call()
+    except (ValueError, RuntimeError):
+        return
+    raise AssertionError('unsafe state accepted')
 
 
 def boot_lines():
@@ -40,30 +50,41 @@ def valid_values():
     return [37855, 31625, 40022, 40978, 37000, 31000, 39900, 39500]
 
 
-def full_capture(missing=None, binding=True, write=True, readback=True,
+def full_capture(missing=None, binding='valid', write=True, readback=True,
                  finish_early=False, bad_progress=False):
-    lines, seq = boot_lines()
-    state = run.ReportingCapture(FakeReporter())
-    lines = list(lines)
-    if binding:
+    boot, seq = boot_lines()
+    lines = list(boot)
+    # Production order: installer-init waits for guard readiness, so sample
+    # leases precede binding/progress; the direct completion trailer follows
+    # the finish lease after the witness exits.
+    lines.append(lease(b'0000000000000001', b'sample', valid_values()))
+    lines.append(lease(b'0000000000000002', b'sample', valid_values()))
+    if binding == 'valid':
         lines.append(kline(seq, b'6 LUNs 77 partitions installer-binding '
                                 b'dual-GPT match userdata_offset=15989735424\\x0a' +
                                 run.BINDING_TEXT))
         seq += 1
+    elif binding == 'prefix':
+        lines.append(kline(seq, b'JUNK' + run.BINDING_TEXT))
+        seq += 1
+    elif binding == 'suffix':
+        lines.append(kline(seq, run.BINDING_TEXT + b' JUNK'))
+        seq += 1
     if write and not finish_early:
         if bad_progress:
-            lines.append(kline(seq, b'P10 INSTALL progress bytes=12345 frames=1'))
+            lines.append(kline(seq, b'JUNK P10 INSTALL progress bytes=4194304 frames=1'))
             seq += 1
         else:
             lines.append(kline(seq, b'P10 INSTALL progress bytes=4194304 frames=1'))
             seq += 1
+            lines.append(kline(seq, b'P10 INSTALL progress bytes=268435456 requests=256'))
+            seq += 1
             lines.append(kline(seq, b'P10 INSTALL progress bytes=%d frames=%d' %
                                     (run.SIZE, run.FRAMES)))
             seq += 1
-    lines.append(lease(b'0000000000000001', b'sample', valid_values()))
-    lines.append(lease(b'0000000000000002', b'sample', valid_values()))
+    lines.append(lease(b'0000000000000003', b'sample', valid_values()))
     if finish_early:
-        lines.append(lease(b'0000000000000003', b'finish', valid_values()))
+        lines.append(lease(b'0000000000000004', b'finish', valid_values()))
     else:
         if readback:
             lines.append(kline(seq, b'P10 INSTALL readback bytes=4194304 frames=1'))
@@ -71,28 +92,26 @@ def full_capture(missing=None, binding=True, write=True, readback=True,
             lines.append(kline(seq, b'P10 INSTALL readback bytes=%d frames=%d' %
                                     (run.SIZE, run.FRAMES)))
             seq += 1
-        lines.append(lease(b'0000000000000003', b'finish', valid_values()))
+        lines.append(lease(b'0000000000000004', b'finish', valid_values()))
     if missing != 'trailer':
         lines.append(run.COMPLETE_TEXT + b'\r\n')
-    return state, lines
+    return run.ReportingCapture(FakeReporter()), lines
 
 
-sample = [37855, 31625, 40022, 40978, 37000, 31000, 39900, 39500]
+def feed(state, lines):
+    for line in lines:
+        state.accept(line)
+
+
+sample = valid_values()
 summary = run.thermal_summary(sample)
-assert 'xo=36.97C' in summary
-assert 'quiet=30.88C' in summary
-assert 'sdm-skin=39.08C' in summary
-assert 'chg-skin=40.02C' in summary
-assert 'battery=31.0C' in summary
-assert 'GPU=39.9/39.5C' in summary
+assert 'xo=36.97C' in summary and 'quiet=30.88C' in summary
+assert 'sdm-skin=39.08C' in summary and 'chg-skin=40.02C' in summary
+assert 'battery=31.0C' in summary and 'GPU=39.9/39.5C' in summary
 assert 'board<=43.95C' in summary and 'battery<40C' in summary and 'GPU<55C' in summary
 
-# Production witness order: binding, write progress, leases, readback progress,
-# finish lease, then the direct completion trailer from init after the witness
-# exits. The informational kernel "verified" line is not required.
 state, lines = full_capture()
-for line in lines:
-    state.accept(line)
+feed(state, lines)
 text = '\n'.join(state.reporter.messages)
 assert state.done and state.seen_binding and state.seen_complete
 assert state.seen_verified is False
@@ -102,53 +121,32 @@ assert run.completion_error(state) is None
 assert 'WRITE:' in text and 'READBACK:' in text
 assert 'KERNEL: P10 INSTALL COMPLETE readback=verified' in text
 
-
-def rejected(call):
-    try:
-        call()
-    except ValueError:
-        return
-    raise AssertionError('unsafe runner state accepted')
-
-
-def feed(state, lines):
-    for line in lines:
-        state.accept(line)
-
-
-# Missing binding must reject write progress before any ACK/lease.
-state, lines = full_capture(binding=False)
-rejected(lambda: feed(state, lines))
-# Incomplete or malformed write/readback progress must never verify.
-for kwargs in (dict(write=False), dict(readback=False), dict(bad_progress=True)):
+# Malformed/missing evidence cases must never verify.
+for kwargs in (dict(binding='prefix'), dict(binding='suffix'),
+               dict(write=False), dict(readback=False), dict(bad_progress=True),
+               dict(finish_early=True)):
     state, lines = full_capture(**kwargs)
-    rejected(lambda: feed(state, lines))
+    must_reject(lambda: feed(state, lines))
 state, lines = full_capture(missing='trailer')
 feed(state, lines)
 assert run.completion_error(state) is not None
-state, lines = full_capture(finish_early=True)
-rejected(lambda: feed(state, lines))
 
-# Thermal conversion, progress formatting and non-monotonic rejection.
-reporter = FakeReporter()
-state = run.ReportingCapture(reporter)
+# Exact progress grammar, coarse kernel records and non-monotonic rejection.
+state = run.ReportingCapture(FakeReporter())
 state.seen_binding = True
 state._observe(kline(0, b'P10 INSTALL progress bytes=4194304 frames=1'))
-rejected(lambda: state._observe(
-    kline(1, b'P10 INSTALL progress bytes=2097152 frames=1')))
-print('PASS installer runner production order, thermal, progress and verification refusal')
+for bad in (b'P10 INSTALL progress bytes=4194304 frames=1 JUNK',
+            b'P10 INSTALL progress bytes=1 frames=x',
+            b'P10 INSTALL progress bytes=4194304 requests=1 extra'):
+    must_reject(lambda bad=bad: state._observe(kline(1, bad)))
+state._observe(kline(1, b'P10 INSTALL progress bytes=268435456 requests=256'))
+must_reject(lambda: state._observe(
+    kline(2, b'P10 INSTALL progress bytes=2097152 frames=1')))
 
 # USB parent binding and ambiguity refusal (simulated sysfs lookups only).
 usb_parent = Path('/usb/1')
 def lookup_for(mapping):
     return lambda path: mapping.get(str(path), (None, None))
-
-def must_reject(call):
-    try:
-        call()
-    except (ValueError, RuntimeError):
-        return
-    raise AssertionError('unsafe USB discovery accepted')
 
 must_reject(lambda: run.check_baselines(
     {'ttyACM0'}, set(), lookup_for({
@@ -164,18 +162,159 @@ must_reject(lambda: run.ncm_candidates(
     {'lo'}, {'lo', 'eth9'}, lookup_for({
         '/sys/class/net/eth9/device': (Path('/usb/2'), ('1234', '5678'))}),
     lambda _name: 'cdc_ncm'))
-# A renamed interface resolves by USB parent, not by a hard-coded name.
+must_reject(lambda: run.ncm_candidates(
+    {'lo'}, {'lo', 'eth9'}, lookup_for({
+        '/sys/class/net/eth9/device': (Path('/usb/2'), (None, None))}),
+    lambda _name: 'unknown'))
+must_reject(lambda: run.ncm_candidates(
+    {'lo'}, {'lo', 'usb0'}, lookup_for({
+        '/sys/class/net/usb0/device': (usb_parent, ('1d6b', '0104'))}),
+    lambda _name: 'cdc_ether'))
 assert run.ncm_candidates(
     {'lo'}, {'lo', 'enp196s0f3u2i2'}, lookup_for({
         '/sys/class/net/enp196s0f3u2i2/device': (usb_parent, ('1d6b', '0104'))}),
     lambda _name: 'cdc_ncm') == [('enp196s0f3u2i2', usb_parent)]
-must_reject(lambda: run.acm_candidates(
-    set(), ['/dev/ttyACM0', '/dev/ttyACM1'], lookup_for({
-        '/sys/class/tty/ttyACM0/device': (usb_parent, ('1d6b', '0104')),
-        '/sys/class/tty/ttyACM1/device': (usb_parent, ('1d6b', '0104'))})))
-must_reject(lambda: run.ncm_candidates(
-    set(), {'usb0', 'usb1'}, lookup_for({
-        '/sys/class/net/usb0/device': (usb_parent, ('1d6b', '0104')),
-        '/sys/class/net/usb1/device': (usb_parent, ('1d6b', '0104'))}),
-    lambda _name: 'cdc_ncm'))
-print('PASS USB parent binding, stale/unrelated device refusal, ambiguity and rename handling')
+
+# Lifecycle selection revalidation rejects late ambiguity, missing interfaces,
+# changed parent and wrong driver.
+acm_map = {
+    '/sys/class/tty/ttyACM0/device': (usb_parent, ('1d6b', '0104')),
+}
+net_map = {
+    '/sys/class/net/usb0/device': (usb_parent, ('1d6b', '0104')),
+}
+assert run.validate_selected_candidates(
+    '/dev/ttyACM0', usb_parent, 'usb0', usb_parent, set(), {'lo'},
+    ['/dev/ttyACM0'], {'lo', 'usb0'}, lookup_for({**acm_map, **net_map}),
+    lambda _n: 'cdc_ncm') is None
+late_acm = dict(acm_map)
+late_acm['/sys/class/tty/ttyACM1/device'] = (usb_parent, ('1d6b', '0104'))
+must_reject(lambda: run.validate_selected_candidates(
+    '/dev/ttyACM0', usb_parent, 'usb0', usb_parent, set(), {'lo'},
+    ['/dev/ttyACM0', '/dev/ttyACM1'], {'lo', 'usb0'},
+    lookup_for({**late_acm, **net_map}), lambda _n: 'cdc_ncm'))
+late_net = dict(net_map)
+late_net['/sys/class/net/usb1/device'] = (usb_parent, ('1d6b', '0104'))
+must_reject(lambda: run.validate_selected_candidates(
+    '/dev/ttyACM0', usb_parent, 'usb0', usb_parent, set(), {'lo'},
+    ['/dev/ttyACM0'], {'lo', 'usb0', 'usb1'},
+    lookup_for({**acm_map, **late_net}), lambda _n: 'cdc_ncm'))
+must_reject(lambda: run.validate_selected_candidates(
+    '/dev/ttyACM0', usb_parent, 'usb0', Path('/usb/2'), set(), {'lo'},
+    ['/dev/ttyACM0'], {'lo', 'usb0'}, lookup_for({**acm_map, **net_map}),
+    lambda _n: 'cdc_ncm'))
+must_reject(lambda: run.validate_selected_candidates(
+    '/dev/ttyACM0', usb_parent, 'usb0', usb_parent, set(), {'lo'},
+    [], {'lo', 'usb0'}, lookup_for({**acm_map, **net_map}),
+    lambda _n: 'cdc_ncm'))
+
+# Delayed ACM enumeration still returns without requiring the witness to wait
+# for network work; timeout and permission paths fail clearly.
+calls = {'n': 0}
+def delayed_devices():
+    calls['n'] += 1
+    return [] if calls['n'] < 3 else ['/dev/ttyACM0']
+fd, device, parent = run.wait_for_acm(
+    set(), FakeReporter(), 1,
+    lookup=lookup_for(acm_map), devices_fn=delayed_devices,
+    opener=lambda _d, _p: 99)
+assert (fd, device, parent) == (99, '/dev/ttyACM0', usb_parent) and calls['n'] == 3
+must_reject(lambda: run.wait_for_acm(
+    set(), FakeReporter(), 1, lookup=lookup_for(acm_map),
+    devices_fn=lambda: [], opener=lambda _d, _p: 99))
+
+# Host network command timeouts and expired sudo authorization are bounded.
+net = run.HostNetwork(FakeReporter())
+net.failed = 'STOP: sudo authorization expired during wait'
+must_reject(lambda: net.run([net.ip, '-4', 'addr', 'show']))
+net2 = run.HostNetwork(FakeReporter())
+with patch.object(run.subprocess, 'run',
+                  side_effect=subprocess.TimeoutExpired('ip', 2.0)):
+    must_reject(lambda: net2.run([net2.ip, '-4', 'addr', 'show']))
+assert 'timed out' in net2.failed
+net3 = run.HostNetwork(FakeReporter())
+with patch.object(run.subprocess, 'run',
+                  return_value=subprocess.CompletedProcess('sudo', 1)):
+    net3.sudo = 'sudo'
+    net3._keepalive()
+assert 'expired' in net3.failed
+print('PASS runner production order, exact grammar, USB lifecycle, delayed '
+      'enumeration and bounded network failure checks')
+
+# Local-only HTTP server confinement and failure propagation tests.
+import contextlib
+import http.client
+import io
+import socket
+import threading
+import time
+import standalone_install as si
+
+class FakeStore:
+    path = Path('fake-userdata.ext4')
+    table = b'x' * 45
+    wire_bytes = 1
+    def __init__(self):
+        self.frame_calls = 0
+    def frames(self):
+        self.frame_calls += 1
+        yield b'h' * 45, b'd' * 4096
+    def close(self):
+        pass
+
+
+def free_port():
+    s = socket.socket()
+    s.bind(('127.0.0.1', 0))
+    port = s.getsockname()[1]
+    s.close()
+    return port
+
+with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+    status = {}
+    errors = []
+    ready = threading.Event()
+    store = FakeStore()
+    port = free_port()
+    threading.Thread(target=si.server, args=(Path('.'), '127.0.0.1', port, False),
+                     kwargs=dict(ready=ready, store=store, allowed_client='127.0.0.1',
+                                 single_shot=True, error=errors.append,
+                                 status=status), daemon=True).start()
+    assert ready.wait(3)
+    def request(method, path):
+        c = http.client.HTTPConnection('127.0.0.1', port, timeout=3)
+        try:
+            c.request(method, path)
+            r = c.getresponse()
+            body = r.read()
+            return r.status, body
+        finally:
+            c.close()
+    code, _ = request('GET', '/stream')
+    assert code == 409 and errors and 'before table' in str(errors[-1])
+    assert request('GET', '/table')[0] == 200 and status.get('table_complete')
+    assert request('GET', '/table')[0] == 409
+    assert request('GET', '/stream')[0] == 200 and status.get('stream_complete')
+    assert request('GET', '/stream')[0] == 409
+    before = len(errors)
+    assert request('GET', '/unexpected')[0] == 404 and len(errors) == before + 1
+    before = len(errors)
+    assert request('POST', '/table')[0] == 501 and len(errors) == before + 1
+
+with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+    wrong_errors = []
+    ready = threading.Event()
+    port2 = free_port()
+    threading.Thread(target=si.server, args=(Path('.'), '127.0.0.1', port2, False),
+                     kwargs=dict(ready=ready, store=FakeStore(),
+                                 allowed_client='192.0.2.1', single_shot=True,
+                                 error=wrong_errors.append), daemon=True).start()
+    assert ready.wait(3)
+    c = http.client.HTTPConnection('127.0.0.1', port2, timeout=3)
+    try:
+        c.request('GET', '/table')
+        assert c.getresponse().status == 403
+    finally:
+        c.close()
+    assert wrong_errors and 'unexpected stream client' in str(wrong_errors[0])
+print('PASS server fixed-peer, table-before-stream, single-shot and HTTP failure propagation')

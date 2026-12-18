@@ -2,12 +2,12 @@
 """Manual host-side installer supervisor for Motorola Edge (2021) berlna.
 
 This script is host-only. It validates the release manifest and pinned store,
-starts the authenticated Phonewave stream server on the fixed isolated
-endpoint, configures the phone's new USB NCM interface, opens the raw USB ACM
-port, acknowledges thermal leases, prints write/readback progress and thermal
-telemetry, verifies the complete ordered evidence, and preserves private
-logs. It never invokes adb/fastboot, writes the phone, retries, or changes
-the device-side write window.
+preauthorizes host network configuration, opens the raw USB ACM port, starts
+supervision immediately, configures the new USB NCM interface and starts the
+authenticated stream server on that interface, reports progress/thermal
+telemetry, requires complete ordered installation evidence, and preserves
+private logs. It never invokes adb/fastboot, writes the phone, retries, or
+changes the device-side write window.
 """
 from __future__ import annotations
 
@@ -34,6 +34,8 @@ from standalone_stream import CHUNK, SIZE
 BIND = '172.16.42.2'
 PORT = 8080
 DEVICE_PEER = '172.16.42.1'
+COMMAND_TIMEOUT = 2.0
+NCM_WAIT_SECONDS = 30
 
 INSTALLER_SHA256 = 'f453cb2cdcc6ad769773c424d38474c556659bb56840b5774936c97a9f806128'
 BOOT_A_SHA256 = 'f64135050b21bb1eae8311195be1320e79d4554a02b08f2bf6fd328968574882'
@@ -45,6 +47,12 @@ FRAMES = (SIZE + CHUNK - 1) // CHUNK
 USB_IDS = ('1d6b', '0104')
 USB_NET_DRIVERS = {'cdc_ncm', 'cdc_ether', 'rndis_host', 'usbnet'}
 BINDING_TEXT = b'P10 BINDING six LUNs GPT and userdata handle verified under lock'
+BINDING_RECORD = re.compile(
+    rb'(?:6 LUNs 77 partitions installer-binding dual-GPT match '
+    rb'userdata_offset=[0-9]+\\x0a)?' + re.escape(BINDING_TEXT))
+PROGRESS_FRAMES = re.compile(rb'P10 INSTALL progress bytes=([0-9]+) frames=([0-9]+)')
+PROGRESS_REQUESTS = re.compile(rb'P10 INSTALL progress bytes=([0-9]+) requests=([0-9]+)')
+READBACK_FRAMES = re.compile(rb'P10 INSTALL readback bytes=([0-9]+) frames=([0-9]+)')
 COMPLETE_TEXT = b'P10 INSTALL COMPLETE readback=verified'
 
 
@@ -66,7 +74,6 @@ def sha256_file(path: Path) -> str:
 
 
 def verify_manifest(package: Path):
-    """Recheck the release manifest for all non-userdata files and expected pins."""
     manifest = package / 'SHA256SUMS'
     info = manifest.lstat() if manifest.exists() else None
     check(info is not None and manifest.is_file() and not manifest.is_symlink(),
@@ -121,15 +128,18 @@ class Reporter:
     def __init__(self, run_dir: Path):
         self.path = run_dir / 'run.log'
         self.file = self.path.open('a', encoding='utf-8', buffering=1)
+        self.lock = threading.Lock()
 
     def __call__(self, message: str):
         line = f"{time.strftime('%H:%M:%S', time.gmtime())} {message}"
-        print(line, flush=True)
-        self.file.write(line + '\n')
-        self.file.flush()
+        with self.lock:
+            print(line, flush=True)
+            self.file.write(line + '\n')
+            self.file.flush()
 
     def close(self):
-        self.file.close()
+        with self.lock:
+            self.file.close()
 
 
 class ReportingCapture(monitor.Capture):
@@ -147,6 +157,8 @@ class ReportingCapture(monitor.Capture):
         self.readback_started = False
         self.write_frames = 0
         self.write_bytes = 0
+        self.kernel_write_bytes = 0
+        self.kernel_requests = 0
         self.readback_frames = 0
         self.readback_bytes = 0
 
@@ -184,16 +196,15 @@ class ReportingCapture(monitor.Capture):
             match = re.match(rb'K \d+,\d+,\d+,[^;]+;(.*)', text)
             payload = match.group(1) if match else b''
             if b'P10 BINDING' in payload:
-                check(payload.endswith(BINDING_TEXT),
-                      f'unexpected binding record: {payload!r}')
+                check(BINDING_RECORD.fullmatch(payload) is not None,
+                      f'malformed binding record: {payload!r}')
                 check(not self.seen_binding, 'duplicate binding record')
                 self.seen_binding = True
                 self.reporter('KERNEL: binding verified under lock')
             elif b'BERLNA-DIAG: INSTALL INIT' in payload:
                 self.reporter('KERNEL: installer init started')
-            elif b'P10 INSTALL progress bytes=' in payload:
-                match = re.search(
-                    rb'P10 INSTALL progress bytes=(\d+)\s+frames=(\d+)', payload)
+            elif b'P10 INSTALL progress' in payload:
+                match = PROGRESS_FRAMES.fullmatch(payload)
                 if match:
                     nbytes, frames = int(match.group(1)), int(match.group(2))
                     check(self.seen_binding,
@@ -208,25 +219,38 @@ class ReportingCapture(monitor.Capture):
                           'non-monotonic write progress')
                     self.write_frames, self.write_bytes = frames, nbytes
                     self._progress('WRITE', nbytes, frames, now)
-            elif b'P10 INSTALL readback bytes=' in payload:
-                match = re.search(
-                    rb'P10 INSTALL readback bytes=(\d+)\s+frames=(\d+)', payload)
-                if match:
-                    nbytes, frames = int(match.group(1)), int(match.group(2))
-                    check(self.seen_binding,
-                          'readback progress before binding record')
-                    check(self.write_frames == FRAMES and self.write_bytes == SIZE,
-                          'readback progress before write completed')
-                    self.readback_started = True
-                    check(1 <= frames <= FRAMES,
-                          f'invalid readback frame count: {frames}')
-                    check(nbytes == expected_bytes(frames),
-                          f'invalid readback byte count for frame {frames}: {nbytes}')
-                    check(frames >= self.readback_frames and
-                          nbytes >= self.readback_bytes,
-                          'non-monotonic readback progress')
-                    self.readback_frames, self.readback_bytes = frames, nbytes
-                    self._progress('READBACK', nbytes, frames, now)
+                else:
+                    coarse = PROGRESS_REQUESTS.fullmatch(payload)
+                    check(coarse is not None,
+                          f'malformed installer progress record: {payload!r}')
+                    nbytes, requests = int(coarse.group(1)), int(coarse.group(2))
+                    check(self.seen_binding and not self.readback_started and
+                          nbytes % 4096 == 0 and 0 < nbytes <= SIZE and requests > 0,
+                          f'invalid coarse kernel progress record: {payload!r}')
+                    check(nbytes >= self.kernel_write_bytes and
+                          requests >= self.kernel_requests,
+                          'non-monotonic coarse kernel progress')
+                    self.kernel_write_bytes = nbytes
+                    self.kernel_requests = requests
+            elif b'P10 INSTALL readback' in payload:
+                match = READBACK_FRAMES.fullmatch(payload)
+                check(match is not None,
+                      f'malformed installer readback record: {payload!r}')
+                nbytes, frames = int(match.group(1)), int(match.group(2))
+                check(self.seen_binding,
+                      'readback progress before binding record')
+                check(self.write_frames == FRAMES and self.write_bytes == SIZE,
+                      'readback progress before write completed')
+                self.readback_started = True
+                check(1 <= frames <= FRAMES,
+                      f'invalid readback frame count: {frames}')
+                check(nbytes == expected_bytes(frames),
+                      f'invalid readback byte count for frame {frames}: {nbytes}')
+                check(frames >= self.readback_frames and
+                      nbytes >= self.readback_bytes,
+                      'non-monotonic readback progress')
+                self.readback_frames, self.readback_bytes = frames, nbytes
+                self._progress('READBACK', nbytes, frames, now)
             elif b'P10 INSTALL verified' in payload:
                 self.seen_verified = True
                 self.reporter('KERNEL: P10 INSTALL verified (informational)')
@@ -276,12 +300,47 @@ def usb_parent(path: Path):
     return None, None
 
 
+def other_fd_holders(device: str):
+    target = os.path.realpath(device)
+    me = os.getpid()
+    holders = []
+    for fd_dir in Path('/proc').glob('[0-9]*/fd'):
+        try:
+            pid = int(fd_dir.parent.name)
+        except ValueError:
+            continue
+        if pid == me:
+            continue
+        try:
+            names = list(fd_dir.iterdir())
+        except OSError:
+            continue
+        for name in names:
+            try:
+                link = os.readlink(name)
+                if os.path.realpath(link) == target:
+                    holders.append(pid)
+                    break
+            except OSError:
+                continue
+    return sorted(set(holders))
+
+
 def open_port(device: str, expected_parent: Path) -> int:
+    parent, ids = usb_parent(Path('/sys/class/tty') / Path(device).name / 'device')
+    check(ids == USB_IDS and parent == expected_parent,
+          f'{device} USB identity changed before open')
+    holders = other_fd_holders(device)
+    check(not holders,
+          f'exclusive ACM ownership unavailable: already open by pid(s) {holders}')
+    before = os.stat(device)
     fd = os.open(device, os.O_RDWR | os.O_NOCTTY | os.O_NONBLOCK)
     try:
-        parent, ids = usb_parent(Path('/sys/class/tty') / Path(device).name / 'device')
-        check(ids == USB_IDS and parent == expected_parent,
-              f'{device} USB identity changed before open')
+        after = os.stat(device)
+        fst = os.fstat(fd)
+        check(after.st_rdev == before.st_rdev == fst.st_rdev and
+              after.st_ino == before.st_ino,
+              f'{device} node changed during open')
         fcntl.ioctl(fd, termios.TIOCEXCL, 0)
         attrs = termios.tcgetattr(fd)
         attrs[0] = 0
@@ -308,10 +367,10 @@ def acm_candidates(baseline, devices=None, lookup=usb_parent):
             continue
         parent, ids = lookup(Path('/sys/class/tty') / name / 'device')
         check(ids == USB_IDS,
-              f'unexpected new ACM device {device}: usb={ids or "unknown"}')
+              f'STOP: unexpected new ACM device {device}: usb={ids or "unknown"}')
         found.append((device, parent))
     check(len(found) <= 1,
-          'multiple new installer ACM devices found: '
+          'STOP: multiple new installer ACM devices found: '
           + ', '.join(device for device, _ in found))
     return found
 
@@ -320,11 +379,11 @@ def check_baselines(baseline_acm, baseline_net, lookup=usb_parent):
     for name in sorted(baseline_acm):
         _, ids = lookup(Path('/sys/class/tty') / name / 'device')
         check(ids != USB_IDS,
-              f'pre-existing installer ACM device {name}; disconnect/replug and stop')
+              f'STOP: pre-existing installer ACM device {name}; do not retry this attempt')
     for name in sorted(baseline_net):
         _, ids = lookup(Path('/sys/class/net') / name / 'device')
         check(ids != USB_IDS,
-              f'pre-existing installer NCM interface {name}; disconnect/replug and stop')
+              f'STOP: pre-existing installer NCM interface {name}; do not retry this attempt')
 
 
 def ncm_candidates(baseline, current=None, lookup=usb_parent, driver_lookup=None):
@@ -342,67 +401,110 @@ def ncm_candidates(baseline, current=None, lookup=usb_parent, driver_lookup=None
             except OSError:
                 driver = ''
         if ids == USB_IDS:
+            check(driver == 'cdc_ncm',
+                  f'STOP: unexpected USB network function {name}: driver={driver or "unknown"}')
             found.append((name, parent))
-        elif driver in USB_NET_DRIVERS:
+        else:
             raise RuntimeError(
-                f'unexpected new USB network interface {name}: '
-                f'usb={ids or "unknown"} driver={driver}; unplug it and stop')
+                f'STOP: unexpected new network interface {name}: '
+                f'usb={ids or "unknown"} driver={driver or "unknown"}')
     check(len(found) <= 1,
-          'multiple new installer NCM interfaces found: '
+          'STOP: multiple new installer NCM interfaces found: '
           + ', '.join(name for name, _ in found))
     return found
 
 
+def validate_selected_candidates(acm, acm_parent, iface, ncm_parent,
+                                 baseline_acm, baseline_net,
+                                 acm_devices=None, ncm_current=None,
+                                 lookup=usb_parent, driver_lookup=None):
+    acms = acm_candidates(baseline_acm, acm_devices, lookup)
+    check(acms == [(acm, acm_parent)],
+          f'STOP: installer ACM candidate set changed: {acms!r}')
+    ncms = ncm_candidates(baseline_net, ncm_current, lookup, driver_lookup)
+    check(ncms == [(iface, ncm_parent)],
+          f'STOP: installer NCM candidate set changed: {ncms!r}')
+    check(acm_parent == ncm_parent,
+          'STOP: installer ACM and NCM do not share the same new USB device')
+
+
 class HostNetwork:
-    """Preauthorized host-only ip commands for the isolated NCM interface."""
+    """Preauthorized, bounded host-only ip commands for the isolated NCM interface."""
 
     def __init__(self, reporter: Reporter):
         self.reporter = reporter
         self.ip = shutil.which('ip')
-        check(self.ip is not None, 'host tool `ip` (iproute2) is not installed')
+        check(self.ip is not None, 'STOP: host tool `ip` (iproute2) is not installed')
         self.prefix = []
         self.sudo = None
         self.stop_event = threading.Event()
+        self.failed = None
 
     def prepare(self):
         if os.geteuid() != 0:
             self.sudo = shutil.which('sudo')
             check(self.sudo is not None,
-                  'root or sudo is required to configure the host NCM interface')
+                  'STOP: root or sudo is required to configure the host NCM interface')
             self.reporter('Requesting sudo authorization now, before phone boot, '
                           'for host-only NCM address configuration ...')
-            result = subprocess.run([self.sudo, '-v'])
+            try:
+                result = subprocess.run([self.sudo, '-v'])
+            except OSError as exc:
+                raise RuntimeError(f'STOP: cannot run sudo: {exc}') from exc
             check(result.returncode == 0,
-                  'sudo authorization failed; run this script as root or with working sudo')
+                  'STOP: sudo authorization failed; run as root or with working sudo')
             self.prefix = [self.sudo, '-n']
-            check(self.run([self.ip, '-4', 'addr', 'show', 'dev', 'lo']).returncode == 0,
-                  'sudo -n ip preflight failed before phone boot')
+            pre = self.run([self.ip, '-4', 'addr', 'show', 'dev', 'lo'], timeout=10)
+            check(pre.returncode == 0,
+                  'STOP: sudo -n ip preflight failed before phone boot')
             threading.Thread(target=self._keepalive, daemon=True).start()
-        check(self.run([self.ip, '-4', 'addr', 'show', 'dev', 'lo']).returncode == 0,
-              'host `ip` preflight failed')
-        addresses = self.run([self.ip, '-4', '-o', 'addr', 'show'])
+        pre = self.run([self.ip, '-4', 'addr', 'show', 'dev', 'lo'], timeout=10)
+        check(pre.returncode == 0, 'STOP: host `ip` preflight failed')
+        addresses = self.run([self.ip, '-4', '-o', 'addr', 'show'], timeout=10)
         check(addresses.returncode == 0,
-              f'cannot inspect host IPv4 addresses: {addresses.stderr.strip()}')
+              f'STOP: cannot inspect host IPv4 addresses: {addresses.stderr.strip()}')
         check(f' {BIND}/' not in addresses.stdout,
-              f'{BIND} is already assigned on the host; remove the conflicting '
-              'address and use a fresh attempt')
+              f'STOP: {BIND} is already assigned on the host; do not retry this attempt')
 
     def _keepalive(self):
         if self.sudo is None:
             return
-        while not self.stop_event.wait(60):
-            subprocess.run([self.sudo, '-n', '-v'],
-                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        while not self.stop_event.is_set():
+            try:
+                result = subprocess.run(
+                    [self.sudo, '-n', '-v'], timeout=5,
+                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                if result.returncode != 0:
+                    self.failed = 'STOP: sudo authorization expired during wait'
+                    return
+            except BaseException:
+                self.failed = 'STOP: sudo keepalive failed during wait'
+                return
+            self.stop_event.wait(60)
 
-    def run(self, args):
-        return subprocess.run(self.prefix + args, capture_output=True, text=True)
+    def check_alive(self):
+        if self.failed:
+            raise RuntimeError(self.failed)
+
+    def run(self, args, timeout=COMMAND_TIMEOUT):
+        self.check_alive()
+        try:
+            return subprocess.run(self.prefix + args, capture_output=True,
+                                  text=True, timeout=timeout)
+        except subprocess.TimeoutExpired as exc:
+            self.failed = f'STOP: host command timed out after {timeout}s: {" ".join(args)}'
+            raise RuntimeError(self.failed) from exc
+        except OSError as exc:
+            self.failed = f'STOP: host command failed: {" ".join(args)}: {exc}'
+            raise RuntimeError(self.failed) from exc
 
     def close(self):
         self.stop_event.set()
 
 
 def configure_ncm(iface: str, net: HostNetwork, reporter: Reporter):
-    net.reporter('Configuring host NCM interface before supervision starts ...')
+    net.check_alive()
+    reporter('Configuring host NCM interface before starting stream server ...')
     for args in (
         [net.ip, 'link', 'set', 'dev', iface, 'up'],
         [net.ip, '-4', 'addr', 'replace', f'{BIND}/24', 'dev', iface],
@@ -410,76 +512,112 @@ def configure_ncm(iface: str, net: HostNetwork, reporter: Reporter):
         result = net.run(args)
         if result.returncode != 0:
             error = (result.stderr or result.stdout).strip()
-            raise RuntimeError(f'host network setup failed: {" ".join(args)}: {error}')
+            raise RuntimeError(f'STOP: host network setup failed: {" ".join(args)}: {error}')
+        net.check_alive()
     result = net.run([net.ip, '-4', '-o', 'addr', 'show', 'dev', iface])
     check(result.returncode == 0 and f' {BIND}/' in result.stdout,
-          f'host network setup did not assign {BIND}/24 on {iface}')
+          f'STOP: host network setup did not assign {BIND}/24 on {iface}')
     reporter(f'HOST NETWORK ready: {BIND}/24 on {iface}')
 
 
-def wait_for_devices(baseline_acm, baseline_net, net: HostNetwork,
-                     reporter: Reporter, wait_seconds: int, server_errors):
-    fd = None
-    acm = acm_parent = iface = ncm_parent = None
-    seen_errors = set()
+def wait_for_acm(baseline_acm, reporter: Reporter, wait_seconds: int,
+                 lookup=usb_parent, devices_fn=None, opener=open_port):
     deadline = time.monotonic() + wait_seconds if wait_seconds > 0 else None
+    seen_errors = set()
     while deadline is None or time.monotonic() < deadline:
-        if server_errors:
-            raise RuntimeError(f'stream server failed: {server_errors[0]}')
-        if acm is None:
-            candidates = acm_candidates(baseline_acm)
-            if candidates:
-                device, parent = candidates[0]
-                try:
-                    fd = open_port(device, parent)
-                    acm, acm_parent = device, parent
-                    reporter(f'USB ACM ready: {acm} usb={":".join(USB_IDS)}')
-                except OSError as exc:
-                    if exc.errno in (13, 1):
-                        raise RuntimeError(
-                            f'STOP condition: permission denied opening {device}: '
-                            f'{exc}. Preserve logs; do not retry this attempt.') from exc
-                    key = (device, exc.errno)
-                    if key not in seen_errors:
-                        seen_errors.add(key)
-                        reporter(f'waiting for {device}: {exc}')
-        if iface is None:
-            candidates = ncm_candidates(baseline_net)
-            if candidates:
-                iface, ncm_parent = candidates[0]
-                reporter(f'USB NCM detected: {iface}')
-        if acm is not None and iface is not None:
-            check(acm_parent == ncm_parent,
-                  'installer ACM and NCM do not share the same newly enumerated USB device')
-            configure_ncm(iface, net, reporter)
-            return fd, acm, acm_parent, iface
-        time.sleep(0.02)
+        if devices_fn is None:
+            candidates = acm_candidates(baseline_acm, lookup=lookup)
+        else:
+            candidates = acm_candidates(
+                baseline_acm, devices_fn(), lookup=lookup)
+        if candidates:
+            device, parent = candidates[0]
+            try:
+                fd = opener(device, parent)
+                reporter(f'USB ACM ready: {acm_label(device)}')
+                return fd, device, parent
+            except OSError as exc:
+                if exc.errno in (13, 1):
+                    raise RuntimeError(
+                        f'STOP: permission denied opening {device}: {exc}. '
+                        'Do not retry this attempt; preserve logs.') from exc
+                key = (device, exc.errno)
+                if key not in seen_errors:
+                    seen_errors.add(key)
+                    reporter(f'waiting for {device}: {exc}')
+        time.sleep(0.02 if devices_fn is None else 0)
     raise RuntimeError(
-        f'STOP: timed out after {wait_seconds}s waiting for installer USB '
-        'NCM/ACM. Preserve this capture directory; do not retry this attempt.')
+        f'STOP: timed out after {wait_seconds}s waiting for installer USB ACM. '
+        'Do not retry this attempt; preserve logs.')
 
 
-def make_revalidate(fd, acm, acm_parent, iface, server_errors, server_thread):
+def acm_label(device: str) -> str:
+    return f'{device} usb={":".join(USB_IDS)}'
+
+
+def make_revalidate(fd, acm, acm_parent, baseline_acm, baseline_net,
+                    ncm_state, net, server_errors, server_holder):
     def revalidate():
+        net.check_alive()
         if server_errors:
-            raise ValueError(f'stream server failure: {server_errors[0]}')
-        if not server_thread.is_alive():
-            raise ValueError('stream server stopped unexpectedly')
+            raise ValueError(f'STOP: stream server failure: {server_errors[0]}')
+        if ncm_state.get('error') is not None:
+            raise ValueError(f'STOP: NCM/server setup failed: {ncm_state["error"]}')
         check(Path(acm).exists(),
-              f'installer ACM disappeared before acknowledgement: {acm}')
+              f'STOP: installer ACM disappeared before acknowledgement: {acm}')
         parent, ids = usb_parent(Path('/sys/class/tty') / Path(acm).name / 'device')
         check(ids == USB_IDS and parent == acm_parent,
-              'installer ACM USB identity changed before acknowledgement')
+              'STOP: installer ACM USB identity changed before acknowledgement')
         stat_node = os.stat(acm)
         stat_fd = os.fstat(fd)
         check(stat_node.st_rdev == stat_fd.st_rdev,
-              'installer ACM descriptor no longer matches the expected device')
-        check(Path('/sys/class/net', iface).exists(),
-              f'installer NCM interface disappeared: {iface}')
-        nparent, nids = usb_parent(Path('/sys/class/net') / iface / 'device')
-        check(nids == USB_IDS and nparent == acm_parent,
-              'installer NCM USB identity changed before acknowledgement')
+              'STOP: installer ACM descriptor no longer matches the device')
+        iface = ncm_state.get('iface')
+        if iface is None:
+            ncms = ncm_candidates(baseline_net)
+            check(not ncms or (len(ncms) == 1 and ncms[0][1] == acm_parent),
+                  'STOP: installer NCM candidate does not match the ACM USB device')
+            acms = acm_candidates(baseline_acm)
+            check(acms == [(acm, acm_parent)],
+                  f'STOP: installer ACM candidate set changed: {acms!r}')
+        else:
+            validate_selected_candidates(
+                acm, acm_parent, iface, ncm_state.get('parent'),
+                baseline_acm, baseline_net)
+            check(Path('/sys/class/net', iface).exists(),
+                  f'STOP: installer NCM interface disappeared: {iface}')
+        if ncm_state.get('ready'):
+            thread = server_holder.get('thread')
+            check(thread is not None and thread.is_alive(),
+                  'STOP: stream server stopped unexpectedly')
     return revalidate
+
+
+def start_stream_server(package, store, iface, reporter, server_errors,
+                        server_status, server_holder):
+    ready = threading.Event()
+
+    def serve():
+        try:
+            standalone_install.server(
+                package, BIND, PORT, False, freebind=False, ready=ready,
+                store=store, allowed_client=DEVICE_PEER, single_shot=True,
+                error=server_errors.append, status=server_status,
+                interface=iface)
+        except BaseException as exc:
+            server_errors.append(exc)
+            ready.set()
+
+    thread = threading.Thread(target=serve, daemon=True)
+    thread.start()
+    if not ready.wait(5):
+        raise RuntimeError('STOP: stream server did not become ready within 5s')
+    if server_errors:
+        raise RuntimeError(f'STOP: stream server failed: {server_errors[0]}')
+    server_holder['thread'] = thread
+    reporter(f'STREAM SERVER READY on {BIND}:{PORT} interface={iface} '
+             f'peer={DEVICE_PEER} single-shot')
+    return thread
 
 
 def main(argv=None) -> int:
@@ -509,6 +647,7 @@ def main(argv=None) -> int:
     fd = log_fd = None
     store = None
     net = None
+    ncm_stop = threading.Event()
     try:
         store_path = verify_package(package)
         reporter('Release manifest, installer.img, boot_a.img and userdata.ext4 '
@@ -528,49 +667,78 @@ def main(argv=None) -> int:
         baseline_acm = {Path(p).name for p in glob.glob('/dev/ttyACM*')}
         baseline_net = {p.name for p in Path('/sys/class/net').iterdir()}
         check_baselines(baseline_acm, baseline_net)
-        server_errors = []
-        ready = threading.Event()
-
-        def serve():
-            try:
-                standalone_install.server(
-                    package, BIND, PORT, False,
-                    freebind=True, ready=ready, store=store,
-                    allowed_client=DEVICE_PEER, single_shot=True,
-                    error=server_errors.append)
-            except BaseException as exc:
-                server_errors.append(exc)
-                ready.set()
-
-        server_thread = threading.Thread(target=serve, daemon=True)
-        server_thread.start()
-        if not ready.wait(30):
-            raise RuntimeError('stream server did not become ready within 30 seconds')
-        if server_errors:
-            raise RuntimeError(f'stream server failed: {server_errors[0]}')
-        reporter(f'STREAM SERVER READY on {BIND}:{PORT} '
-                 f'(only peer {DEVICE_PEER}, single /table and /stream)')
         reporter('HOST READY - now enter bootloader manually and run in another terminal:')
         reporter('  fastboot devices')
+        reporter('  fastboot getvar product')
+        reporter('  fastboot getvar current-slot')
+        reporter('Only after one device, product=berlna, current-slot=a and your '
+                 'separate written approval, run:')
         reporter(f'  fastboot boot "{package / "installer.img"}"')
-        reporter('Waiting for the same new installer USB NCM and ACM device ...')
-        fd, acm, acm_parent, iface = wait_for_devices(
-            baseline_acm, baseline_net, net, reporter, args.wait_seconds,
-            server_errors)
-        reporter(f'Installer connected: ACM={acm} NCM={iface} address={BIND}/24')
+        reporter('Waiting for the new installer USB ACM device ...')
+        fd, acm, acm_parent = wait_for_acm(
+            baseline_acm, reporter, args.wait_seconds)
+        server_errors = []
+        server_status = {}
+        server_holder = {}
+        ncm_state = {'ready': False, 'iface': None, 'parent': None, 'error': None}
+
+        def ncm_worker():
+            deadline = time.monotonic() + (
+                min(args.wait_seconds, NCM_WAIT_SECONDS) if args.wait_seconds > 0
+                else NCM_WAIT_SECONDS)
+            try:
+                while not ncm_stop.is_set():
+                    net.check_alive()
+                    if server_errors:
+                        raise RuntimeError(f'STOP: stream server failed: {server_errors[0]}')
+                    candidates = ncm_candidates(baseline_net)
+                    if candidates:
+                        iface, parent = candidates[0]
+                        validate_selected_candidates(
+                            acm, acm_parent, iface, parent,
+                            baseline_acm, baseline_net)
+                        configure_ncm(iface, net, reporter)
+                        validate_selected_candidates(
+                            acm, acm_parent, iface, parent,
+                            baseline_acm, baseline_net)
+                        start_stream_server(
+                            package, store, iface, reporter, server_errors,
+                            server_status, server_holder)
+                        ncm_state.update(ready=True, iface=iface, parent=parent)
+                        return
+                    if time.monotonic() >= deadline:
+                        raise RuntimeError(
+                            'STOP: timed out waiting for installer USB NCM. '
+                            'Do not retry this attempt; preserve logs.')
+                    time.sleep(0.02)
+            except BaseException as exc:
+                ncm_state['error'] = exc
+                reporter(f'NCM/SERVER SETUP FAILED: {exc}')
+
+        threading.Thread(target=ncm_worker, daemon=True).start()
+        reporter(f'Installer ACM connected: {acm} address={BIND}/24 will be '
+                 'configured on the new NCM interface')
         reporter('Thermal limits: board<=45000 raw (43.945C), battery<40C, '
                  'PM7325==37000, GPU<55C; critical trip=60000 remains active')
-        reporter('Starting continuous supervised stream acknowledgement ...')
+        reporter('Starting continuous supervised stream acknowledgement now ...')
         log_path = run_dir / 'acm.log'
         log_fd = os.open(log_path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
         state = ReportingCapture(reporter)
         before_ack = make_revalidate(
-            fd, acm, acm_parent, iface, server_errors, server_thread)
+            fd, acm, acm_parent, baseline_acm, baseline_net,
+            ncm_state, net, server_errors, server_holder)
         monitor.supervise(fd, log_fd, state, before_ack=before_ack)
+        if ncm_state.get('error') is not None:
+            raise RuntimeError(f'STOP: NCM/server setup failed: {ncm_state["error"]}')
+        if not ncm_state.get('ready'):
+            raise RuntimeError('STOP: installer USB NCM was not configured')
         if server_errors:
-            raise RuntimeError(f'stream server failure: {server_errors[0]}')
+            raise RuntimeError(f'STOP: stream server failure: {server_errors[0]}')
         problem = completion_error(state)
         check(problem is None, problem)
+        check(server_status.get('table_complete') and
+              server_status.get('stream_complete'),
+              'STOP: stream server did not affirm ordered table and stream completion')
         reporter(f'INSTALLATION VERIFIED: ordered binding, write and readback '
                  f'evidence complete; write_frames={state.write_frames}/{FRAMES} '
                  f'readback_frames={state.readback_frames}/{FRAMES}')
@@ -578,18 +746,21 @@ def main(argv=None) -> int:
         reporter('The phone should power off now. Do not retry stage 1.')
         return 0
     except KeyboardInterrupt:
-        reporter('STOPPED BY OPERATOR: do not retry; keep this capture directory.')
+        reporter('STOPPED BY OPERATOR: do not retry. If the installer booted, '
+                 'hold Power until it powers off or restarts; preserve logs and '
+                 'require fresh reviewed approval before another attempt.')
         return 130
     except BaseException as exc:
         reporter(f'FAILED: {exc}')
-        reporter('STOP: do not retry. If the installer booted, the write lease '
-                 'will expire and the phone should power off; if it does not, '
-                 'hold Power until it restarts.')
-        reporter('Preserve this capture directory and require a fresh reviewed '
+        reporter('STOP: do not retry this attempt. If the installer booted, the '
+                 'write lease will expire and the phone should power off; if it '
+                 'does not, hold Power until it restarts.')
+        reporter('Preserve this capture directory and require fresh reviewed '
                  'approval before another attempt.')
         reporter(f'Capture directory: {run_dir}')
         return 1
     finally:
+        ncm_stop.set()
         if net is not None:
             net.close()
         if log_fd is not None:

@@ -10,6 +10,7 @@ from concurrent.futures import ThreadPoolExecutor
 repo = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(repo/'scripts/host'))
 import phonewave_install_monitor as monitor
+import phonewave_install_monitor as monitor
 from phonewave_install_monitor import Capture, supervise
 
 import phase9_target as t
@@ -49,6 +50,11 @@ rtc2 = rtc(37, b'ufshcd-qcom 1d84000.ufshc: ufshcd_update_rtc: Failed to update 
 wrong1 = rtc(36, b'ufshcd-qcom 1d84000.ufshc: ufshcd_query_attr: opcode 0x04 for idn 14 failed, index 0, err = -1')
 wrong2 = rtc(37, b'ufshcd-qcom 1d84000.ufshc: ufshcd_update_rtc: Failed to update rtc -2')
 second = first.replace(b'0000000000000001', b'0000000000000002')
+def wb(seq, group):
+    return [rtc(seq + i, row) for i, row in enumerate(group)]
+wb_lines = wb(36, monitor.WB_GROUPS[0])
+rtc_after_wb = rtc(36 + len(wb_lines), monitor.RTC_PAIR[0])
+rtc2_after_wb = rtc(37 + len(wb_lines), monitor.RTC_PAIR[1])
 for rows in ([first], boot[:-1]+[first], [boot[0].replace(b'failed', b'skipped')],
              boot+[final], boot+[first, first], boot+[first, end],
              boot+[first.replace(b'25000', b'40000')], [start, b'K 6,2,21000,-;gap\n'],
@@ -66,7 +72,9 @@ for rows in ([first], boot[:-1]+[first], [boot[0].replace(b'failed', b'skipped')
              boot+[rtc1, rtc1b, first],
              boot+[first, rtc1, second],
              boot+[rtc1, rtc1, rtc1b, rtc2, first],
-             boot+[rtc1, rtc2, rtc1, rtc1b, first]):
+             boot+[rtc1, rtc2, rtc1, rtc1b, first],
+             boot+[first, rtc1] + wb(37, monitor.WB_GROUPS[0]) +
+                  [rtc(37 + len(monitor.WB_GROUPS[0]), monitor.RTC_PAIR[1])]):
     state = Capture()
     try:
         for line in rows:
@@ -82,6 +90,11 @@ for chg in (40978, 41984, 45000):
     assert state.accept(sample) == b'ACK 0000000000000001\n'
 state = Capture()
 for line in boot+[first]+[rtc1, rtc1b, rtc2]+[final]:
+    state.accept(line)
+assert state.rtc == 2 and state.final and state.denials == len(boot)-1
+state = Capture()
+for line in boot+[first]+wb(36, monitor.WB_GROUPS[0])+[
+        rtc_after_wb, rtc2_after_wb, final]:
     state.accept(line)
 assert state.rtc == 2 and state.final and state.denials == len(boot)-1
 with tempfile.TemporaryFile() as log:

@@ -60,7 +60,8 @@ class Store:
 
 def server(store_dir: Path, bind: str, port: int, check_only: bool,
            freebind: bool = False, ready=None, store=None,
-           allowed_client=None, single_shot=False, error=None):
+           allowed_client=None, single_shot=False, error=None,
+           status=None, interface=None):
     if store is None:
         store_file, = store_dir.glob('userdata.ext4')
         check(not store_dir.is_symlink())
@@ -72,6 +73,8 @@ def server(store_dir: Path, bind: str, port: int, check_only: bool,
     table = store.table
     lock = threading.Lock()
     served = {'/table': False, '/stream': False}
+    if status is None:
+        status = {}
 
     def report_error(message):
         if error is not None:
@@ -83,12 +86,24 @@ def server(store_dir: Path, bind: str, port: int, check_only: bool,
         def log_message(self, fmt, *args):
             sys.stderr.write('serve: ' + fmt % args + '\n')
 
+        def send_error(self, code, message=None, explain=None):
+            report_error(f'HTTP error {code} path={self.path!r}: {message or ""}')
+            super().send_error(code, message, explain)
+
         def reject(self, message, code=403):
-            report_error(message)
             self.send_error(code, message)
             self.close_connection = True
 
         def do_GET(self):
+            try:
+                self._serve()
+            except (BrokenPipeError, ConnectionResetError):
+                raise
+            except BaseException as exc:
+                report_error(f'HTTP request failed path={self.path!r}: {exc}')
+                raise
+
+        def _serve(self):
             client = self.client_address[0] if self.client_address else ''
             if allowed_client is not None and client != allowed_client:
                 self.reject(f'unexpected stream client {client}')
@@ -97,28 +112,36 @@ def server(store_dir: Path, bind: str, port: int, check_only: bool,
                 self.send_error(404)
                 return
             with lock:
+                if (single_shot and self.path == '/stream' and
+                        not status.get('table_complete')):
+                    self.reject('stream requested before table completion', 409)
+                    return
                 if single_shot and served[self.path]:
                     self.reject(f'duplicate stream request {self.path}', 409)
                     return
                 served[self.path] = True
             if self.path == '/table':
-                self.send_response(200)
-                self.send_header('Content-Type', 'application/octet-stream')
-                self.send_header('Content-Length', str(len(table)))
-                self.end_headers()
                 try:
+                    self.send_response(200)
+                    self.send_header('Content-Type', 'application/octet-stream')
+                    self.send_header('Content-Length', str(len(table)))
+                    self.end_headers()
                     self.wfile.write(table)
                     self.wfile.flush()
+                    status['table_complete'] = True
+                except (BrokenPipeError, ConnectionResetError) as exc:
+                    report_error(f'table transfer interrupted: {exc}')
+                    return
                 except BaseException as exc:
                     report_error(f'table transfer failed: {exc}')
                     raise
                 return
-            self.send_response(200)
-            self.send_header('Content-Type', 'application/octet-stream')
-            self.end_headers()
             sent = 0
             next_report = 0
             try:
+                self.send_response(200)
+                self.send_header('Content-Type', 'application/octet-stream')
+                self.end_headers()
                 for header, data in store.frames():
                     self.wfile.write(header)
                     if data:
@@ -129,23 +152,28 @@ def server(store_dir: Path, bind: str, port: int, check_only: bool,
                         sys.stderr.flush()
                         next_report = sent + (64 << 20)
                 self.wfile.flush()
+                status['stream_complete'] = True
                 sys.stderr.write(f'serve: complete bytes={sent} wire_bytes={WIRE_BYTES}\n')
-            except (BrokenPipeError, ConnectionResetError):
+            except (BrokenPipeError, ConnectionResetError) as exc:
+                report_error(f'stream transfer interrupted after {sent} bytes: {exc}')
                 sys.stderr.write(f'serve: client closed bytes={sent}\n')
             except BaseException as exc:
                 report_error(f'stream transfer failed: {exc}')
                 raise
 
-    if freebind:
-        class Server(ThreadingHTTPServer):
-            allow_reuse_address = True
+    class Server(ThreadingHTTPServer):
+        allow_reuse_address = True
 
-            def server_bind(self):
+        def server_bind(self):
+            if freebind:
                 self.socket.setsockopt(
                     socket.SOL_IP, getattr(socket, 'IP_FREEBIND', 15), 1)
-                super().server_bind()
-    else:
-        Server = ThreadingHTTPServer
+            if interface is not None:
+                self.socket.setsockopt(
+                    socket.SOL_SOCKET, getattr(socket, 'SO_BINDTODEVICE', 25),
+                    interface.encode() + b'\0')
+            super().server_bind()
+
     httpd = Server((bind, port), Handler)
     print(f'SERVING table_bytes={len(table)} wire_bytes={WIRE_BYTES} bind={bind}:{port}', flush=True)
     if ready is not None:
@@ -160,8 +188,6 @@ def server(store_dir: Path, bind: str, port: int, check_only: bool,
 if __name__ == '__main__':
     ap = argparse.ArgumentParser()
     ap.add_argument('store_dir', type=Path)
-    ap.add_argument('--bind', default='172.16.42.2')
-    ap.add_argument('--port', type=int, default=8080)
     ap.add_argument('--check-only', action='store_true')
     ap.add_argument('--phonewave', action='store_true')
     ap.add_argument('--freebind', action='store_true')
@@ -171,7 +197,9 @@ if __name__ == '__main__':
         WIRE_PIN = '51fba3485c6e64f8e81b0fa1c0a521b9fb99e64d2a4a8b411892d10669100efe'
         WIRE_BYTES = 4838579242
     try:
-        server(args.store_dir, args.bind, args.port, args.check_only,
-               freebind=args.freebind)
+        server(args.store_dir, '172.16.42.2', 8080, args.check_only,
+               freebind=args.freebind,
+               allowed_client='172.16.42.1' if args.phonewave else None,
+               single_shot=args.phonewave)
     except (ValueError, OSError) as exc:
         sys.exit(f'STOP installer stream refused: {exc}')
