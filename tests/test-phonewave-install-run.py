@@ -1,6 +1,8 @@
 """Host-only parser, transport and timeout tests for the manual installer runner."""
 from pathlib import Path
+import os
 import subprocess
+import threading
 import sys
 from unittest.mock import patch
 
@@ -216,6 +218,9 @@ def lookup_for(mapping):
 must_reject(lambda: run.check_baselines(
     {'ttyACM0'}, set(), lookup_for({
         '/sys/class/tty/ttyACM0/device': (usb_parent, ('1d6b', '0104'))})))
+must_reject(lambda: run.check_baselines(
+    {'ttyACM0'}, set(), lookup_for({
+        '/sys/class/tty/ttyACM0/device': (usb_parent, ('18d1', '4ee0'))})))
 must_reject(lambda: run.acm_candidates(
     set(), ['/dev/ttyACM1'], lookup_for({
         '/sys/class/tty/ttyACM1/device': (Path('/usb/2'), ('0000', '0001'))})))
@@ -223,6 +228,11 @@ assert run.acm_candidates(
     set(), ['/dev/ttyACM0'], lookup_for({
         '/sys/class/tty/ttyACM0/device': (usb_parent, ('1d6b', '0104'))})
 ) == [('/dev/ttyACM0', usb_parent)]
+uboot_parent = Path('/usb/uboot')
+assert run.acm_candidates(
+    set(), ['/dev/ttyACM0'], lookup_for({
+        '/sys/class/tty/ttyACM0/device': (uboot_parent, ('18d1', '4ee0'))})
+) == []
 must_reject(lambda: run.ncm_candidates(
     {'lo'}, {'lo', 'eth9'}, lookup_for({
         '/sys/class/net/eth9/device': (Path('/usb/2'), ('1234', '5678'))}),
@@ -273,6 +283,67 @@ must_reject(lambda: run.validate_selected_candidates(
     [], {'lo', 'usb0'}, lookup_for({**acm_map, **net_map}),
     lambda _n: 'cdc_ncm'))
 
+# Regression: the expected U-Boot intermediate ACM (18d1:4ee0) is never
+# opened or acknowledged. Wait for its disconnection, then discover the Linux
+# installer ACM even when it reuses the same ttyACM node name.
+transition = {'name': None}
+transition_steps = [
+    ('uboot', ['/dev/ttyACM0']),
+    ('uboot', ['/dev/ttyACM0']),
+    ('vanished', ['/dev/ttyACM0']),
+    ('gone', []),
+    ('linux', ['/dev/ttyACM0']),
+]
+def transition_devices():
+    if transition_steps:
+        transition['name'], devices = transition_steps.pop(0)
+    else:
+        transition['name'], devices = 'linux', ['/dev/ttyACM0']
+    return devices
+def transition_lookup(path):
+    if str(path) != '/sys/class/tty/ttyACM0/device':
+        return None, None
+    if transition['name'] == 'uboot':
+        return uboot_parent, ('18d1', '4ee0')
+    if transition['name'] == 'linux':
+        return usb_parent, ('1d6b', '0104')
+    return None, None  # sysfs vanished before the /dev node during teardown
+transition_opened = []
+def transition_opener(device, parent):
+    transition_opened.append((device, parent))
+    assert (device, parent) == ('/dev/ttyACM0', usb_parent)
+    return 100
+transition_reporter = FakeReporter()
+fd, device, parent = run.wait_for_acm(
+    set(), transition_reporter, 1, lookup=transition_lookup,
+    devices_fn=transition_devices, opener=transition_opener)
+assert (fd, device, parent) == (100, '/dev/ttyACM0', usb_parent)
+assert transition_opened == [('/dev/ttyACM0', usb_parent)]
+transition_text = '\n'.join(transition_reporter.messages)
+assert '18d1:4ee0' in transition_text and 'disconnected' in transition_text
+
+# A still-present intermediate blocks even an otherwise valid Linux candidate
+# and times out boundedly without opening or acknowledging the U-Boot device.
+blocked_opened = []
+def reject_intermediate_open(device, parent):
+    blocked_opened.append((device, parent))
+    raise AssertionError('opened an ACM while U-Boot intermediate remained')
+blocked_lookup = lookup_for({
+    '/sys/class/tty/ttyACM0/device': (uboot_parent, ('18d1', '4ee0')),
+    '/sys/class/tty/ttyACM1/device': (usb_parent, ('1d6b', '0104')),
+})
+must_reject(lambda: run.wait_for_acm(
+    set(), FakeReporter(), 1, lookup=blocked_lookup,
+    devices_fn=lambda: ['/dev/ttyACM0', '/dev/ttyACM1'],
+    opener=reject_intermediate_open))
+assert blocked_opened == []
+
+# Unexpected new ACM identities remain fatal during discovery.
+must_reject(lambda: run.wait_for_acm(
+    set(), FakeReporter(), 1, lookup=lookup_for({
+        '/sys/class/tty/ttyACM1/device': (Path('/usb/2'), ('0000', '0001'))}),
+    devices_fn=lambda: ['/dev/ttyACM1'], opener=transition_opener))
+
 # Delayed ACM enumeration still returns without requiring the witness to wait
 # for network work; timeout and permission paths fail clearly.
 calls = {'n': 0}
@@ -287,6 +358,28 @@ assert (fd, device, parent) == (99, '/dev/ttyACM0', usb_parent) and calls['n'] =
 must_reject(lambda: run.wait_for_acm(
     set(), FakeReporter(), 1, lookup=lookup_for(acm_map),
     devices_fn=lambda: [], opener=lambda _d, _p: 99))
+
+# The udev permission race (node briefly root-only) is transient; a
+# persistent denial still stops.
+perm = {'n': 0}
+def racing_opener(_d, _p):
+    perm['n'] += 1
+    if perm['n'] < 3:
+        raise PermissionError(13, 'Permission denied')
+    return 77
+fd, _dev, _par = run.wait_for_acm(
+    set(), FakeReporter(), 5, lookup=lookup_for(acm_map),
+    devices_fn=lambda: ['/dev/ttyACM0'], opener=racing_opener)
+assert fd == 77 and perm['n'] == 3
+def always_denied(_d, _p):
+    raise PermissionError(13, 'Permission denied')
+with patch.object(run, 'PERMISSION_GRACE', 0.05):
+    try:
+        run.wait_for_acm(set(), FakeReporter(), 5, lookup=lookup_for(acm_map),
+                         devices_fn=lambda: ['/dev/ttyACM0'], opener=always_denied)
+        raise AssertionError('persistent denial accepted')
+    except RuntimeError as exc:
+        assert 'permission denied' in str(exc)
 
 # Exclusive ACM ownership is rechecked after TIOCEXCL; a competing open
 # between the pre-scan and open is rejected.
@@ -330,8 +423,81 @@ with patch.object(run.subprocess, 'run',
     net3.sudo = 'sudo'
     net3._keepalive()
 assert 'expired' in net3.failed
-print('PASS runner production order, exact grammar, USB lifecycle, delayed '
-      'enumeration and bounded network failure checks')
+
+# NetworkManager must release the NCM interface before it is addressed:
+# its 45 s DHCP timeout flushed 172.16.42.2 mid-stream on 2026-12-18T22:23Z.
+class NmNet:
+    nmcli = nmcli_path = '/usr/bin/nmcli'
+    env = '/usr/bin/env'
+    def __init__(self, states, set_rc=0):
+        self.calls, self.states, self.set_rc = [], list(states), set_rc
+    def run(self, args, timeout=None):
+        self.calls.append(args)
+        assert args[:2] == ['/usr/bin/env', 'LC_ALL=C']
+        if args[3:5] == ['device', 'set']:
+            return subprocess.CompletedProcess(args, self.set_rc, '', 'denied')
+        state = self.states.pop(0) if len(self.states) > 1 else self.states[0]
+        return subprocess.CompletedProcess(args, 0, state + '\n', '')
+nm = NmNet(['70 (connecting (getting IP configuration))', '10 (unmanaged)'])
+run.release_from_network_manager('enpX', nm, FakeReporter(), sleep=lambda _s: None)
+assert nm.calls[0][2:] == ['/usr/bin/nmcli', 'device', 'set', 'enpX', 'managed', 'no']
+# Only the numeric unmanaged state (10) is accepted, never a substring.
+with patch.object(run, 'NM_TIMEOUT', 0.0):
+    must_reject(lambda: run.release_from_network_manager(
+        'enpX', NmNet(['30 (not-unmanaged)']), FakeReporter(),
+        sleep=lambda _s: None))
+# Indeterminate NetworkManager state fails closed when its process runs.
+bad = NmNet(['']); bad.run = lambda args, timeout=None: subprocess.CompletedProcess(args, 8, '', 'err')
+with patch.object(run.shutil, 'which', side_effect=lambda n: f'/usr/bin/{n}'):
+    must_reject(lambda: run.network_manager_cli(bad, process_running=lambda: True))
+    assert run.network_manager_cli(bad, process_running=lambda: False) is None
+    ok = NmNet(['running'])
+    assert run.network_manager_cli(ok, process_running=lambda: True) == '/usr/bin/nmcli'
+must_reject(lambda: run.release_from_network_manager(
+    'enpX', NmNet(['10 (unmanaged)'], set_rc=1), FakeReporter()))
+with patch.object(run, 'NM_TIMEOUT', 0.0):
+    must_reject(lambda: run.release_from_network_manager(
+        'enpX', NmNet(['100 (connected)']), FakeReporter(),
+        sleep=lambda _s: None))
+no_nm = NmNet(['x']); no_nm.nmcli = None
+run.release_from_network_manager('enpX', no_nm, FakeReporter())
+assert no_nm.calls == []
+assert run.iface_ipv4('lo') == '127.0.0.1'
+assert run.iface_ipv4('definitely-not-an-iface') is None
+
+# The per-ACK revalidation fails fast when the host address disappears.
+with patch.object(run, 'validate_selected_candidates'), \
+     patch.object(run, 'usb_parent', return_value=(Path('/p'), run.USB_IDS)), \
+     patch.object(run, 'other_fd_holders', return_value=[]), \
+     patch.object(run.os, 'stat', return_value=os.stat_result((0,) * 10)), \
+     patch.object(run.os, 'fstat', return_value=os.stat_result((0,) * 10)), \
+     patch.object(run, 'Path') as path_mock:
+    path_mock.return_value.exists.return_value = True
+    path_mock.return_value.name = 'ttyACM0'
+    alive = threading.Thread(target=lambda: None)
+    holder = {'thread': type('T', (), {'is_alive': lambda self: True})()}
+    state_ok = {'ready': True, 'iface': 'enpX', 'parent': Path('/p'), 'error': None}
+    reval = run.make_revalidate(3, '/dev/ttyACM0', Path('/p'), set(), set(),
+                                state_ok, run.HostNetwork(FakeReporter()), [], holder)
+    with patch.object(run, 'iface_ipv4', return_value=run.BIND):
+        reval()
+    with patch.object(run, 'iface_ipv4', return_value=None):
+        try:
+            reval()
+            raise AssertionError('address loss accepted')
+        except ValueError as exc:
+            assert 'was removed from enpX' in str(exc)
+
+# A phone-side stop is reported with its reason instead of a bare refusal.
+cap = run.ReportingCapture(FakeReporter())
+try:
+    cap.accept(b'P10 STOP install\n')
+    raise AssertionError('phone stop accepted')
+except ValueError as exc:
+    assert "'P10 STOP install'" in str(exc) and 'write_frames=0/' in str(exc)
+print('PASS NetworkManager release, address watchdog and phone stop reporting')
+print('PASS runner production order, exact grammar, U-Boot-to-Linux USB '
+      'lifecycle, delayed enumeration and bounded network failure checks')
 
 # Local-only HTTP server confinement and failure propagation tests.
 import contextlib

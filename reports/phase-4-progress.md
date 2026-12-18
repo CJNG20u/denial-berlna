@@ -2495,3 +2495,43 @@ controls, and the operator command/recovery guide. The review grants no
 physical-operation authorization; the owner performs all phone operations
 manually. No physical test, device access, ADB/fastboot command, flash, mount
 or retry was performed by the developer.
+
+**Post-handover USB discovery fix (2026-12-18).** The first manual run of the
+final release (`../denial-berlna-out/phonewave-berlna/release/install-runs/stage1-20261218T220709Z-yienu14a/run.log`)
+stopped before opening any serial device with
+`FAILED: STOP: unexpected new ACM device /dev/ttyACM0: usb=('18d1', '4ee0')`.
+`18d1:4ee0` is the known U-Boot intermediate USB stage before the Linux
+installer gadget (`1d6b:0104`), so no acknowledgement, NCM command or write
+was sent and no kernel or installer image rebuild was needed.
+`scripts/host/phonewave_install_run.py` now reuses the prior physical-attempt
+USB lifecycle (`scripts/host/acm-log.py --phase9 --reconnect` semantics):
+recognize `18d1:4ee0`, never open or acknowledge it, wait within the existing
+bounded timeout for its disconnection (including same `ttyACM` name reuse),
+then require the exact Linux `1d6b:0104` identity/parent and exclusive open.
+Unexpected ACM identities remain fatal, a still-present intermediate blocks
+discovery, pre-existing intermediate baselines are rejected, and thermal
+supervision starts only after the Linux ACM is opened. The focused regression
+test in `tests/test-phonewave-install-run.py` covers the transition,
+same-name reuse, no-open timeout while U-Boot remains, baselines and
+unexpected identities. The release `install-berlna.py`/`README.md` were
+updated and release `SHA256SUMS` regenerated for host-only handover; no
+physical operation was performed by the developer.
+
+**Stage 1 attempt 3 stall root cause (2026-12-18T22:22Z run `stage1-20261218T222202Z-ywt8t724`).**
+**Verified** from the private ACM log and host journal: the write reached
+frame 363 / 56,594 (1.52 GB) with healthy temperatures and no UFS error, then
+stopped. At 22:23:30.94 UTC NetworkManager's 45 s DHCP attempt on its
+auto-created "Wired connection" for the new `cdc_ncm` interface timed out and
+NetworkManager reset the device, removing `172.16.42.2/24`. The TCP stream
+stalled; the phone's `recv` reached its 30 s `SO_RCVTIMEO`, `install`
+exited, init sent `P10 STOP install`, and the host monitor refused that line
+(reported only as `installer supervision refused`). No phone-side or
+write-confinement defect was involved; the partial userdata prefix is
+discarded by the next full write from byte 0.
+Fix (host-only; `installer.img`, `boot_a.img` and `userdata.ext4` unchanged):
+`phonewave_install_run.py` preflights NetworkManager before phone boot, sets
+the installer interface runtime-unmanaged (`nmcli device set IFACE managed
+no`, verified `unmanaged`) before addressing it, checks the address on every
+ACK (stopping within one lease if it disappears), and reports the phone's
+`P10 STOP` reason, the offending line and stream-server errors.
+Regression tests: `tests/test-phonewave-install-run.py`.

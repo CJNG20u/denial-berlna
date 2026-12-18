@@ -103,11 +103,23 @@ Only after one device, product=berlna, current-slot=a and your separate written 
 Waiting for the new installer USB ACM device ...
 ```
 
-The runner opens the ACM device and starts continuous thermal lease
-acknowledgement as soon as the installer appears; it configures `172.16.42.2/24`
-on the new NCM interface, starts the fixed-endpoint single-shot stream server
-bound to that interface, and reports readiness automatically. It does not wait
-for network setup before acknowledging the first thermal lease.
+The expected U-Boot intermediate USB ACM (`18d1:4ee0`) may appear first, and
+may use the same `/dev/ttyACM*` name the Linux gadget later reuses. The runner
+recognizes that stage, never opens it or sends it an acknowledgement, and
+waits within the same bounded timeout for it to disconnect. Only after that
+disconnection does it discover the Linux installer ACM (`1d6b:0104`), verify
+its USB identity and parent, and open it exclusively. It then starts
+continuous thermal lease acknowledgement as soon as the installer appears;
+configures `172.16.42.2/24` on the new NCM interface; starts the
+fixed-endpoint single-shot stream server bound to that interface; and reports
+readiness automatically. It does not wait for network setup before
+acknowledging the first thermal lease.
+
+If NetworkManager is running, the runner sets the installer NCM interface
+unmanaged for the session (runtime only, reverts on unplug) before assigning
+`172.16.42.2/24`; otherwise NetworkManager's 45 s DHCP timeout would remove
+the address mid-stream. The runner checks the address before every
+acknowledgement and stops with an explicit message if it disappears.
 
 Terminal A is the **supervision authority**: every ACK it sends renews the
 device's 3-second thermal lease and permits the device-side write window to

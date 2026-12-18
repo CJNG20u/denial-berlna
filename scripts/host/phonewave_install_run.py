@@ -19,6 +19,8 @@ import os
 from pathlib import Path
 import re
 import shutil
+import socket
+import struct
 import subprocess
 import sys
 import tempfile
@@ -36,6 +38,9 @@ PORT = 8080
 DEVICE_PEER = '172.16.42.1'
 COMMAND_TIMEOUT = 2.0
 NCM_WAIT_SECONDS = 30
+NM_TIMEOUT = 5.0
+PERMISSION_GRACE = 5.0
+SIOCGIFADDR = 0x8915
 
 INSTALLER_SHA256 = 'f453cb2cdcc6ad769773c424d38474c556659bb56840b5774936c97a9f806128'
 BOOT_A_SHA256 = 'f64135050b21bb1eae8311195be1320e79d4554a02b08f2bf6fd328968574882'
@@ -45,6 +50,7 @@ WIRE_PIN = '51fba3485c6e64f8e81b0fa1c0a521b9fb99e64d2a4a8b411892d10669100efe'
 WIRE_BYTES = 4838579242
 FRAMES = (SIZE + CHUNK - 1) // CHUNK
 USB_IDS = ('1d6b', '0104')
+UBOOT_USB_IDS = ('18d1', '4ee0')
 USB_NET_DRIVERS = {'cdc_ncm', 'cdc_ether', 'rndis_host', 'usbnet'}
 BINDING_TEXT = b'P10 BINDING six LUNs GPT and userdata handle verified under lock'
 BINDING_RECORD = re.compile(
@@ -190,7 +196,17 @@ class ReportingCapture(monitor.Capture):
         self.readback_bytes = 0
 
     def accept(self, line):
-        ack = super().accept(line)
+        text = line.rstrip(b'\r\n')
+        if text.startswith((b'P10 STOP', b'DENIAL STOP')):
+            raise ValueError(
+                'installer supervision refused: phone installer stopped with '
+                f'{text.decode("ascii", "replace")!r} after '
+                f'write_frames={self.write_frames}/{FRAMES} '
+                f'readback_frames={self.readback_frames}/{FRAMES}')
+        try:
+            ack = super().accept(line)
+        except ValueError as exc:
+            raise ValueError(f'{exc} at line {bytes(line[:240])!r}') from exc
         if ack is not None and b' finish ' in line:
             check(self.seen_binding and
                   self.write_frames == FRAMES and self.write_bytes == SIZE and
@@ -439,29 +455,52 @@ def open_port(device: str, expected_parent: Path) -> int:
         raise
 
 
-def acm_candidates(baseline, devices=None, lookup=usb_parent):
+def acm_scan(baseline, devices=None, lookup=usb_parent, disappearing=()):
     if devices is None:
         devices = sorted(glob.glob('/dev/ttyACM*'))
-    found = []
+    linux = []
+    uboot = []
     for device in devices:
         name = Path(device).name
         if name in baseline:
             continue
         parent, ids = lookup(Path('/sys/class/tty') / name / 'device')
-        check(ids == USB_IDS,
-              f'STOP: unexpected new ACM device {device}: usb={ids or "unknown"}')
-        found.append((device, parent))
-    check(len(found) <= 1,
+        if ids == USB_IDS:
+            linux.append((device, parent))
+        elif ids == UBOOT_USB_IDS:
+            uboot.append((device, parent))
+        elif ids is None and name in disappearing:
+            # sysfs can vanish just before the /dev node during U-Boot
+            # teardown; that is the expected disconnect race, not a new device.
+            continue
+        else:
+            check(False,
+                  f'STOP: unexpected new ACM device {device}: usb={ids or "unknown"}')
+    check(len(linux) <= 1,
           'STOP: multiple new installer ACM devices found: '
-          + ', '.join(device for device, _ in found))
+          + ', '.join(device for device, _ in linux))
+    check(len(uboot) <= 1,
+          'STOP: multiple new U-Boot intermediate ACM devices found: '
+          + ', '.join(device for device, _ in uboot))
+    return linux, uboot
+
+
+def acm_candidates(baseline, devices=None, lookup=usb_parent, allow_uboot=True):
+    found, uboot = acm_scan(baseline, devices, lookup)
+    if uboot and not allow_uboot:
+        device, _ = uboot[0]
+        check(False,
+              f'STOP: unexpected new ACM device {device}: '
+              f'usb={":".join(UBOOT_USB_IDS)}')
     return found
 
 
 def check_baselines(baseline_acm, baseline_net, lookup=usb_parent):
     for name in sorted(baseline_acm):
         _, ids = lookup(Path('/sys/class/tty') / name / 'device')
-        check(ids != USB_IDS,
-              f'STOP: pre-existing installer ACM device {name}; do not retry this attempt')
+        check(ids not in (USB_IDS, UBOOT_USB_IDS),
+              f'STOP: pre-existing installer/U-Boot ACM device {name}; '
+              'do not retry this attempt')
     for name in sorted(baseline_net):
         _, ids = lookup(Path('/sys/class/net') / name / 'device')
         check(ids != USB_IDS,
@@ -500,7 +539,8 @@ def validate_selected_candidates(acm, acm_parent, iface, ncm_parent,
                                  baseline_acm, baseline_net,
                                  acm_devices=None, ncm_current=None,
                                  lookup=usb_parent, driver_lookup=None):
-    acms = acm_candidates(baseline_acm, acm_devices, lookup)
+    acms = acm_candidates(baseline_acm, acm_devices, lookup,
+                          allow_uboot=False)
     check(acms == [(acm, acm_parent)],
           f'STOP: installer ACM candidate set changed: {acms!r}')
     ncms = ncm_candidates(baseline_net, ncm_current, lookup, driver_lookup)
@@ -550,6 +590,14 @@ class HostNetwork:
               f'STOP: cannot inspect host IPv4 addresses: {addresses.stderr.strip()}')
         check(f' {BIND}/' not in addresses.stdout,
               f'STOP: {BIND} is already assigned on the host; do not retry this attempt')
+        self.nmcli = network_manager_cli(self)
+        if self.nmcli:
+            self.reporter('NetworkManager is running: the installer NCM interface '
+                          'will be set unmanaged (runtime only) before addressing')
+
+    nmcli = None
+    nmcli_path = None
+    env = '/usr/bin/env'
 
     def _keepalive(self):
         if self.sudo is None:
@@ -587,9 +635,87 @@ class HostNetwork:
         self.stop_event.set()
 
 
+def nm_process_running(proc=Path('/proc')) -> bool:
+    for comm in proc.glob('[0-9]*/comm'):
+        try:
+            if comm.read_text().strip() == 'NetworkManager':
+                return True
+        except OSError:
+            continue
+    return False
+
+
+def nm_cmd(net, *args):
+    return [net.env, 'LC_ALL=C', net.nmcli_path, *args]
+
+
+def network_manager_cli(net, process_running=nm_process_running):
+    """Return nmcli when NetworkManager is running, else None; fail closed.
+
+    NetworkManager auto-activates a DHCP profile on every new Ethernet device
+    and flushes its IPv4 addresses when DHCP times out (45 s). That removed
+    172.16.42.2 mid-stream and stalled the 2026-12-18T22:22Z attempt."""
+    running = process_running()
+    net.nmcli_path = shutil.which('nmcli')
+    net.env = shutil.which('env') or '/usr/bin/env'
+    if net.nmcli_path is None:
+        check(not running and not Path('/run/NetworkManager').exists(),
+              'STOP: NetworkManager appears to run but nmcli is missing; it would '
+              'flush the installer NCM address after its DHCP timeout')
+        return None
+    result = net.run(nm_cmd(net, '-t', '-f', 'RUNNING', 'general'), timeout=NM_TIMEOUT)
+    state = (result.stdout or '').strip()
+    if result.returncode == 0 and state == 'running':
+        return net.nmcli_path
+    check(not running,
+          'STOP: NetworkManager process is running but its state could not be '
+          f'confirmed (rc={result.returncode} out={state!r} '
+          f'err={(result.stderr or "").strip()!r})')
+    return None
+
+
+def release_from_network_manager(iface: str, net: HostNetwork, reporter: Reporter,
+                                 sleep=time.sleep):
+    if not net.nmcli:
+        return
+    result = net.run(nm_cmd(net, 'device', 'set', iface, 'managed', 'no'),
+                     timeout=NM_TIMEOUT)
+    if result.returncode != 0:
+        raise RuntimeError(
+            f'STOP: could not set {iface} unmanaged in NetworkManager: '
+            f'{(result.stderr or result.stdout).strip()}')
+    deadline = time.monotonic() + NM_TIMEOUT
+    state = ''
+    while True:
+        result = net.run(nm_cmd(net, '-g', 'GENERAL.STATE', 'device', 'show', iface),
+                         timeout=NM_TIMEOUT)
+        state = (result.stdout or '').strip()
+        # NM_DEVICE_STATE_UNMANAGED == 10; numeric, locale independent.
+        if result.returncode == 0 and re.fullmatch(r'10(?: \(.*\))?', state):
+            break
+        if time.monotonic() >= deadline:
+            raise RuntimeError(
+                f'STOP: NetworkManager still manages {iface} (state={state!r}); '
+                'it would flush the installer address after its DHCP timeout')
+        sleep(0.1)
+    reporter(f'HOST NETWORK: {iface} released from NetworkManager (state={state})')
+
+
+def iface_ipv4(iface: str):
+    """Primary IPv4 address of iface, or None. No subprocess, cheap per ACK."""
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
+        try:
+            res = fcntl.ioctl(sock.fileno(), SIOCGIFADDR,
+                              struct.pack('256s', iface.encode()[:15]))
+        except OSError:
+            return None
+    return socket.inet_ntoa(res[20:24])
+
+
 def configure_ncm(iface: str, net: HostNetwork, reporter: Reporter):
     net.check_alive()
     reporter('Configuring host NCM interface before starting stream server ...')
+    release_from_network_manager(iface, net, reporter)
     for args in (
         [net.ip, 'link', 'set', 'dev', iface, 'up'],
         [net.ip, '-4', 'addr', 'replace', f'{BIND}/24', 'dev', iface],
@@ -609,37 +735,63 @@ def wait_for_acm(baseline_acm, reporter: Reporter, wait_seconds: int,
                  lookup=usb_parent, devices_fn=None, opener=open_port, net=None):
     deadline = time.monotonic() + wait_seconds if wait_seconds > 0 else None
     seen_errors = set()
+    denied_since = {}
+    intermediate = None
+    intermediate_gone = False
+    intermediate_names = set()
     while deadline is None or time.monotonic() < deadline:
         if net is not None:
             net.check_alive()
         if devices_fn is None:
-            candidates = acm_candidates(baseline_acm, lookup=lookup)
+            linux, uboot = acm_scan(
+                baseline_acm, lookup=lookup, disappearing=intermediate_names)
         else:
-            candidates = acm_candidates(
-                baseline_acm, devices_fn(), lookup=lookup)
-        if candidates:
-            device, parent = candidates[0]
-            try:
-                fd = opener(device, parent)
-                reporter(f'USB ACM ready: {acm_label(device)}')
-                return fd, device, parent
-            except OSError as exc:
-                if exc.errno in (13, 1):
-                    raise RuntimeError(
-                        f'STOP: permission denied opening {device}: {exc}. '
-                        'Do not retry this attempt; preserve logs.') from exc
-                key = (device, exc.errno)
-                if key not in seen_errors:
-                    seen_errors.add(key)
-                    reporter(f'waiting for {device}: {exc}')
+            linux, uboot = acm_scan(
+                baseline_acm, devices_fn(), lookup=lookup,
+                disappearing=intermediate_names)
+        if uboot:
+            device, parent = uboot[0]
+            intermediate_names.add(Path(device).name)
+            if intermediate != (device, parent):
+                reporter('Expected intermediate U-Boot USB ACM: '
+                         f'{acm_label(device, UBOOT_USB_IDS)}; not opening it, '
+                         'waiting for disconnection ...')
+                intermediate = (device, parent)
+            intermediate_gone = False
+        else:
+            if intermediate is not None and not intermediate_gone:
+                reporter('Intermediate U-Boot USB ACM disconnected; '
+                         'waiting for Linux installer USB ACM ...')
+                intermediate_gone = True
+            if linux:
+                device, parent = linux[0]
+                try:
+                    fd = opener(device, parent)
+                    reporter(f'USB ACM ready: {acm_label(device)}')
+                    return fd, device, parent
+                except OSError as exc:
+                    if exc.errno in (13, 1):
+                        # devtmpfs creates the node root-only; udev applies the
+                        # uucp group moments later. Only a persistent denial is fatal.
+                        first = denied_since.setdefault(device, time.monotonic())
+                        if time.monotonic() - first >= PERMISSION_GRACE:
+                            raise RuntimeError(
+                                f'STOP: permission denied opening {device} for '
+                                f'{PERMISSION_GRACE:.0f}s: {exc}. Check that this '
+                                'user is in the serial-device group (uucp/dialout). '
+                                'Do not retry this attempt; preserve logs.') from exc
+                    key = (device, exc.errno)
+                    if key not in seen_errors:
+                        seen_errors.add(key)
+                        reporter(f'waiting for {device}: {exc}')
         time.sleep(0.02 if devices_fn is None else 0)
     raise RuntimeError(
         f'STOP: timed out after {wait_seconds}s waiting for installer USB ACM. '
         'Do not retry this attempt; preserve logs.')
 
 
-def acm_label(device: str) -> str:
-    return f'{device} usb={":".join(USB_IDS)}'
+def acm_label(device: str, ids=USB_IDS) -> str:
+    return f'{device} usb={":".join(ids)}'
 
 
 def make_revalidate(fd, acm, acm_parent, baseline_acm, baseline_net,
@@ -668,7 +820,7 @@ def make_revalidate(fd, acm, acm_parent, baseline_acm, baseline_net,
             ncms = ncm_candidates(baseline_net)
             check(not ncms or (len(ncms) == 1 and ncms[0][1] == acm_parent),
                   'STOP: installer NCM candidate does not match the ACM USB device')
-            acms = acm_candidates(baseline_acm)
+            acms = acm_candidates(baseline_acm, allow_uboot=False)
             check(acms == [(acm, acm_parent)],
                   f'STOP: installer ACM candidate set changed: {acms!r}')
         else:
@@ -678,9 +830,20 @@ def make_revalidate(fd, acm, acm_parent, baseline_acm, baseline_net,
             check(Path('/sys/class/net', iface).exists(),
                   f'STOP: installer NCM interface disappeared: {iface}')
         if ncm_state.get('ready'):
+            address = iface_ipv4(iface)
+            check(address == BIND,
+                  f'STOP: host address {BIND} was removed from {iface} '
+                  f'(now {address}); another host network service reconfigured '
+                  'the installer interface and the stream cannot continue')
             thread = server_holder.get('thread')
             check(thread is not None and thread.is_alive(),
                   'STOP: stream server stopped unexpectedly')
+        # Asynchronous failures may be published during the checks above.
+        net.check_alive()
+        if server_errors:
+            raise ValueError(f'STOP: stream server failure: {server_errors[0]}')
+        if ncm_state.get('error') is not None:
+            raise ValueError(f'STOP: NCM/server setup failed: {ncm_state["error"]}')
     return revalidate
 
 
@@ -733,6 +896,8 @@ def main(argv=None) -> int:
     store = None
     net = None
     ncm_stop = threading.Event()
+    server_errors = []
+    ncm_state = {'ready': False, 'iface': None, 'parent': None, 'error': None}
     try:
         capture_base.mkdir(parents=True, exist_ok=True, mode=0o700)
         run_dir = Path(tempfile.mkdtemp(
@@ -770,10 +935,8 @@ def main(argv=None) -> int:
         reporter('Waiting for the new installer USB ACM device ...')
         fd, acm, acm_parent = wait_for_acm(
             baseline_acm, reporter, args.wait_seconds, net=net)
-        server_errors = []
         server_status = {}
         server_holder = {}
-        ncm_state = {'ready': False, 'iface': None, 'parent': None, 'error': None}
 
         def ncm_worker():
             deadline = time.monotonic() + (
@@ -844,6 +1007,10 @@ def main(argv=None) -> int:
         return 130
     except BaseException as exc:
         safe_report(reporter, f'FAILED: {exc}')
+        for err in server_errors:
+            safe_report(reporter, f'STREAM SERVER ERROR: {err}')
+        if ncm_state.get('error') is not None:
+            safe_report(reporter, f'NCM/SERVER SETUP ERROR: {ncm_state["error"]}')
         safe_report(reporter, 'STOP: do not retry this attempt. If the installer '
                     'booted, the write lease will expire and the phone should power '
                     'off; if it does not, hold Power until it restarts.')

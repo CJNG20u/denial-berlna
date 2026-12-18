@@ -139,17 +139,23 @@ def supervise(fd, log, state=None, before_ack=None):
         data = os.read(fd, 65536)
         require(data and os.write(log, data) == len(data))
         pending.extend(data)
+        # Validate every complete buffered record before any ACK is sent, so a
+        # STOP or fault that arrived with a lease is never acknowledged.
+        acks = []
         while b'\n' in pending:
             end = pending.index(10) + 1
             ack = state.accept(bytes(pending[:end]))
             del pending[:end]
             if ack:
-                os.fsync(log)
-                require(time.monotonic() < min(stop, deadline))
-                if before_ack is not None:
-                    before_ack()
-                require(time.monotonic() < min(stop, deadline) and os.write(fd, ack) == len(ack))
-                deadline = time.monotonic() + 3
+                acks.append(ack)
+        if acks:
+            os.fsync(log)
+            require(time.monotonic() < min(stop, deadline))
+            if before_ack is not None:
+                before_ack()
+            out = b''.join(acks)
+            require(time.monotonic() < min(stop, deadline) and os.write(fd, out) == len(out))
+            deadline = time.monotonic() + 3
         require(len(pending) <= 8194)
     require(not pending)
     os.fsync(log)

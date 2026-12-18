@@ -1,8 +1,12 @@
 # Permanent Phonewave installation · staged operation and stage 1 approval request
 
-**Status: stage 1 attempts 1 and 2 consumed, both incomplete. The final
-host-only release is software-prepared and independently reviewed for
-handover only (see [final review](phonewave-installer-final-review.md)).
+**Status: stage 1 attempts 1 and 2 consumed, both incomplete; a later manual
+run of the final release stopped during USB discovery before opening a serial
+device (see the post-handover fix in
+[phase-4-progress.md](phase-4-progress.md)). The final host-only release is
+software-prepared and independently reviewed for handover only (see
+[final review](phonewave-installer-final-review.md)), with the subsequent
+U-Boot-to-Linux USB discovery correction recorded in the progress checkpoint.
 The human owner performs physical operations manually using
 [docs/install-berlna.md](../docs/install-berlna.md); no agent device access,
 boot, flash, persistent write or retry is authorized by this file.**
