@@ -77,3 +77,16 @@ supervision, rejected shutdown cache sync, and startup proof requiring
 boot_a to have been replaced first. Original private w_oy4jps pair
 rejected and preserved. The revised pair above addresses these findings
 in source and requires its own review.
+
+**Verified** by separate Codex CLI (GPT-6) at
+07335a1ccdbb960f49f82ed6625b53fc4b9df149 against 33761e9. **PASS for
+host candidates only**. All 22 manifest checks, both kernel and image
+pins, FIT placement, embedded installer, guard, bindroot, init and monitor
+fixtures passed. The four findings were resolved in source. No physical
+clearance. The reviewer excluded uncommitted changes.
+
+**Host monitor follow-up.** The #27 log places the last UFS denial after
+init starts. Require the exact 35 ordered discovery denials up to the
+first sample, including those crossing init. Reject extra or changed
+denials and faults during the monitored session. Normalize one terminal
+CRLF only for parsing. Preserve the raw log. No image change.

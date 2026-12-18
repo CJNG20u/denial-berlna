@@ -5,6 +5,14 @@ import select
 import stat
 import time
 
+from phase9_events import EXPECTED
+
+DENIALS = tuple(row.removeprefix('<3> ').encode() for row in EXPECTED)
+EARLY_NOTICES = {
+    b'qcom-smem smem: Found an unknown type of DRAM info struct (size = 216)',
+    b'msm_dpu ae01000.display-controller: no GPU device was found',
+}
+
 
 def require(ok):
     if not ok:
@@ -15,10 +23,14 @@ class Capture:
     def __init__(self):
         self.sequence = None
         self.started = self.final = self.done = False
+        self.denials = 0
+        self.notices = set()
         self.samples = []
         self.challenges = set()
 
     def accept(self, line):
+        if line.endswith(b"\r\n"):
+            line = line[:-2] + b"\n"
         require(not self.done and line.endswith(b'\n') and len(line) <= 8194)
         if self.final:
             require(line == b'P10 INSTALL COMPLETE readback=verified\n')
@@ -34,14 +46,23 @@ class Capture:
             self.sequence = seq
             text = item[3]
             require(not re.search(rb'BUG:|WARNING:|Oops:|Kernel panic|I/O error|P10 .*refused|thermal timeout|Call trace:', text))
-            if self.started:
-                require(int(item[1]) % 8 > 3)
+            # UFS discovery can finish after PID 1 starts. Only the exact
+            # ordered kernel denials may cross INIT, never the first ACK.
+            priority = int(item[1])
+            if priority % 8 <= 3:
+                require(priority == 3 and not self.challenges)
+                if not self.started and text in EARLY_NOTICES:
+                    require(text not in self.notices)
+                    self.notices.add(text)
+                else:
+                    require(self.denials < len(DENIALS) and text == DENIALS[self.denials])
+                    self.denials += 1
             if text == b'BERLNA-DIAG: INSTALL INIT':
                 require(not self.started)
                 self.started = True
             return
         match = re.fullmatch(rb'LEASE ([0-9a-f]{16}) (sample|finish)((?: [0-9]{1,5}){8})\n', line)
-        require(self.started and match and match[1] not in self.challenges)
+        require(self.started and self.denials == len(DENIALS) and match and match[1] not in self.challenges)
         self.challenges.add(match[1])
         values = list(map(int, match[3].split()))
         require(all(10240 <= x <= 40960 for x in values[:4]) and values[4] == 37000

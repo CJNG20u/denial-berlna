@@ -2358,3 +2358,10 @@ the mount function on virtio, bypassing the physical GPT path. Local
 test-phonewave-install-monitor.py passed. No CI or device operation.
 Host AVB descriptor comparison of three available Android boot candidates
 found zero exact matches for the signed 54415360-byte slot-A extent.
+
+**Verified, 07335a1** — independent CLI re-review passed the four host
+corrections only. ARM64 guest challenge/ACK fixture exposed CRLF framing.
+Subsequent host monitor regression passed with #27's actual 35 denials
+crossing init, CRLF, missing and altered records, gap, thermal fault,
+duplicate ACK challenge and private socket capture. Images unchanged.
+No CI, physical qualification, phone access or persistent write.
