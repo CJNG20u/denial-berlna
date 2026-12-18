@@ -2469,3 +2469,29 @@ averaged about 196 MB/s during write progress so its full write projects near
 20 min, within the 3600 s kernel write session and 4500 s total deadline
 (readback duration still unmeasured). Do not treat the partial userdata as
 resumable state.
+
+**Final software preparation and handover (2026-12-18).** The final private
+release is packaged at
+`../denial-berlna-out/phonewave-berlna/release/berlna-standalone/` with
+`installer.img` (`f453cb2c...`), preserved working `boot_a.img`
+(`f6413505...`), full logical official `userdata.ext4` (`fe8caf88...`), the
+manual host runner `install-berlna.py`, helper modules, `README.md` and
+`SHA256SUMS` (`d192f9cfcf8f1c39760a9c328343db369ec3a5dd2b2e70d89b71bb29bce54002`).
+Thermal policy is consistent between host and kernel (board 10240–45000 raw
+inclusive, PM7325 37000, battery 10000–<40000, GPU 10000–<55000, critical
+60000); physical confinement, FUA/session/epoch checks and the working
+kernel/touchscreen/GPU/firmware/storage protections are unchanged. The manual
+procedure, exact copy-and-paste commands and emergency recovery steps are in
+[docs/install-berlna.md](../docs/install-berlna.md).
+
+**Independent software review.** At final source commit `ab99edf8` the
+AGENTS.md-authorized separate Kimi K3.1 Pro OpenCode session returned **GO for
+software preparation/handover only** after focused re-review of all prior
+findings; the report is
+[phonewave-installer-final-review.md](phonewave-installer-final-review.md). It
+verified release manifests, FIT/kernel identity, preserved boot image,
+thermal/confinement consistency, host supervision evidence/HTTP/USB/timing
+controls, and the operator command/recovery guide. The review grants no
+physical-operation authorization; the owner performs all phone operations
+manually. No physical test, device access, ADB/fastboot command, flash, mount
+or retry was performed by the developer.

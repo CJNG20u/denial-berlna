@@ -138,6 +138,18 @@ separately passed with the actual #27 denials and with those messages
 injected before the first sample in an ARM64 QEMU challenge capture.
 No physical authorization.
 
+**Final software handover review.** Independent Kimi K3.1 Pro review at
+source commit `ab99edf8` returned **GO for software preparation/handover
+only** for the final private release
+`../denial-berlna-out/phonewave-berlna/release/berlna-standalone/`
+(`SHA256SUMS`
+`d192f9cfcf8f1c39760a9c328343db369ec3a5dd2b2e70d89b71bb29bce54002`). It
+verified release artifacts, rebuilt installer kernel, preserved working
+`boot_a`, thermal/confinement consistency, host supervision and the manual
+guide/emergency commands. The independent review grants no physical-operation
+authorization; the owner performs manual operations. See
+[final review](phonewave-installer-final-review.md).
+
 **Post-attempt-2 thermal delta (host only).** `tools/standalone/physical-abi.h`
 and `kernel/phase9/physical-window.h` plus
 `scripts/host/phonewave_install_monitor.py` now enforce the shared per-zone

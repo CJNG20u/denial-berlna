@@ -1,10 +1,14 @@
 # Permanent Phonewave installation · staged operation and stage 1 approval request
 
-**Status: stage 1 attempts 1 and 2 consumed, both incomplete. A new
-host-only installer candidate awaits independent review and fresh explicit
-written owner approval. No device access, boot, flash, persistent write or
-retry is authorized by this file.** Target: the privately identified
-XT2141-2 RETUS `berlna`, slot A, current Android `T1RM33.1-110-17-8-2`.
+**Status: stage 1 attempts 1 and 2 consumed, both incomplete. The final
+host-only release is software-prepared and independently reviewed for
+handover only (see [final review](phonewave-installer-final-review.md)).
+The human owner performs physical operations manually using
+[docs/install-berlna.md](../docs/install-berlna.md); no agent device access,
+boot, flash, persistent write or retry is authorized by this file.**
+Target: the privately identified XT2141-2 RETUS `berlna`, slot A, current
+Android `T1RM33.1-110-17-8-2` (Android availability may be affected after the
+interrupted userdata attempt; see the Android-unavailable stop condition).
 
 ## Attempt 1 outcome (2026-12-18)
 
@@ -126,7 +130,11 @@ The clean operator release is packaged at private
 `../denial-berlna-out/phonewave-berlna/release/berlna-standalone/` with
 `installer.img`, `boot_a.img`, `userdata.ext4`, `install-berlna.py`,
 `README.md` and `SHA256SUMS`; the manual procedure and recovery steps are
-in [docs/install-berlna.md](../docs/install-berlna.md).
+in [docs/install-berlna.md](../docs/install-berlna.md). Independent software
+review at source commit `ab99edf8` returned **GO for software
+preparation/handover only** (`SHA256SUMS`
+`d192f9cfcf8f1c39760a9c328343db369ec3a5dd2b2e70d89b71bb29bce54002`); it grants
+no physical-operation authorization.
 
 ## 1. Critical blocker disposition
 
@@ -136,7 +144,7 @@ in [docs/install-berlna.md](../docs/install-berlna.md).
 | Official Motorola 17-12 firmware as emergency alternative | **Verified offline (Phase 4.6; package unchanged).** Complete official `T1RMS33.1-110-17-12` Software Fix package: 26/26 manifest MD5s, AVB signatures under the same key, `boot`/`vendor_boot`/`dtbo` hashes, all four super hashtrees and all 38 GPT partition sizes verified. It is a valid emergency restore target **to 17-12**, not 17-8-2. Rollback compatibility: installed AVB rollback 34 and HAB 34 → package 37/37; newer 240717 bootloader is not older than installed 240529, anti-rollback sum remains `009`, so the move is forward-compatible. **Limitations:** one-way move (return to 17-8-2 is blocked after it); both `flashfile.xml` and `servicefile.xml` flash `gpt.bin` and `bootloader.img`, which if interrupted has no verified blankflash recovery; both erase `carrier` and `ddr`, and `flashfile.xml` also erases `userdata` and `metadata` (owner data loss already accepted); Software Fix behavior on this unlocked/Magisk-patched unit is untested; offline HAB root trust is not independently established; using it changes ABL, so the captured ABL memory-map evidence no longer describes the running loader. It is **not required** for stage 1 and is not a substitute for preserving ABL/GPT/slot metadata. |
 | Forced reset and recovery timing | **Resolved from existing physical evidence as far as brick prevention requires.** Holding Power until the phone restarts was physically performed by the owner in boots 1–3 (Phase 5D `ro.boot.bootreason=hardware_reset`, Phase 5F and subsequent returns) and the owner recovered the unit with the physical Power key after boots #18, #23 and #26. Manual bootloader entry using Power + Volume Down was performed in R3/R3c and again for boots #24, #26 and #27. The exact hold duration in seconds was not measured; the operational requirement is simply that the owner remains present and holds Power until the power cycle, then uses Power + Volume Down for bootloader entry. Stage 1 needs no timed software recovery window: the installer powers off on completion or any stop, and the host has no device-write authority. |
 | Physical FUA, write duration and live monitor behavior | Fail-closed physical unknowns, not additional pre-approval blockers. The reviewed installer refuses to arm before any write if physical FUA is absent, the thermal witness is not fresh, the six-LUN GPT/bindings/UUID do not match, or the host stream is invalid. Duration is bounded by the 3600 s kernel session and 4500 s init deadline; expected write/readback time remains an Assumption with no measured physical throughput. |
-| Reviewed installer and permanent images | `UNREVIEWED-w8gsii1k/` was the attempt 1/2 pair and is preserved. `UNREVIEWED-dgcirx7i/` is the new host-only pair: `boot_a.img` is byte-identical, while `installer.img` changes only by the rebuilt kernel with the 45000 ceiling. Both new manifests, the stream pins and host checks pass; independent review and fresh owner approval are required before use. |
+| Reviewed installer and permanent images | `UNREVIEWED-w8gsii1k/` was the attempt 1/2 pair and is preserved. The final release `release/berlna-standalone/` reuses `UNREVIEWED-dgcirx7i/`: `boot_a.img` is byte-identical, while `installer.img` changes only by the rebuilt kernel with the 45000 ceiling. Both manifests, stream pins, host checks and independent software handover review (`ab99edf8`) pass. Physical operations remain owner-controlled and require the applicable gates. |
 
 **Genuine brick-prevention boundary.** Never touch bootloader firmware, GPT,
 `vbmeta*`, the active slot, `super`, `metadata`, `boot_b`, `vendor_boot`,
@@ -170,8 +178,8 @@ boot` of the RAM-only installer image, and the persistent rewrite of the
 logical 237,371,371,520-byte `userdata` partition performed automatically by
 that boot.
 
-- **Artifact and proposed command** from the repository root (final release
-  candidate, pending independent review and fresh approval):
+- **Artifact and manual command** from the repository root (final release,
+  independently reviewed for software handover only):
   `fastboot boot ../denial-berlna-out/phonewave-berlna/release/berlna-standalone/installer.img`
 - **Automatic behavior inside that boot (actual order):** verify all six
   mirrored GPTs, userdata UUID and target geometry; start the eight-zone
