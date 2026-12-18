@@ -84,6 +84,9 @@ if mode == 'timing_contradictory' and name == os.environ.get('FAKE_QUERY_TARGET'
     print(f"{name}: {values.get(name, 'unknown')}")
     print(f"Finished. Total time: 0.001s FAILED {name}: no")
     sys.exit(0)
+if mode == 'failed_timing_contradictory':
+    print(f"Finished. Total time: 0.001s FAILED {name}: no")
+    sys.exit(1)
 if mode == 'no_device':
     print('fastboot: error: no devices found')
     sys.exit(1)
@@ -486,7 +489,8 @@ with tempfile.TemporaryDirectory() as tmp:
                 good + 'Finished. Total time: 0.001s\nFinished. Total time: 0.002s\n',
                 good + 'Finished. Total time: oops\n'):
             assert monitor.parse_query_output(bad, name, expected) is None, bad
-    for mode in ('prefixed_contradictory', 'timing_contradictory'):
+    for mode in ('prefixed_contradictory', 'timing_contradictory',
+                 'failed_timing_contradictory'):
         for target in query_names:
             saved = {k: os.environ.get(k) for k in (
                 'PHONEWAVE_FASTBOOT', 'FAKE_FASTBOOT_MODE', 'FAKE_QUERY_TARGET')}
@@ -549,6 +553,34 @@ with tempfile.TemporaryDirectory() as tmp:
         late_launch.tick(0.0, observation_deadline=0.75)
         assert late_launch.proc is None and late_launch.index == 0
         late_launch.stop()
+
+        # Final observation callback crossing the command deadline must not
+        # allow any of the four query positions to commit.
+        for idx, (name, expected) in enumerate(monitor.EXPECTED_QUERIES):
+            final_race = monitor.QueryRunner()
+            final_race.index = idx
+            final_race.identity = idx > 0
+            final_race.clock = lambda: clock[0]
+            clock[0] = 0.0
+            final_race.tick(0.0, window_check=lambda: True)
+            for _ in range(100):
+                if final_race.proc.poll() is not None:
+                    break
+                time.sleep(.01)
+            clock[0] = 0.749
+            calls = [0]
+
+            def racing_check():
+                calls[0] += 1
+                if calls[0] == 3:
+                    clock[0] = 0.751
+                return True
+
+            final_race.tick(0.0, window_check=racing_check)
+            assert calls[0] >= 3, calls
+            assert final_race.index == idx and name not in final_race.values, (
+                idx, name, final_race.values)
+            final_race.stop()
     finally:
         for k, v in saved.items():
             if v is None:
@@ -568,6 +600,31 @@ with tempfile.TemporaryDirectory() as tmp:
     late_probe, _ = synthetic_monitor(monitor, EXPECTED)
     late_probe.feed(f'[{stamp_prefix(base + 0.2)}] ignored', 3.05)
     assert 'late evidence' in late_probe.errors, late_probe.errors
+
+    # Wall-clock observation expiry rejects buffered qualification evidence
+    # while the monotonic window is still open and still allows THERM safety lines.
+    old_time = monitor.time
+
+    class WallLateClock:
+        def monotonic(self):
+            return 2.95
+
+        def time(self):
+            return base + 3.30
+
+    try:
+        monitor.time = WallLateClock()
+        wall_late, _ = synthetic_monitor(monitor, EXPECTED)
+        wall_ext4 = (f'[{stamp_prefix(base + 2.9)}] K[    0.900000] <3> '
+                     "EXT4-fs (sdb27): VFS: Can't find ext4 filesystem")
+        wall_late.feed(wall_ext4, 2.95)
+        assert 'late evidence' in wall_late.errors, wall_late.errors
+        assert wall_late.ext4 == 0
+        wall_therm, _ = synthetic_monitor(monitor, EXPECTED)
+        wall_therm.feed(f'[{stamp_prefix(base + 2.95)}] ' + thermal(1.97), 2.95)
+        assert not wall_therm.errors, wall_therm.errors
+    finally:
+        monitor.time = old_time
 
     replay_late_shell, base = synthetic_monitor(
         monitor, EXPECTED, replay=True, shell_offset=None)
@@ -596,6 +653,7 @@ with tempfile.TemporaryDirectory() as tmp:
     qstate.queries_complete_at = base + 1.0
     qstate.owner_mtime = base + 1.0
     qstate.qual_values = {name: expected for name, expected in monitor.EXPECTED_QUERIES}
+    monitor.record_queries(qdir, qstate)
     pre_tmp = qdir / 'rescue-qualification.txt.tmp'
     pre_tmp.write_text('keep-me\n')
     try:
@@ -639,7 +697,28 @@ with tempfile.TemporaryDirectory() as tmp:
     qstate.errors.clear()
     assert not monitor.validate_evidence(qdir, qstate), qstate.errors
     os.utime(qdir / 'owner.ok', (base + 1.0, base + 1.0))
+    (qdir / 'owner.ok').write_text('  SCREEN-OK \n')
+    os.utime(qdir / 'owner.ok', (base + 1.0, base + 1.0))
+    qstate.errors.clear()
+    assert not monitor.validate_evidence(qdir, qstate), qstate.errors
+    assert monitor.load_qualification(qdir) is None
+    (qdir / 'owner.ok').write_text('SCREEN-OK\n')
+    os.utime(qdir / 'owner.ok', (base + 1.0, base + 1.0))
+    for key in ('shell-ready', 'observation-deadline', 'queries-complete', 'owner-mtime'):
+        mutated = '\n'.join(
+            f'{key}=0' + line.split('=', 1)[1] if line.startswith(key + '=') else line
+            for line in good_qual.splitlines()) + '\n'
+        (qdir / 'rescue-qualification.txt').write_text(mutated)
+        qstate.errors.clear()
+        assert not monitor.validate_evidence(qdir, qstate), key
+    (qdir / 'rescue-qualification.txt').write_text(good_qual)
+    qstate.errors.clear()
+    assert monitor.validate_evidence(qdir, qstate), qstate.errors
 
+    (qdir / 'rescue-qualification.txt').write_text(
+        shift_qual_timestamp(good_qual, 'queries-complete', .009))
+    assert monitor.load_qualification(qdir) is None
+    (qdir / 'rescue-qualification.txt').write_text(good_qual)
     shell_ms = 1800000000123
     shell_stamp = shell_ms / 1000
     for delta_ms, ok in ((2998, False), (2999, True), (3000, True),
@@ -775,7 +854,7 @@ with tempfile.TemporaryDirectory() as tmp:
     for mutation in ('missing_qual', 'bad_query', 'bad_session', 'missing_owner', 'stale_owner'):
         moved = tmp / f'q-{mutation}'
         moved.mkdir()
-        for name in ('acm.log', 'owner.ok', 'rescue-qualification.txt'):
+        for name in ('acm.log', 'owner.ok', 'queries.txt', 'rescue-qualification.txt'):
             src = root / name
             if src.exists():
                 (moved / name).write_text(src.read_text())
@@ -853,7 +932,17 @@ with tempfile.TemporaryDirectory() as tmp:
 
         def fake_send(path, command):
             sent.append(command)
+            if command == monitor.RETURN:
+                if name == 'global-buffered' and command == monitor.PROBE:
+                    clock.now = 55.2
+                stamp = stamp_prefix(clock.time())
+                with log.open('a') as handle:
+                    handle.write(f'[{stamp}] >>> {monitor.RETURN}\n')
+                    handle.write(f'[{stamp}] Rebooting.\n')
+                    handle.write(f'# device disappeared {stamp}\n')
             if command == monitor.PROBE and verified:
+                if name == 'global-buffered' and command == monitor.PROBE:
+                    clock.now = 55.2
                 stamp = stamp_prefix(clock.time())
                 with log.open('a') as handle:
                     handle.write(f'[{stamp}] >>> {monitor.PROBE}\n')
@@ -884,13 +973,17 @@ with tempfile.TemporaryDirectory() as tmp:
             monitor.time = old_time
             monitor.send = old_send
             monitor.QueryRunner = old_queries
-        if verified:
+        if name == 'global-buffered':
+            assert sent == [monitor.PROBE] and 'no verified console' in message, (message, sent)
+        elif verified:
             assert sent == [monitor.PROBE, monitor.RETURN], (message, sent, output.getvalue())
+            assert 'return confirmation and disconnect observed' in output.getvalue(), message
             assert 'global deadline' in output.getvalue(), output.getvalue()
         else:
             assert not sent, (message, sent, output.getvalue())
             assert 'no verified console' in message, (message, output.getvalue())
 
+    global_deadline_case('global-buffered', True)
     global_deadline_case('global-verified', True)
     global_deadline_case('global-unverified', False)
     print('PASS Phonewave monitor PTY lifecycle, queries, owner handshake, replay and refusals')

@@ -33,7 +33,8 @@ EXPECTED_QUERIES = (
     ('partition-size:userdata', '0x37446fb000'),
     ('max-download-size', '0x40000000'),
 )
-OWNER_TOKEN = 'SCREEN-OK'
+OWNER_TOKEN = b'SCREEN-OK'
+OWNER_FILE_TEXTS = (OWNER_TOKEN, OWNER_TOKEN + b'\n')
 QUERY_TIMEOUT = 0.75
 QUERY_RETRY = 0.10
 SHELL_RESPONSE_TIMEOUT = 4.0
@@ -61,6 +62,10 @@ def canonical_seconds(value):
     return f'{value:.6f}'
 
 
+def valid_owner_text(text):
+    return text in OWNER_FILE_TEXTS
+
+
 def validated_owner_mtime(root, state, expected_mtime=None):
     path = root / 'owner.ok'
     try:
@@ -75,7 +80,7 @@ def validated_owner_mtime(root, state, expected_mtime=None):
         state.fail('invalid owner confirmation')
         return None
     try:
-        text = path.read_text(errors='replace').strip()
+        text = path.read_bytes()
         after = path.lstat()
     except FileNotFoundError:
         state.fail('owner confirmation missing')
@@ -88,7 +93,7 @@ def validated_owner_mtime(root, state, expected_mtime=None):
             after.st_mtime_ns != info.st_mtime_ns):
         state.fail('owner evidence changed')
         return None
-    if text != OWNER_TOKEN:
+    if not valid_owner_text(text):
         state.fail('invalid owner confirmation')
         return None
     if (expected_mtime is not None and
@@ -109,11 +114,22 @@ def check_owner(root, state, expected_mtime=None):
     return validated_owner_mtime(root, state, expected_mtime) is not None
 
 
+def query_record(session, completed, values):
+    lines = [session, canonical_seconds(completed)]
+    lines.extend(f'{name}={values[name]}' for name, _ in EXPECTED_QUERIES)
+    return ('\n'.join(lines) + '\n').encode()
+
+
+def record_queries(root, state):
+    with (root / 'queries.txt').open('xb') as stream:
+        stream.write(query_record(state.handoff_iso, state.queries_complete_at, state.qual_values))
+
+
 def load_qualification(root):
     if lstat_regular(root / 'owner.ok', 64) is None:
         return None
     try:
-        if (root / 'owner.ok').read_text(errors='replace').strip() != OWNER_TOKEN:
+        if not valid_owner_text((root / 'owner.ok').read_bytes()):
             return None
     except OSError:
         return None
@@ -157,6 +173,12 @@ def load_qualification(root):
     if (not math.isfinite(shell_ready) or not math.isfinite(deadline) or
             not math.isfinite(queries_done) or not math.isfinite(owner_mtime)):
         return None
+    for key, parsed in (('shell-ready', shell_ready),
+                        ('observation-deadline', deadline),
+                        ('queries-complete', queries_done),
+                        ('owner-mtime', owner_mtime)):
+        if values[key] != canonical_seconds(parsed):
+            return None
     if (canonical_seconds(deadline) !=
             canonical_seconds(shell_ready + OBSERVATION_SECONDS)):
         return None
@@ -167,6 +189,13 @@ def load_qualification(root):
     except OSError:
         return None
     if canonical_seconds(actual) != values['owner-mtime']:
+        return None
+    record = root / 'queries.txt'
+    try:
+        if (lstat_regular(record) is None or
+                record.read_bytes() != query_record(values['session'], queries_done, values)):
+            return None
+    except OSError:
         return None
     result = {
         'session': values['session'], 'shell-ready': shell_ready,
@@ -247,6 +276,7 @@ def write_qualification(root, state):
 
 
 QUERY_SUMMARY = re.compile(r'Finished\. Total time: [0-9]+(?:\.[0-9]+)?s')
+QUERY_TRANSIENT_ERROR = 'fastboot: error: no devices found'
 
 
 def parse_query_output(out, name, expected):
@@ -267,15 +297,6 @@ def parse_query_output(out, name, expected):
             continue
         return None
     return (name, expected) if response else None
-
-
-def has_keyed_query_line(lines):
-    prefixes = tuple(f'{name}:' for name, _ in EXPECTED_QUERIES)
-    for text in lines:
-        rest = text[len('(bootloader) '):] if text.startswith('(bootloader) ') else text
-        if rest.startswith(prefixes):
-            return True
-    return False
 
 
 class QueryRunner:
@@ -379,16 +400,16 @@ class QueryRunner:
             if rc == 0:
                 matched = parse_query_output(out, name, expected)
                 if matched == (name, expected):
+                    if window_check is not None and not window_check():
+                        self.errors.add('late query')
+                        self.done = True
+                        return
                     commit = self.clock()
                     if (commit >= self.deadline or
                             (observation_deadline is not None and
                              commit > observation_deadline)):
                         if not self.stopped:
                             self.next = commit + QUERY_RETRY
-                        return
-                    if window_check is not None and not window_check():
-                        self.errors.add('late query')
-                        self.done = True
                         return
                     if self.index > 0 and not self.identity:
                         self.errors.add('rescue identity missing')
@@ -400,7 +421,7 @@ class QueryRunner:
                     self.index += 1
                     if self.index == len(EXPECTED_QUERIES):
                         self.done = True
-                    self.next = self.clock()
+                    self.next = commit
                     return
                 if not lines:
                     self.next = completed + QUERY_RETRY
@@ -408,11 +429,12 @@ class QueryRunner:
                 self.errors.add('invalid rescue query')
                 self.done = True
                 return
-            if has_keyed_query_line(lines):
-                self.errors.add('invalid rescue query')
-                self.done = True
+            nonempty = [text for text in lines if text]
+            if not nonempty or nonempty == [QUERY_TRANSIENT_ERROR]:
+                self.next = completed + QUERY_RETRY
                 return
-            self.next = completed + QUERY_RETRY
+            self.errors.add('invalid rescue query')
+            self.done = True
             return
         if self.next is not None and now < self.next:
             return
@@ -546,13 +568,16 @@ class Monitor:
         if self.last is not None and stamp < self.last:
             return self.fail('clock regression')
         self.last = stamp
-        if self.start is None or stamp < self.start or stamp-self.start > (60 if self.sent else 55):
+        if self.start is None or stamp < self.start or stamp-self.start > (60 if self.sent or self.returning else 55):
             return self.fail('deadline')
         if self.stamp is not None and stamp-self.stamp > 3:
             return self.fail('thermal gap')
+        live_wall_late = (not self.replay and self.shell_ready is not None and
+                          time.time() > self.observation_deadline + TIME_TOLERANCE)
         if (self.shell_ready_stamp is not None and not self.returning and not self.sent and
                 ((stamp > self.observation_deadline + TIME_TOLERANCE) or
-                 (not self.replay and now > self.shell_ready + OBSERVATION_SECONDS))) and (
+                 (not self.replay and (now > self.shell_ready + OBSERVATION_SECONDS or
+                                       live_wall_late)))) and (
                 body != '>>> ' + RETURN):
             if not (body.startswith('BERLNA-DIAG: THERM ') or
                     body.startswith('BERLNA-DIAG: WATCH')):
@@ -610,6 +635,8 @@ class Monitor:
                 elif body == '>>> ' + RETURN and not self.sent:
                     self.sent = True
                     self.return_line_stamp = stamp
+                    if self.returning and self.errors:
+                        return
                     if self.shell_ready_stamp is None:
                         return self.fail('early return')
                     shell_ms = round(self.shell_ready_stamp * 1000)
@@ -717,7 +744,7 @@ def send(path, command):
 def run(root, baseline, replay=False):
     state = Monitor()
     state.replay = replay
-    limit = baseline + 20
+    limit = math.inf
     returning = False
     until = math.inf
     probed = False
@@ -730,12 +757,27 @@ def run(root, baseline, replay=False):
         for error in sorted(queries.errors):
             state.fail(error)
 
+    def expired():
+        nonlocal limit
+        if replay or returning or state.handoff is None:
+            return False
+        now = time.monotonic()
+        bound = min(state.handoff + 55, now + 55 - max(0, time.time() - state.start))
+        limit = min(limit, bound)
+        if time.monotonic() >= limit:
+            state.fail('global deadline')
+            return True
+        return False
+
     def request_return(now):
         nonlocal returning, until
         stop_queries()
+        expired()
         if state.abort_shell_ready is None:
             state.abort_shell_ready = state.shell_ready is not None
         if not state.abort_shell_ready:
+            if 'global deadline' in state.errors:
+                sys.exit('no verified console, owner power key required')
             print('OWNER POWER REQUIRED: abort before verified shell', flush=True)
             sys.exit('abort before verified shell, owner power key required')
         if state.errors:
@@ -752,7 +794,7 @@ def run(root, baseline, replay=False):
             sys.exit('invalid disconnect baseline')
         if not (root/'acm.cmd').is_fifo() or not (root/'acm.log').is_file():
             sys.exit('capture unavailable')
-        for qname in ('rescue-qualification.txt', 'rescue-qualification.txt.tmp'):
+        for qname in ('queries.txt', 'rescue-qualification.txt', 'rescue-qualification.txt.tmp'):
             qpath = root / qname
             if qpath.exists() or qpath.is_symlink():
                 sys.exit('capture not fresh')
@@ -769,6 +811,8 @@ def run(root, baseline, replay=False):
     print('armed', flush=True)
     try:
         while True:
+            if not replay and state.handoff is None and time.monotonic() >= baseline + 20:
+                sys.exit('handoff timeout')
             raw = (root/'acm.log').read_text(errors='replace')
             log = raw[:raw.rfind('\n')+1]
             if not log.startswith('# phase9 single Linux session\n'):
@@ -805,21 +849,24 @@ def run(root, baseline, replay=False):
                         state.fail('thermal gap')
                     if not state.errors and (returning or replay):
                         validate_evidence(root, state)
+                    if state.errors and returning and state.confirm and 'deadline' not in state.errors:
+                        print('return confirmation and disconnect observed, qualification rejected', flush=True)
                     if state.errors or not state.complete():
                         sys.exit(', '.join(sorted(state.errors)) or 'incomplete qualification')
                     print('console return, replay required' if not replay else 'capture verified')
                     return
-                if not replay and state.handoff is None and now >= limit:
+                if not replay and state.handoff is None and time.monotonic() >= baseline + 20:
                     sys.exit('handoff timeout')
-                state.feed(line, now)
-                if state.errors:
+                if expired():
+                    break
+                state.feed(line, time.monotonic())
+                if state.errors and not returning:
                     break
             previous = log
             if replay:
                 sys.exit(', '.join(sorted(state.errors)) or 'incomplete return')
             if state.handoff is not None:
-                elapsed = max(0, time.time()-state.start)
-                limit = min(state.handoff+55, now+55-elapsed)
+                expired()
                 if state.stamp is not None and time.time()-state.stamp > 3:
                     state.fail('thermal gap')
             if state.temp is not None and now-state.temp > 3:
@@ -841,7 +888,7 @@ def run(root, baseline, replay=False):
                     state.fail('late query')
                 elif observation_window_open(state):
                     queries.tick(now, obs_deadline,
-                                 window_check=lambda: observation_window_open(state))
+                                 window_check=lambda: not expired() and observation_window_open(state))
                     for error in sorted(queries.errors):
                         state.fail(error)
                     if (not state.errors and state.shell_ready is not None and
@@ -856,6 +903,11 @@ def run(root, baseline, replay=False):
                         else:
                             state.queries_ok = True
                             state.qual_values = dict(queries.values)
+                            try:
+                                record_queries(root, state)
+                            except OSError:
+                                state.fail('query record failed')
+            expired()
             if (state.console and state.handoff is not None and not state.owner_ok and
                     not state.errors):
                 if state.shell_ready is not None and not observation_window_open(state):
@@ -883,14 +935,19 @@ def run(root, baseline, replay=False):
                                 else:
                                     state.owner_ok = True
                                     state.owner_mtime = owner_mtime
+            expired()
             if state.queries_ok and state.owner_ok and state.handoff_iso is not None:
                 state.qual_session = state.handoff_iso
             if state.errors:
                 request_return(now)
                 time.sleep(.04)
                 continue
+            now = time.monotonic()
             if state.ready is not None and state.shell_ready is None:
                 if now-state.ready >= .25 and not probed:
+                    if expired():
+                        request_return(now)
+                        continue
                     send(root/'acm.cmd', PROBE)
                     probed = True
                     probe_at = now
@@ -907,7 +964,8 @@ def run(root, baseline, replay=False):
                     time.sleep(.04)
                     continue
                 if state.complete() and now - state.shell_ready >= OBSERVATION_SECONDS:
-                    if check_owner(root, state, expected_mtime=state.owner_mtime) and not state.errors:
+                    if (check_owner(root, state, expected_mtime=state.owner_mtime) and
+                            not expired() and not state.errors):
                         try:
                             if not state.qual_written:
                                 write_qualification(root, state)
@@ -922,22 +980,12 @@ def run(root, baseline, replay=False):
                             pass
                         if not state.errors:
                             validate_evidence(root, state)
-                    if state.errors:
-                        request_return(now)
-                        time.sleep(.04)
-                        continue
+                    now = time.monotonic()
                     request_return(now)
                     time.sleep(.04)
                     continue
-            if not returning:
-                now = time.monotonic()
-                if now >= limit:
-                    if state.shell_ready is not None:
-                        state.fail('global deadline')
-                        request_return(now)
-                        time.sleep(.04)
-                        continue
-                    sys.exit('no verified console, owner power key required')
+            if expired():
+                request_return(time.monotonic())
             time.sleep(.04)
     finally:
         queries.stop()

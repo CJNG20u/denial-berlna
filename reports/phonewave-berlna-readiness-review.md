@@ -1,7 +1,7 @@
 # Phonewave RAM-only boot · focused readiness review and approval request
 
 **Status: revised after the independent Codex CLI reviews of 15fcba6,
-d06dcfc, 03eda10 and 5042e9f; await fresh delta re-review before requesting
+d06dcfc, 03eda10, 5042e9f, 6130871 and faefbff; await fresh delta re-review before requesting
 fresh written owner approval of one exact RAM-only boot. Not approved; no
 device access, boot, flash, mount or write has been performed or is authorized
 by this file.** This is the lead operation plan, not the
@@ -11,7 +11,7 @@ signature.
 The previous candidate package is preserved as
 `../denial-berlna-out/phonewave-berlna/UNSAFE-adapted-boot-3203059/`.
 The current package is
-`../denial-berlna-out/phonewave-berlna/UNSAFE-adapted-boot/`. The boot image
+`../denial-berlna-out/phonewave-berlna/UNSAFE-adapted-boot-1ffaa681/`. The boot image
 itself is unchanged from the independently reviewed 15fcba6 candidate; only
 the pinned host monitor bundle and this operation plan changed.
 
@@ -30,12 +30,12 @@ Kernel `Image` (`a7ec7722…`), `kernel.gz` (`382a1a70…`), payload DTB
 | `ramdisk.cpio` | 23,268,864 | `c484eef3ba480a7e0df2c97f27f3572014399a464badedaefd1704aeff1cafdf` |
 | `tail.erofs` | 14,249,984 | `46ddf69bd13f74e2ba023717ca6540358bcada0e2db449c0a13fca9d2aa5c194` |
 | `contract.log` | 1,487 | `3f478e08684dcdb9900c7e2354228d7f5ad881dc1c04c62477ef26f1959d68d9` |
-| `monitor/SHA256SUMS` | 237 | `3bc7b1ac326771aeb45e3c547db1fbdb6190544976a947f74fdec052c35ff502` |
-| `monitor/monitor.py` | — | `ee6e4d053e566026d9296b03d06e26ae9bd5480a89e3e73e7943af94cfb072d6` |
+| `monitor/SHA256SUMS` | 237 | `2bb2f3430efeb60e513e1ba78697e7ad28c326c6d7f36556695683f776c98116` |
+| `monitor/monitor.py` | — | `1ffaa6814fde9e448cd8e7c0267ac67e1f18aab67e34867241e672e72da63755` |
 | `hook/phonewave-init` | 8,689 | `cb2ea7d0b2dcfadfeec539643d907e1d1d84c14ab0fc86faae18e3bb3a795d1d` |
 
 The package `SHA256SUMS` digest is
-`78aede5d43d1225acc7526f87a5cd42552bf2bbd41e195e4b482c09adf23e1c8`.
+`331cb25923d1ad9c1d8a0e87852e93de627d2141d66de8ecf4ebc1dbfda526c8`.
 The monitor bundle keeps the pinned `phase9_events.py` (`e0287a84…`) and
 `acm-log.py` (`2cd8675a…`) and replaces `monitor.py` with the bounded rescue
 qualification monitor described below.
@@ -131,7 +131,7 @@ bounded rescue qualification and fail-closed emergency response:
   exited, records cleanup failure, and never starts a query after return or
   disconnect.
 - Owner visual confirmation must be a regular `owner.ok` containing exactly
-  `SCREEN-OK`, created atomically after the handoff line timestamp and no later
+  `SCREEN-OK` with an optional single LF, created atomically after the handoff line timestamp and no later
   than the observation deadline; a wrong, symlinked, pre-handoff, late or
   removed file aborts qualification. Owner metadata is obtained once through a
   single exception-safe validation helper that retains the validated mtime and
@@ -163,6 +163,10 @@ bounded rescue qualification and fail-closed emergency response:
   return deadline, a verified shell latches a deadline abort and receives the
   monitored `reboot -f` return; without a verified shell the monitor exits to
   owner Power recovery without sending a command.
+- At query completion the monitor records the session, timestamp and results
+  in an exclusive `queries.txt`. Live validation and replay require an exact
+  match. An abort still consumes return confirmation and disconnect while
+  permanently rejecting qualification.
 - On success the monitor revalidates owner evidence, writes a session-bound
   `rescue-qualification.txt` atomically containing the handoff session,
   shell-ready timestamp, observation deadline, query-completion timestamp,
@@ -281,25 +285,25 @@ retry or unrelated command.
 
 **Exact artifact and command (proposed; do not run without written approval):**
 
-- Artifact: `../denial-berlna-out/phonewave-berlna/UNSAFE-adapted-boot/phonewave-berlna-boot-UNSAFE.img`
+- Artifact: `../denial-berlna-out/phonewave-berlna/UNSAFE-adapted-boot-1ffaa681/phonewave-berlna-boot-UNSAFE.img`
   (46,313,472 bytes, SHA-256
   `ac1ec9148eee055df44f40961d4783551ec0159065082be1bb430b37e48ad577`).
 - One proposed host command, from the repository root, after the owner
   manually enters fastboot and the logger is armed:
-  `fastboot boot ../denial-berlna-out/phonewave-berlna/UNSAFE-adapted-boot/phonewave-berlna-boot-UNSAFE.img`.
+  `fastboot boot ../denial-berlna-out/phonewave-berlna/UNSAFE-adapted-boot-1ffaa681/phonewave-berlna-boot-UNSAFE.img`.
 
 **Exact host orchestration contract:**
 
 1. Verify the package `SHA256SUMS` digest
-   `78aede5d43d1225acc7526f87a5cd42552bf2bbd41e195e4b482c09adf23e1c8`
+   `331cb25923d1ad9c1d8a0e87852e93de627d2141d66de8ecf4ebc1dbfda526c8`
    and monitor `SHA256SUMS`
-   `3bc7b1ac326771aeb45e3c547db1fbdb6190544976a947f74fdec052c35ff502`.
+   `2bb2f3430efeb60e513e1ba78697e7ad28c326c6d7f36556695683f776c98116`.
    Run `python3 -I -B tests/test-phonewave-monitor.py` from the repository as
    the host rehearsal. Confirm `fastboot --version` is the expected host tool
    (37.0.0p1 recorded in preflight) and no competing ACM/serial/fastboot
    consumer exists.
 2. Create a fresh owner-only private capture directory `CAPTURE` outside the
-   repository and bundle; it must not already contain `rescue-qualification.txt`
+   repository and bundle; it must not already contain `queries.txt`, `rescue-qualification.txt`
    or its temporary file. Keep stdout/stderr private. Do not pre-create
    `owner.ok`.
 3. Perform the fresh read-only Android preflight (identity/build,
@@ -361,7 +365,7 @@ retry or unrelated command.
    retry, manual FIFO input except the monitor's own command, or peripheral
    troubleshooting.
 8. After return require the full private capture plus
-   `rescue-qualification.txt` and `owner.ok` intact; replay with
+   `queries.txt`, `rescue-qualification.txt` and `owner.ok` intact; replay with
    `python3 -I -B monitor.py "$CAPTURE" --replay` must pass, including the same
    handoff session, exact canonical shell-ready/deadline/query/owner timing,
    recorded owner mtime, query values, validated qualification contents, a

@@ -2133,3 +2133,16 @@ passes (`rc=0`, ~72 s). Current package `SHA256SUMS` `78aede5d…`, monitor
 `SHA256SUMS` `3bc7b1ac…`, `monitor.py` `ee6e4d05…`; boot image remains
 `ac1ec914…` unchanged. Fresh independent delta re-review is required before
 any owner approval request; no physical operation has occurred.
+
+**Verified, boot #25 handoff.** Recovered independent Codex CLI NO-GO
+verdicts on `6130871` and `faefbff` from the private review outputs.
+The latter reproduced command acceptance races, buffered late evidence,
+global expiry bypass and grammar defects despite passing host tests.
+Preserved the concurrent host fixes and reproduced discarded emergency
+confirmation in a combined read. The merged host delta also protects
+deadline precedence, tracks emergency return after abort and cross-checks
+query completion against a separate session record. Isolated
+`python3 -I -B tests/test-phonewave-monitor.py` passed on the merged sources.
+Both private manifests passed `sha256sum -c` (package `331cb259…`, monitor
+`2bb2f343…`, image unchanged `ac1ec914…`). Independent delta review pending.
+CI unverified. No device access or boot by this session.
