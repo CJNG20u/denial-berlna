@@ -2020,3 +2020,19 @@ re-reviewed. [Review of 7d23318](standalone-installer-review-7d23318.md)
 and the exact physical qualification request remain pending fresh
 independent review and owner approval; §7 recovery readiness items
 remain open before any physical write.
+
+**Official Phonewave host adaptation (2026-12-17, host-only).** Added
+`denial/phonewave/devices/berlna/boot/tail/{phone.conf,denial/outputs.conf}`,
+`scripts/host/phonewave-berlna-boot.sh` and
+`tests/check-phonewave-bootimg.py`. The script built the private, unapproved
+`../denial-berlna-out/phonewave-berlna/UNSAFE-adapted-boot/` candidate:
+`phonewave-berlna-boot-UNSAFE.img` 46,309,376 bytes SHA-256
+`25aa91a58457436e16685d293c435af37f567cbcd715ad86f8ac12d731c6459b`
+(reusing the unchanged r6 Image, DTB bootargs-only delta and U-Boot
+chainloader; official `init_boot.img` early userspace plus private firmware
+in the ramdisk; official `image/boot-tail` erofs after the v3 ramdisk).
+Memory contract `GUARDED`, v3/tail layout and erofs fsck/extraction passed;
+QEMU reached Phonewave rescue and FunctionFS fastboot descriptors. Official
+sparse `userdata.img` verified offline (7.63 GB logical <= 237.37 GB
+partition). No physical operation, independent review or approval exists;
+see [assessment](phonewave-berlna-assessment.md).
