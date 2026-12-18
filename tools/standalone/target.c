@@ -4,8 +4,54 @@
 #include "../../kernel/phase9/inspect.c"
 #undef main
 #include <sys/sysmacros.h>
-#include "target.h"
 #include <sys/mount.h>
+#include "target.h"
+#ifdef PHONEWAVE_ROOT
+#include "sha256.h"
+#ifndef INSTALL_BIND
+#error "installed root requires full writable binding checks"
+#endif
+
+static int phonewave_root(int boot, int data)
+{
+	uint64_t seq, again;
+	unsigned char buf[65536], digest[32];
+	struct sha256_state hash;
+	char source[64];
+
+	/* Only inspect immutable fields. First boot grows this filesystem. */
+	if (ioctl(data, BLKGETDISKSEQ, &seq) || !seq ||
+	    pread(data, buf, 1024, 1024) != 1024 ||
+	    buf[56] != 0x53 || buf[57] != 0xef ||
+	    memcmp(buf + 104, root_uuid, 16))
+		return 1;
+	sha256_init(&hash);
+	for (size_t pos = 0; pos < 14249984; ) {
+		size_t n = 14249984 - pos;
+		if (n > sizeof(buf))
+			n = sizeof(buf);
+		if (pread(boot, buf, n, 29609984 + pos) != (ssize_t)n)
+			return 1;
+		sha256_update(&hash, buf, n);
+		pos += n;
+	}
+	sha256_final(&hash, digest);
+	if (sha256_hex(digest, "46ddf69bd13f74e2ba023717ca6540358bcada0e2db449c0a13fca9d2aa5c194"))
+		return 1;
+
+	/* ext4 may replay its journal even on an initial read-only mount. */
+	int gate = open("/dev/berlna_root", O_WRONLY | O_CLOEXEC | O_NOFOLLOW);
+	if (gate < 0 || ioctl(data, BLKGETDISKSEQ, &again) || again != seq ||
+	    write(gate, &seq, sizeof(seq)) != sizeof(seq) || close(gate))
+		return 1;
+	snprintf(source, sizeof(source), "/proc/self/fd/%d", data);
+	if (mount(source, "/newroot", "ext4", MS_RDONLY, "nodiscard"))
+		return 1;
+	snprintf(source, sizeof(source), "/proc/self/fd/%d", boot);
+	return mount(source, "/newroot/usr/lib/modules", "erofs", MS_RDONLY,
+		     "fsoffset=29609984") != 0;
+}
+#endif
 #ifdef RESCUE_SHADOW
 #include "rescue-shadow.h"
 #endif
@@ -136,7 +182,9 @@ int main(void)
 #else
 	if (seen != 63 || boot < 0 || data < 0)
 		return 1;
-#ifdef QUALIFY
+#ifdef PHONEWAVE_ROOT
+	return phonewave_root(boot, data);
+#elif defined(QUALIFY)
 	// Only the pre-installation RAM trial compares the installed Android
 	// backup. No userdata content is opened for reading or mounted.
 	if (dup2(boot, STDIN_FILENO) < 0 || fflush(stdout))

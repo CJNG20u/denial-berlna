@@ -1,0 +1,32 @@
+#!/bin/busybox sh
+# Inserted after Phonewave's proc, sysfs, devtmpfs and gadget setup.
+stop() {
+    mark "STOP $*"
+    poweroff -f
+    while :; do sleep 1; done
+}
+echo 1 >/proc/sys/kernel/modules_disabled || stop modules
+for i in $(seq 30); do
+    [ -b /dev/sdf ] && [ -c /dev/berlna_root ] && break
+    sleep 1
+done
+/bin/bindroot || stop binding
+[ -f /newroot/usr/lib/phonewave-system/root ] &&
+    [ -x /newroot/usr/lib/systemd/systemd ] || stop root
+release=$(uname -r)
+modules=/newroot/usr/lib/modules/$release
+[ -d "$modules/firmware" ] || stop firmware
+echo -n /usr/lib/modules/$release/firmware >/sys/module/firmware_class/parameters/path || stop path
+if [ -d "$modules/systemd/system" ]; then
+    mkdir -p /run/systemd/system &&
+        cp -a "$modules/systemd/system/." /run/systemd/system/ || stop units
+fi
+[ ! -x "$modules/libexec/stock-firmware" ] || stop unexpected-helper
+for udc in /sys/class/udc/*; do
+    [ -d "$udc" ] && echo "${udc##*/}" >"$g/UDC" && break
+done
+mark "verified userdata and boot_a tail, starting systemd"
+for m in /dev /proc /sys /run; do
+    mount --move "$m" "/newroot$m" || stop move
+done
+exec switch_root /newroot /usr/lib/systemd/systemd

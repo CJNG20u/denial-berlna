@@ -119,7 +119,12 @@ if __name__ == '__main__':
     ap.add_argument('--bind', default='172.16.42.2')
     ap.add_argument('--port', type=int, default=8080)
     ap.add_argument('--check-only', action='store_true')
+    ap.add_argument('--phonewave', action='store_true')
     args = ap.parse_args()
+    if args.phonewave:
+        TABLE_PIN = '2d04dc799facc81d304d9624321768c2991b78384746c3baeb9b0280bfd64064'
+        WIRE_PIN = '51fba3485c6e64f8e81b0fa1c0a521b9fb99e64d2a4a8b411892d10669100efe'
+        WIRE_BYTES = 4838579242
     try:
         server(args.store_dir, args.bind, args.port, args.check_only)
     except (ValueError, OSError) as exc:

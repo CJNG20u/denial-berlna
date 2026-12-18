@@ -2278,3 +2278,72 @@ late RTC cases. `python3 -I -B tests/test-phonewave-boot27.py` and
 `python3 -I -B tests/test-phonewave-monitor.py` passed, including rejection
 of the real capture, monitored returns and strict refusal paths. No
 device access, kernel rebuild or CI run for #27. Delta review pending.
+
+**Verified, #27 independent review.** Separate read-only GPT-6 Codex CLI
+review of `1ae25b71a5bd772efa87102170dc85fe1f706760` against `170d04d`
+returned **READY TO REQUEST OWNER APPROVAL**. All pins, manifests, FIT
+hashes, #26 geometry, the two CPIO changes and fixed probe matched.
+The reviewer reproduced the real capture refusal and tested RTC, thermal,
+missing ext4, acknowledgement and disconnect cases in memory. No critical
+blockers identified. The reviewer did not rerun the lead's PTY or ARM
+QEMU tests. Physical ACM timing and Android return remain unverified.
+Fresh owner approval requested for #27. No device access for #27.
+
+**Verified, boot #27 preflight hold, 2026-12-18 18:08 UTC.** The owner
+conditionally approved one monitored RAM-only operation at `1ae25b7`
+with image `6e966e51…`. Commit, review, pins, both manifests, isolated
+monitor import, host tool and exclusivity checks passed. The initial
+read-only ADB device-list check did not establish a single matching
+authorized target. The previous USB port had disconnected. Stopped
+before property and thermal checks. No boot command, attempt or retry.
+
+**Verified, physical boot #27 at `1ae25b7`, 2026-12-18 UTC.** Rescue,
+serialized shell and monitored return worked. Qualification rejected
+for missing evidence. Approval spent on one RAM transfer of
+`6e966e5170aaaf3ade9f77b93676986b979bf8c06aaef957df54b89ac388952f`.
+Private `milestone-boot27` evidence passed `sha256sum -c SHA256SUMS`.
+After USB reconnection and owner direction, fresh 18:09:26 preflight
+matched identity/build, boot, slot A, vbmeta, HAB and unlock state.
+Healthy battery 90% at 24 °C, charger 29.023 °C, XO 27.489 °C. Both
+manifests, host exclusivity, local alerts, logger and single matching
+bootloader target passed. Transfer at 18:10:16 reported both stages OKAY.
+Monitor armed. U-Boot reported the same 0xae2f4000..0xafffe42e extent.
+Handoff 18:10:31.781, Linux ACM 18:10:34.526 and Phonewave rescue logged.
+
+**Verified from ACM, owner and query files.** One readiness hint, fixed
+probe at 18:10:35.264, P9BAT at 35.271, P9MAP and P9END at 35.272.
+Owner token and four session-bound query results checked in-window.
+Offline Monitor.feed through the pre-return records verified five thermal
+samples, both supply notices, 35 expected denial records, LUN 4 and
+read-only mapping. No prior parser error. Zero expected ext4 rejections,
+so the live monitor rejected missing evidence. One return at 18:10:38.341
+(+3.070 s), acknowledgement at 38.358, disconnect at 38.778 (+0.437 s
+from dispatch). No qualification file. Replay rejected as early return
+because successful qualification was incomplete. Read-only Android
+postchecks passed at 18:11:19 on the same device, completed build
+T1RM33.1-110-17-8-2, slot A, matching vbmeta digest and size, healthy
+battery 91% at 25 °C. No persistent write command or retry issued.
+**Inaccessible** why the ext4 diagnostic was absent. No further device
+operation authorized.
+
+## Standalone Phonewave transition after #27
+
+**Verified on the host against 1ae25b7.** The historical rejection stands.
+`tests/check-phonewave-permanent.sh` reproduced the missing diagnostic
+with #27's kernel and BusyBox in diskless ARM64 QEMU. Blank ram0 returned
+EINVAL twice. Only adding `loud` emitted the ext4 line. BusyBox mount
+defaults to MS_SILENT, Phonewave init line 129 redirects stderr, and
+the pinned Linux fs/ext4/super.c:5202,5341 checks !silent. **Assumption**
+the same suppression explains #27. Its exact mount errno is inaccessible.
+The positive #24/#27 mapping and R2 private identity agree across different
+disk letters. No error string is required for that comparison. No new
+physical qualification or write authority follows.
+
+**Verified locally** on the working tree following 1ae25b7. Built two
+isolated kernels with unchanged r6 config, checked the official ext4,
+image hashes, #27 envelope, FIT and guarded memory contracts. Focused
+tests passed for mapping, UUID, ranges, CDB, thermal timeout, stream,
+flush failure, readback and neighboring regions. Diskless negative boots
+of both packed kernel/ramdisk pairs powered down on missing binding or
+missing installer mode. No positive physical write or installed boot test.
+CI not run. [Candidate and remaining gates](phonewave-install.md).

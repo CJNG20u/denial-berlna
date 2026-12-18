@@ -1,0 +1,64 @@
+# Standalone Phonewave installation proposal · HOLD
+
+**Verified host candidates** under private `phonewave-berlna/permanent-host/UNREVIEWED-w_oy4jps/`.
+Supersedes the old store proposal for this goal. No physical permission.
+
+| Artifact | Bytes | SHA-256 |
+|---|---:|---|
+| Official 2026.12.06 sparse userdata | 4779158752 | c9a5368b9e3b1740e5b93e4878605f78b714ffd6c7bf9c147867b10f3f35cd30 |
+| Expanded ext4 | 7631536128 | bd281066ed7eed1fa904897543b12025c10bade5c06be475e103ac5df8d7c3e0 |
+| Full userdata, zero extended | 237371371520 | fe8caf88f7357e25ce88a4688ca7cd5da0dd22b8c9cba0ef67f2d4d102286166 |
+| installer/installer.img | 29609984 | 22778c9cb8fd9fc152ffcbf5a5f98226b2e4d61b57c26adf0176af01796f9ed2 |
+| boot_a/boot_a.img | 43859968 | 25b28aa35ae612dee7b9cf566875ce5b81e0aa24270f8e9d9b7d3071cb6f4711 |
+
+**Verified** with sha256sum against the [release pins](phonewave-berlna-assessment.md),
+simg2img, e2fsck -fn, debugfs (marker, systemd, modules directory and
+growfs fstab), standalone_install.py --phonewave --check-only and
+phonewave-permanent.py. Both v3 envelopes retain #27's U-Boot and
+28683921-byte FIT at 0xe2000. Permanent DTB unchanged. Its verified
+14249984-byte EROFS tail starts at 29609984 outside the declared payload.
+The tail supplies firmware and board configuration. Its archived System.map
+describes r6, not the new kernel. Runtime drivers are built in. The installer
+uses the prior installer DTB and thermal witness. The two images are not
+interchangeable.
+
+## Proposed order, separate authorizations
+
+1. Close [recovery §7](../docs/recovery-plan.md#7-recovery-readiness-checklist-for-full-recovery-and-modifying-operations),
+independent and human review, owner signature, exclusive USB and private
+monitoring. Recheck the private XT2141-2 RETUS identity, unlocked healthy
+slot A, hashes, battery above 60% at 10 to below 40 °C, charger at most
+30.5 °C and XO at most 30 °C. Require owner present with tested reset.
+2. One temporary installer launch for the destructive userdata operation.
+Verify six mirrored GPT pairs and both GUIDs. Require verified LUN 4 entry
+27, 4096-byte LBAs [3903744,61855739), exclusive descriptor, same disk
+sequence and epoch, FUA, eight-zone witness and authenticated table.
+Use only the Phonewave stream on isolated NCM 172.16.42.2 port 8080.
+Write all logical bytes once, flush, read back every frame, require verified
+completion and power off. Heartbeat under 3 s, 3600 s write window and
+4500 s total deadline. Preserve the other 76 partitions and all GPTs.
+Treat Android as lost from the first write.
+3. Require independent content and filesystem verification, protected
+region comparison and proof of installed-root startup before replacing
+boot. The current permanent bootstrap requires the matching boot_a tail,
+so it cannot supply this proof with Android boot_a still present.
+4. Only after separate review and fresh approval, revalidate private
+identities and both GPT copies immediately before replacing only boot_a
+on LUN 3 entry 19, LBAs [163552,188128), 100663296 bytes. Require exact
+image readback and protected-region comparison. No init_boot, vendor_boot,
+vbmeta, GPT, slot, firmware or other changes. Verify disconnected cold
+start, systemd, thermal protection, writable home persistence and orderly
+shutdown. No automatic retry or slot fallback.
+
+**Inaccessible / blockers.** No proven physical FUA, duration, continuous
+host abort supervision, independent installed-root verification path or
+reviewed boot_a writer and readback. Persistent ABL/tail handling unproven.
+Backup checks passed for 39 original manifest entries, 23 R1 images and
+four logical hash trees. The archived patched boot is not stock 17-8-2.
+Stored rollback indexes and exact stock recovery remain unavailable.
+R4 rescue and the UFS-disabled escape FIT passed private manifests.
+Independent recovery after loss of ABL and forced-reset timing remain
+unverified. Stop on mismatch, heat, loss of monitor, I/O error or timeout.
+Keep boot_a unchanged on any first-stage failure. If reachable, preserve
+bootloader access for separately authorized read-only rescue. Never switch
+to older B, retry or attempt automatic restoration.

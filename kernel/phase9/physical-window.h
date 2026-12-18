@@ -42,7 +42,7 @@ struct file *berlna_physical_target;
 static struct file *berlna_physical_owner;
 static bool berlna_physical_gate_ok;
 static bool berlna_physical_faulted;
-static bool berlna_physical_boot_done;
+static bool berlna_physical_boot_done, berlna_physical_used;
 static u64 berlna_physical_generation = 1;
 static u64 berlna_physical_thermal_ms;
 static u64 berlna_physical_epoch = 1;
@@ -228,7 +228,15 @@ static bool berlna_physical_command(struct ufs_hba *hba,
 	if (!berlna_physical_controller(hba))
 		return false;
 	switch (op) {
+	case REQ_OP_READ:
+		/* Fall through to the discovery CDB allowlist for readback. */
+		return false;
 	case REQ_OP_WRITE:
+		cmd->allowed = 0;
+		if (cmd->retries) {
+			berlna_physical_fault();
+			return false;
+		}
 		return berlna_physical_write(hba, cmd);
 	case REQ_OP_FLUSH:
 		return berlna_physical_flush(hba, cmd, disk);
@@ -328,7 +336,7 @@ static long berlna_physical_ioctl(struct file *file, unsigned int cmd,
 		}
 		bdev = file_bdev(fd_file(target));
 		meta = bdev ? bdev->bd_meta_info : NULL;
-		if (!bdev || bdev_partno(bdev) != 27 ||
+		if (!bdev || !bdev_fua(bdev) || bdev_partno(bdev) != 27 ||
 		    bdev->bd_start_sect != 31229952 ||
 		    bdev_nr_sectors(bdev) != 463615960 || bdev_read_only(bdev) ||
 		    !meta || strcmp(meta->volname, "userdata") ||
@@ -349,9 +357,9 @@ static long berlna_physical_ioctl(struct file *file, unsigned int cmd,
 		}
 		hba = shost_priv(sdev->host);
 		if (!berlna_physical_controller(hba) ||
-		    arm.first_lba < BERLNA_PHYSICAL_FIRST_LBA ||
+		    arm.first_lba != BERLNA_PHYSICAL_FIRST_LBA ||
 		    arm.last_lba <= arm.first_lba ||
-		    arm.last_lba > BERLNA_PHYSICAL_LAST_LBA ||
+		    arm.last_lba != BERLNA_PHYSICAL_LAST_LBA ||
 		    !arm.max_requests ||
 		    arm.max_requests > arm.last_lba - arm.first_lba ||
 		    !arm.deadline_ms ||
@@ -363,7 +371,11 @@ static long berlna_physical_ioctl(struct file *file, unsigned int cmd,
 		held = get_file(fd_file(target));
 		fdput(target);
 		spin_lock_irqsave(&berlna_physical_lock, flags);
-		if (!READ_ONCE(berlna_physical_thermal_ms) ||
+		now = ktime_get_boottime_ns() / 1000000;
+		if (berlna_physical_used || berlna_physical_faulted ||
+		    arm.reset_epoch != berlna_physical_epoch ||
+		    arm.diskseq != READ_ONCE(disk->diskseq) ||
+		    !READ_ONCE(berlna_physical_thermal_ms) ||
 		    now - READ_ONCE(berlna_physical_thermal_ms) >=
 		    BERLNA_PHYSICAL_THERMAL_MS) {
 			spin_unlock_irqrestore(&berlna_physical_lock, flags);
@@ -371,6 +383,7 @@ static long berlna_physical_ioctl(struct file *file, unsigned int cmd,
 			mutex_unlock(&berlna_physical_mutex);
 			return -EAGAIN;
 		}
+		berlna_physical_used = true;
 		berlna_physical_owner = file;
 		berlna_physical_target = held;
 		berlna_physical_window.controller = hba;

@@ -1,5 +1,9 @@
 # Boot #27 · serialized Phonewave rescue console
 
+**Boot #27 executed once at `1ae25b7`.** Rescue, shell verification and
+monitored return succeeded. Qualification failed on absent ext4 evidence.
+Android return verified. See the [checkpoint](phase-4-progress.md).
+
 **Verified, #26 milestone at `170d04d`.** The owner confirmed Phonewave
 recovery. The preserved `milestone-boot26` capture and `UNSAFE-boot26`
 package passed their manifests. Handoff, Linux ACM and rescue were real.
@@ -45,9 +49,9 @@ sysfs, owner token and query responses. Missing ext4 evidence and an RTC
 fault after verification each produced one acknowledged return and
 rejected qualification. An early RTC fault sent no command. Complete
 evidence with a synthetic ext4 rejection passed live and replay. No
-physical USB timing or Android return is established for #27.
+physical USB timing or Android return was established by QEMU.
 
-## Proposed operation, unapproved
+## Historical operation, approval spent
 
 Private package `../denial-berlna-out/phonewave-berlna/UNSAFE-boot27/`.
 The 29,609,984-byte v3 image retains #26's 28,683,921-byte FIT at

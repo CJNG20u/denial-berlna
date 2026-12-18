@@ -1,0 +1,37 @@
+--- a/drivers/ufs/core/ufshcd.c
++++ b/drivers/ufs/core/ufshcd.c
+@@ -34,0 +35 @@
++#include "installed-window.h"
+@@ -3100,0 +3102,10 @@
++static_assert(IS_ENABLED(CONFIG_SCSI_UFSHCD) &&
++              IS_ENABLED(CONFIG_SCSI_UFSHCD_PLATFORM) &&
++              IS_ENABLED(CONFIG_SCSI_UFS_QCOM) &&
++              IS_ENABLED(CONFIG_BLK_DEV_SD) &&
++              !IS_ENABLED(CONFIG_SCSI_UFSHCD_PCI) &&
++              !IS_ENABLED(CONFIG_SCSI_UFS_BSG) &&
++              !IS_ENABLED(CONFIG_SCSI_UFS_CRYPTO) &&
++              !IS_ENABLED(CONFIG_RPMB) &&
++              !IS_ENABLED(CONFIG_BLK_DEV_BSG) &&
++              !IS_ENABLED(CONFIG_CHR_DEV_SG));
+@@ -3117 +3128,2 @@
+-	if (!berlna_discovery_cdb(cmd->cmnd[0], cmd->cmnd[1], cmd->cmd_len,
++	if (!installed_io(hba, cmd) &&
++	    !berlna_discovery_cdb(cmd->cmnd[0], cmd->cmnd[1], cmd->cmd_len,
+--- a/drivers/scsi/sd.c
++++ b/drivers/scsi/sd.c
+@@ -37,0 +38 @@
++#include <linux/platform_device.h>
+@@ -3053 +3054,12 @@
+-	/* Discovery-only build. Keep all SCSI disks read-only on revalidation. */
++	struct device *parent = sdkp->device->host ?
++		sdkp->device->host->shost_gendev.parent : NULL;
++
++	/* Confinement candidate: only the physical SM7325 UFS LUN 4 may be
++	 * writable at the block layer. Every sector write still passes
++	 * installed_io() before DMA mapping. */
++	if (sdkp->device->lun == 4 && parent && dev_is_platform(parent) &&
++	    parent->of_node) {
++		sdkp->write_prot = 0;
++		set_disk_ro(sdkp->disk, 0);
++		return;
++	}
