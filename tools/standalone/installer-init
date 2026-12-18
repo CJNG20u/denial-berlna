@@ -20,6 +20,9 @@ mount -t tmpfs -o mode=0755,size=32m tmpfs /run &&
     mount -t tmpfs -o mode=1777,size=16m tmpfs /tmp &&
     mount -t devpts devpts /dev/pts && mount -t debugfs -o mode=0700 debugfs /sys/kernel/debug ||
     stop early
+: >/run/markers
+marker "INSTALL INIT"
+(sleep 4500; stop deadline) &
 grep -qw berlna.installer=1 /proc/cmdline || stop mode
 grep -q 'berlna.physical_gate=' /proc/cmdline || stop gate
 tries=0
@@ -65,7 +68,6 @@ timeout -s KILL 20 sh -c 'until [ "$(cat /sys/class/udc/*/state)" = configured ]
     stop host
 touch /run/usb-ready
 timeout -s KILL 5 sh -c 'cat /run/markers >/dev/ttyGS0' || stop monitor
-(sleep 4500; stop deadline) &
 /usr/bin/thermal-witness >/dev/ttyGS0 2>&1 &
 w=$!
 sleep 1

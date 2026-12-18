@@ -14,7 +14,9 @@
 #define FRAMES ((SIZE + CHUNK - 1) / CHUNK)
 #define FIRST INSTALL_FIRST_LBA
 
-static uint8_t image[SIZE], target[SIZE], protected_bytes[4096];
+static uint8_t image[SIZE], media[4096 + SIZE + 4096];
+#define target (media + 4096)
+#define protected_bytes (media)
 static uint8_t table[FRAMES * INSTALL_HEADER_SIZE];
 static uint8_t stream[FRAMES * (INSTALL_HEADER_SIZE + CHUNK)];
 static size_t stream_len, stream_pos, fail_after = (size_t)-1;
@@ -94,7 +96,10 @@ static void build(void)
 	memset(image, 0, sizeof(image));
 	for (size_t i = 0; i < 3000; i++) image[i] = (uint8_t)(i * 7 + 3);
 	for (size_t i = CHUNK; i < CHUNK + 1700; i++) image[i] = (uint8_t)(i ^ 0x5a);
-	for (size_t i = 0; i < sizeof(protected_bytes); i++) protected_bytes[i] = (uint8_t)(i * 13 + 0xa5);
+	for (size_t i = 0; i < 4096; i++) {
+		media[i] = (uint8_t)(i * 13 + 0xa5);
+		media[4096 + SIZE + i] = (uint8_t)(i * 7 + 0x3c);
+	}
 	stream_len = stream_pos = 0;
 	for (unsigned f = 0; f < FRAMES; f++) {
 		size_t off = f * CHUNK, len = SIZE - off < CHUNK ? SIZE - off : CHUNK;
@@ -123,26 +128,29 @@ static void start_generation(uint64_t generation)
 int main(void)
 {
 	build();
-	char table_hex[65], dummy_hex[65], image_hex[65];
+	char table_hex[65], wire_hex[65];
 	uint8_t d[32];
 	struct sha256_state s;
 	sha256_init(&s); sha256_update(&s, table, sizeof(table)); sha256_final(&s, d);
 	hex(d, table_hex);
-	sha256_init(&s); sha256_update(&s, image, sizeof(image)); sha256_final(&s, d);
-	hex(d, image_hex);
-	strcpy(dummy_hex, table_hex);
-	struct install_pins pins = { SIZE, CHUNK, table_hex, dummy_hex, image_hex };
+	sha256_init(&s); sha256_update(&s, stream, stream_len); sha256_final(&s, d);
+	hex(d, wire_hex);
+	struct install_pins pins = { SIZE, CHUNK, table_hex, wire_hex };
 	struct install_ops ops = { sread, twrite, tread, tflush, progress };
 
 	/* Interrupt the authenticated stream after the first frame; the bounded
 	 * policy remains active but no protected partition byte is touched. */
 	start_generation(1);
-	memset(target, 0xcc, sizeof(target));
-	fail_after = INSTALL_HEADER_SIZE + 1000;
+	memset(target, 0xcc, SIZE);
+	fail_after = INSTALL_HEADER_SIZE + CHUNK;
 	assert(install_run(&pins, NULL, &ops, table, sizeof(table), 1) != 0);
-	assert(policy.armed && policy.accepted_bytes < SIZE);
-	for (size_t i = 0; i < sizeof(protected_bytes); i++)
-		assert(protected_bytes[i] == (uint8_t)(i * 13 + 0xa5));
+	assert(policy.armed && policy.accepted_bytes == CHUNK);
+	assert(memcmp(target, image, CHUNK) == 0);
+	assert(target[CHUNK] == 0xcc);
+	for (size_t i = 0; i < 4096; i++) {
+		assert(media[i] == (uint8_t)(i * 13 + 0xa5));
+		assert(media[4096 + SIZE + i] == (uint8_t)(i * 7 + 0x3c));
+	}
 
 	/* Restart from zero in the next authorized generation, complete writes,
 	 * flush, verify full readback and leave protected bytes unchanged. */
@@ -156,8 +164,10 @@ int main(void)
 	assert(saw_write && saw_readback && progress_writes == FRAMES &&
 	       progress_readbacks == FRAMES);
 	assert(memcmp(target, image, sizeof(image)) == 0);
-	for (size_t i = 0; i < sizeof(protected_bytes); i++)
-		assert(protected_bytes[i] == (uint8_t)(i * 13 + 0xa5));
+	for (size_t i = 0; i < 4096; i++) {
+		assert(media[i] == (uint8_t)(i * 13 + 0xa5));
+		assert(media[4096 + SIZE + i] == (uint8_t)(i * 7 + 0x3c));
+	}
 
 	/* Any out-of-range request is refused and closes a fresh session. */
 	start_generation(3);

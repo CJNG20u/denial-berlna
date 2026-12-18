@@ -93,10 +93,12 @@ int main(void)
 	struct sha256_state s;
 	sha256_init(&s); sha256_update(&s, table, sizeof(table)); sha256_final(&s, d);
 	hex(d, table_hex);
+	sha256_init(&s); sha256_update(&s, stream, stream_len); sha256_final(&s, d);
+	hex(d, wire_hex);
 	sha256_init(&s); sha256_update(&s, image, sizeof(image)); sha256_final(&s, d);
 	hex(d, image_hex);
-	strcpy(wire_hex, table_hex);
-	struct install_pins pins = { SIZE, CHUNK, table_hex, wire_hex, image_hex };
+	(void)image_hex;
+	struct install_pins pins = { SIZE, CHUNK, table_hex, wire_hex };
 	struct install_ops ops = { sread, twrite, tread, tflush, progress };
 
 	/* Authenticated stream writes every frame, including explicit zero runs. */

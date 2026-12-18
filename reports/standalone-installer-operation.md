@@ -8,14 +8,18 @@ The owner has accepted permanent loss of Android and userdata; the other
 
 ## Exact operation
 
-One manually entered fastboot session and one `fastboot boot` of the
-private candidate `../denial-berlna-out/UNSAFE-standalone-installer/installer.img`
-(29,732,864 bytes, SHA-256
-`cf0f5771476576fd3faa544768780b1ae176892b608468e0e0054888fc2ad96d`).
+This request covers one manually entered fastboot session, one `fastboot boot`
+of the private candidate, **and the persistent rewrite of the logical
+237,371,371,520-byte userdata target performed by that boot**. The boot is
+RAM-only; the install is destructive to Android/userdata as accepted by the
+owner and preserves all other 75 partitions and both GPTs.
+`../denial-berlna-out/UNSAFE-standalone-installer/installer.img`
+(29,736,960 bytes, SHA-256
+`49f0f400d49d98427718708456f85abfcfcbad555cd059f318bfcc8ab1763eb6`).
 The package pins the physical confinement kernel, installer and thermal
 witness; its component hashes are in its `SHA256SUMS` (`payload.itb`
-`5262a6db...`, `kernel.gz` `083dedd1...`, `payload.dtb` `6fe2f85c...`,
-`cmdline` `233e585c...`, `ramdisk.cpio.zst` `ba77f5d0...`). The kernel
+`675a654e...`, `kernel.gz` `66a11141...`, `payload.dtb` `6fe2f85c...`,
+`cmdline` `233e585c...`, `ramdisk.cpio.zst` `42fddaf3...`). The kernel
 cmdline carries the exact gate token that enables `/dev/berlna_physical`;
 without that token the device is absent and all writes remain denied.
 
@@ -47,9 +51,12 @@ wire digests, and never opens a device.
    rollback evidence, forced-reset timing, independent rescue and
    operator/signature items before a persistent operation is executed.
 3. Owner signs a private approval record outside Git binding this exact
-   `installer.img` hash, one `fastboot boot`, the host server and the
-   protected partitions. Any artifact or host change requires fresh
-   approval.
+   `installer.img` hash, one `fastboot boot`, the persistent userdata
+   rewrite, the host server and the protected partitions. The embedded
+   gate token is only an activation interlock compiled into this candidate,
+   not an owner signature; exclusive artifact custody and the separate
+   signed owner approval remain required. Any artifact or host change
+   requires fresh approval.
 4. Fresh read-only preflight: private identity/build/slot-A/unlocked
    state, battery >60 % below 40 °C, charger ≤30.5 °C, XO ≤30 °C, cool
    gate, exclusive USB host, known-good cable, owner present with Power
@@ -72,17 +79,22 @@ wire digests, and never opens a device.
 - Duration model (Assumption; no physical write throughput measured):
   logical 237.37 GB at 100–400 MB/s is 9.9–39.6 min; readback at
   200–400 MB/s is 9.9–19.8 min; 2.284 GB authenticated wire traffic is
-  about 46–114 s at 20–50 MB/s; expected total about 17–62 min. The
+  about 46–114 s at 20–50 MB/s; expected total about 20.5–61.3 min. The
   3600 s write session and 4500 s init deadline bound the worst case.
-- Stop immediately on any unexpected kernel/UFS/thermal/transport
-  message, any protected-partition access report, wrong identity/UUID,
-  host log gap, or owner decision. Owner forced reset/Power recovery is
-  the return path; the host has no write authority.
+- The host captures the ACM/serial and server logs privately; no separate
+  packaged automated kernel-message classifier is claimed. Require the
+  owner/operator to stop immediately on any unexpected kernel/UFS/thermal/
+  transport message, protected-partition access report, wrong identity/
+  UUID, host log gap, or owner decision. Owner unplug/forced reset/Power
+  recovery is the return path; the host has no write authority. The guest
+  init kills the installer if the witness exits and stops on installer
+  error or its early wall-clock watchdog.
 
 ## Post-run evidence required
 
 Require `P10 INSTALL verified`, `P10 INSTALL STATUS 0`, verified every
-readback frame, clean guest poweroff, full private host log replay,
+readback frame, clean guest poweroff (kernel `admission-complete` alone is
+only admission accounting, not durable success), full private host log replay,
 unchanged six GPTs and protected target identities if separately read
 under a later authorization, and owner confirmation of return/fastboot
 availability. A failed or incomplete stream leaves only userdata

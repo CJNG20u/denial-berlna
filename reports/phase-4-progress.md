@@ -1976,25 +1976,25 @@ verified userdata handle and fresh kernel-validated eight-zone thermal
 heartbeat (3 s staleness, board/battery/GPU/pm7325 limits and rising-GPU
 4-sample latch). Reset/error/refusal closes and latches the session;
 clean disarm/restart supports interruption recovery before completion.
-The physical kernel candidate compiled at `p9-physical.QNybiACE`:
-`UNREVIEWED-Image` `e953d2b4...`, `ufshcd.o` `cfd7d482...`,
-`sd.o` `ff0924b7...`, config unchanged; the gate token file is private
+The corrected physical kernel candidate compiled at `p9-physical.iGTxaI5m`:
+`UNREVIEWED-Image` `27b8c87e...`, `ufshcd.o` `f5027377...`,
+`sd.o` `7546b532...`, config unchanged; the gate token file is private
 outside Git. Added `tools/standalone/installer-init` and
 `scripts/host/standalone-installer-image.sh`, which reuse the r6
 inputs/DT/U-Boot/mkbootimg toolchain and the unchanged verified store
 pins to build the dedicated RAM installer/repair image candidate.
 Package `../denial-berlna-out/UNSAFE-standalone-installer` has
-`installer.img` 29,732,864 bytes SHA-256
-`cf0f5771476576fd3faa544768780b1ae176892b608468e0e0054888fc2ad96d`,
-`payload.itb` `5262a6db...`, `kernel.gz` `083dedd1...`, `payload.dtb`
+`installer.img` SHA-256
+`49f0f400d49d98427718708456f85abfcfcbad555cd059f318bfcc8ab1763eb6`,
+`payload.itb` `675a654e...`, `kernel.gz` `66a11141...`, `payload.dtb`
 `6fe2f85c...`, `cmdline` `233e585c...`, `ramdisk.cpio.zst`
-`ba77f5d0...`, `archive.cpio` `7d53528b...`, `contract.log`
-`9c252ff0...` (contract GUARDED; placement runtime guard required as
+`42fddaf3...`, `archive.cpio` `327c2e48...`, `contract.log`
+`45334911...` (contract GUARDED; placement runtime guard required as
 before). The image verifies six LUN GPTs/userdata UUID, starts the
 thermal witness, arms the bounded userdata session, streams the
 authenticated sparse-store table/stream, writes only userdata, flushes,
 readback-verifies every frame and powers off; no approval or operation
-exists yet. Built ARM64 installer `fea35e65...` and witness
+exists yet. Built ARM64 installer `74aabda6...` and witness
 `88669df9...`. Tests passed with UBSan: `install-window`, `install-core`,
 `install-end-to-end` (interrupted stream restart, bounded writes,
 readback, protected-range preservation) and host server actual table/wire

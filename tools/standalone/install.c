@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: GPL-2.0-only */
-/* Physical RAM-initramfs userdata installer. No activation interface: it
- * relies on the reviewed kernel confinement session being armed externally. */
+/* Physical RAM-initramfs userdata installer. Opens the approval-gated
+ * /dev/berlna_physical control device and arms its bounded session. */
 #define _GNU_SOURCE
 #include "install-core.h"
 #include "sha256.h"
@@ -20,6 +20,8 @@
 #include <sys/ioctl.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
+#include <sys/select.h>
+#include <sys/time.h>
 #include <time.h>
 #include <unistd.h>
 
@@ -38,6 +40,11 @@ struct target {
 	int last_phase;
 	uint64_t last_report;
 	uint64_t last_ms;
+};
+
+struct install_ctx {
+	struct conn stream;
+	struct target target;
 };
 
 static int sys_text(const char *path, char *out, size_t size)
@@ -77,8 +84,30 @@ static int http_open(const char *host, const char *port, const char *path,
 	    (sa.sin_port = htons((unsigned)atoi(port))) == 0)
 		return -1;
 	c->fd = socket(AF_INET, SOCK_STREAM | SOCK_CLOEXEC, 0);
-	if (c->fd < 0 || connect(c->fd, (struct sockaddr *)&sa, sizeof(sa)))
+	if (c->fd < 0)
 		return -1;
+	int sflags = fcntl(c->fd, F_GETFL, 0);
+	if (sflags < 0 || fcntl(c->fd, F_SETFL, sflags | O_NONBLOCK))
+		return -1;
+	int cret = connect(c->fd, (struct sockaddr *)&sa, sizeof(sa));
+	if (cret < 0 && errno == EINPROGRESS) {
+		fd_set wf;
+		FD_ZERO(&wf); FD_SET(c->fd, &wf);
+		struct timeval tv = { .tv_sec = 10 };
+		if (select(c->fd + 1, NULL, &wf, NULL, &tv) != 1) {
+			return -1;
+		}
+		int err = 0;
+		socklen_t elen = sizeof(err);
+		if (getsockopt(c->fd, SOL_SOCKET, SO_ERROR, &err, &elen) || err)
+			return -1;
+	} else if (cret < 0) {
+		return -1;
+	}
+	fcntl(c->fd, F_SETFL, sflags);
+	struct timeval tv = { .tv_sec = 30 };
+	setsockopt(c->fd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
+	setsockopt(c->fd, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof(tv));
 	int n = snprintf(req, sizeof(req), "GET %s HTTP/1.0\r\nHost: %s\r\n\r\n",
 			 path, host);
 	if (n <= 0 || send(c->fd, req, n, 0) != n)
@@ -182,21 +211,30 @@ static int pread_full(int fd, void *buf, size_t len, uint64_t offset)
 	return 0;
 }
 
+static int stream_read_ctx(void *ctx, void *buf, size_t len)
+{
+	struct install_ctx *c = ctx;
+	return conn_read(&c->stream, buf, len);
+}
+
 static int target_write(void *ctx, uint64_t offset, const void *buf, size_t len)
 {
-	struct target *t = ctx;
+	struct install_ctx *c = ctx;
+	struct target *t = &c->target;
 	return pwrite_full(t->fd, buf, len, offset) ? -1 : 0;
 }
 
 static int target_read(void *ctx, uint64_t offset, void *buf, size_t len)
 {
-	struct target *t = ctx;
+	struct install_ctx *c = ctx;
+	struct target *t = &c->target;
 	return pread_full(t->fd, buf, len, offset) ? -1 : 0;
 }
 
 static int target_flush(void *ctx)
 {
-	struct target *t = ctx;
+	struct install_ctx *c = ctx;
+	struct target *t = &c->target;
 	return fsync(t->fd) ? -1 : 0;
 }
 
@@ -209,7 +247,8 @@ static uint64_t monotonic_ms(void)
 
 static void progress(void *ctx, int phase, uint64_t bytes, uint64_t frames)
 {
-	struct target *t = ctx;
+	struct install_ctx *c = ctx;
+	struct target *t = &c->target;
 	uint64_t now = monotonic_ms();
 	if (phase != t->last_phase || bytes == BERLNA_INSTALL_SIZE ||
 	    now - t->last_ms >= 1000 || bytes - t->last_report >= (64ULL << 20)) {
@@ -317,14 +356,16 @@ int main(int argc, char **argv)
 {
 	int misc_fd = -1, rc = 7;
 	uint8_t *table = NULL;
-	struct conn stream = { .fd = -1 };
-	struct target target = { .fd = -1, .last_phase = 0 };
+	struct install_ctx ctx = {
+		.stream = { .fd = -1 },
+		.target = { .fd = -1, .last_phase = 0 },
+	};
 
 	if (argc != 4) {
 		fprintf(stderr, "usage: install DEVICE HOST PORT\n");
 		return 2;
 	}
-	if (open_target(argv[1], &target)) {
+	if (open_target(argv[1], &ctx.target)) {
 		fprintf(stderr, "P10 INSTALL refused binding\n");
 		return 3;
 	}
@@ -337,11 +378,11 @@ int main(int argc, char **argv)
 		fprintf(stderr, "P10 INSTALL refused table-transfer\n");
 		goto out;
 	}
-	if (arm_physical(&target, &misc_fd)) {
+	if (arm_physical(&ctx.target, &misc_fd)) {
 		fprintf(stderr, "P10 INSTALL refused arm-or-thermal\n");
 		goto out;
 	}
-	if (http_open(argv[2], argv[3], "/stream", &stream, -1)) {
+	if (http_open(argv[2], argv[3], "/stream", &ctx.stream, -1)) {
 		fprintf(stderr, "P10 INSTALL refused stream-open\n");
 		goto out;
 	}
@@ -350,14 +391,13 @@ int main(int argc, char **argv)
 		.chunk = BERLNA_INSTALL_CHUNK,
 		.table_hex = BERLNA_INSTALL_TABLE_PIN,
 		.wire_hex = BERLNA_INSTALL_WIRE_PIN,
-		.image_hex = BERLNA_INSTALL_IMAGE_PIN,
 	};
 	struct install_ops ops = {
-		.stream_read = conn_read, .target_write = target_write,
+		.stream_read = stream_read_ctx, .target_write = target_write,
 		.target_read = target_read, .target_flush = target_flush,
 		.progress = progress,
 	};
-	rc = install_run(&pins, &target, &ops, table, TABLE_BYTES, 1);
+	rc = install_run(&pins, &ctx, &ops, table, TABLE_BYTES, 1);
 	if (rc) {
 		fprintf(stderr, "P10 INSTALL refused failed\n");
 		rc = 7;
@@ -370,10 +410,10 @@ int main(int argc, char **argv)
 		rc = 0;
 	}
 out:
-	conn_close(&stream);
+	conn_close(&ctx.stream);
 	disarm_physical(misc_fd);
 	free(table);
-	if (target.fd >= 0 && close(target.fd))
+	if (ctx.target.fd >= 0 && close(ctx.target.fd))
 		rc = 7;
 	return rc;
 }

@@ -27,7 +27,7 @@ static int boot_bound(const struct part *parts)
 }
 
 #ifndef TARGET_TEST
-static int opened(char disk, int partition, uint64_t bytes)
+static int opened(char disk, int partition, uint64_t bytes, int expected_ro)
 {
 	char name[64], path[128], value[64];
 	struct stat st;
@@ -47,7 +47,7 @@ static int opened(char disk, int partition, uint64_t bytes)
 	if (fd < 0)
 		return -1;
 	if (fstat(fd, &st) || !S_ISBLK(st.st_mode) ||
-	    ioctl(fd, BLKROGET, &ro) || ro != 1 ||
+	    ioctl(fd, BLKROGET, &ro) || ro != expected_ro ||
 	    ioctl(fd, BLKSSZGET, &size) || size != sector ||
 	    ioctl(fd, BLKGETSIZE64, &length) || length != bytes)
 		goto fail;
@@ -98,11 +98,13 @@ int main(void)
 		size_t n = strlen(expected);
 		snprintf(expected+n, sizeof(expected)-n, "/sd%c%d", disk, index);
 		if (!realpath(path, resolved) || strcmp(expected, resolved) ||
-		    !sysvalue(disk, index, "partition", index) || !sysvalue(disk, index, "ro", 1) ||
+		    !sysvalue(disk, index, "partition", index) ||
+		    !sysvalue(disk, index, "ro", lun == 4 ? 0 : 1) ||
 		    !sysvalue(disk, index, "start", lun == 3 ? 163552*8 : 31229952) ||
 		    !sysvalue(disk, index, "size", size/512))
 			return 1;
-		int fd = opened(disk, 0, capacity), part = opened(disk, index, size);
+		int fd = opened(disk, 0, capacity, lun == 4 ? 0 : 1),
+		    part = opened(disk, index, size, lun == 4 ? 0 : 1);
 		struct part parts[maxparts] = {0};
 		if (fd < 0 || part < 0 || !tables(fd, capacity, parts) ||
 		    !matches('a' + lun, capacity, parts) ||

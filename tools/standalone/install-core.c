@@ -76,6 +76,8 @@ int install_run(const struct install_pins *pins, void *ctx,
 	}
 
 	uint64_t cursor = 0, seen_frames = 0;
+	struct sha256_state wire;
+	sha256_init(&wire);
 	for (uint64_t fi = 0; fi < frames; fi++) {
 		uint8_t header[HEADER_SIZE];
 		uint64_t offset;
@@ -84,6 +86,7 @@ int install_run(const struct install_pins *pins, void *ctx,
 		const uint8_t *digest_ptr;
 		if (ops->stream_read(ctx, header, sizeof(header)))
 			goto refuse;
+		sha256_update(&wire, header, sizeof(header));
 		if (memcmp(header, table + fi * HEADER_SIZE, HEADER_SIZE))
 			goto refuse;
 		if (unpack(header, &offset, &length, &kind, &digest_ptr) ||
@@ -93,6 +96,7 @@ int install_run(const struct install_pins *pins, void *ctx,
 		if (kind) {
 			if (ops->stream_read(ctx, data, length))
 				goto refuse;
+			sha256_update(&wire, data, length);
 			sha256_init(&hs); sha256_update(&hs, data, length);
 			sha256_final(&hs, digest);
 			if (!image_digest_equal(digest, digest_ptr))
@@ -110,7 +114,9 @@ int install_run(const struct install_pins *pins, void *ctx,
 		if (ops->progress)
 			ops->progress(ctx, INSTALL_PHASE_WRITE, cursor, seen_frames);
 	}
-	if (cursor != size || seen_frames != frames)
+	sha256_final(&wire, digest);
+	if (cursor != size || seen_frames != frames ||
+	    sha256_hex(digest, pins->wire_hex))
 		goto refuse;
 	if (ops->target_flush(ctx))
 		goto refuse;

@@ -11,7 +11,6 @@ struct install_pins {
 	uint64_t chunk;
 	const char *table_hex;
 	const char *wire_hex;
-	const char *image_hex;
 };
 
 struct install_ops {

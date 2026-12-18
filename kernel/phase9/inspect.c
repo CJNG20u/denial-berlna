@@ -260,6 +260,20 @@ static int sysvalue(char letter, int number, const char *field, uint64_t value)
 	return ok;
 }
 
+static int expected_ro(char letter, int partition)
+{
+#ifdef INSTALL_BIND
+	/* Installer image: only LUN 4 (reference disk e) is writable at the
+	 * block layer; every other disk/partition stays read-only. */
+	(void)partition;
+	return letter == 'e' ? 0 : 1;
+#else
+	(void)letter;
+	(void)partition;
+	return 1;
+#endif
+}
+
 static int inspect(char letter, unsigned *seen, uint64_t *offset)
 {
 	char node[] = "/dev/sda", sys[] = "/sys/class/block/sda", path[PATH_MAX];
@@ -276,7 +290,7 @@ static int inspect(char letter, unsigned *seen, uint64_t *offset)
 	struct part parts[maxparts] = {0};
 	if (fd < 0 || fstat(fd, &st) || !S_ISBLK(st.st_mode))
 		return reject("block-node", 0);
-	if (ioctl(fd, BLKROGET, &ro) || ro != 1)
+	if (ioctl(fd, BLKROGET, &ro) || ro != expected_ro(letter, 0))
 		return reject("read-only", 0);
 	if (ioctl(fd, BLKSSZGET, &block) || block != sector)
 		return reject("logical-sector", 0);
@@ -308,7 +322,7 @@ static int inspect(char letter, unsigned *seen, uint64_t *offset)
 			const struct part *p = &parts[i];
 			if (unused_entry(p))
 				continue;
-			if (!sysvalue(letter, i+1, "ro", 1))
+			if (!sysvalue(letter, i+1, "ro", expected_ro(letter, i+1)))
 				return reject("partition-ro", i+1);
 			if (!sysvalue(letter, i+1, "start", p->first * 8))
 				return reject("partition-start", i+1);
