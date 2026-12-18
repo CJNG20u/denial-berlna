@@ -10,6 +10,7 @@ import sys
 import tempfile
 import threading
 import time
+from datetime import datetime, timezone
 
 if not sys.flags.isolated or not __debug__:
     sys.exit("requires isolated Python with assertions enabled")
@@ -47,7 +48,7 @@ def thermal(up, **changes):
 def make_fake_fastboot(directory):
     path = directory / 'fake-fastboot'
     path.write_text("""#!/usr/bin/env python3
-import os, sys, time
+import os, subprocess, sys, time
 mode = os.environ.get('FAKE_FASTBOOT_MODE', 'good')
 name = sys.argv[2] if len(sys.argv) > 2 else ''
 values = {
@@ -56,15 +57,30 @@ values = {
     'partition-size:userdata': '0x37446fb000',
     'max-download-size': '0x40000000',
 }
+if mode in ('spawn_child', 'leader_exit'):
+    child = subprocess.Popen(['sleep', '30'])
+    open(os.environ['FAKE_CHILD_PID'], 'w').write(str(child.pid))
+    if mode == 'leader_exit':
+        sys.exit(0)
+    time.sleep(5)
 if mode == 'timeout':
     time.sleep(5)
     sys.exit(0)
+if mode == 'expired':
+    time.sleep(0.755)
 if mode == 'slow':
     time.sleep(0.4)
+if mode in ('incomplete', 'no_identity', 'contradictory', 'no_device'):
+    time.sleep(0.5)
+if mode == 'no_device':
+    print('fastboot: error: no devices found')
+    sys.exit(1)
 if mode == 'incomplete' and name == 'partition-size:userdata':
     values[name] = '0x0'
 if mode == 'no_identity' and name == 'denial-install':
     values[name] = 'no'
+if mode == 'contradictory' and name == 'denial-install':
+    print('denial-install: no')
 print(f"{name}: {values.get(name, 'unknown')}")
 """)
     path.chmod(0o755)
@@ -72,7 +88,7 @@ print(f"{name}: {values.get(name, 'unknown')}")
 
 
 def lifecycle(root, bundle, monitor, EXPECTED, logger, fake_fastboot, *,
-              fastboot='/usr/bin/false', fastboot_mode='good', scenario='good'):
+              fastboot_mode='good', scenario='good'):
     root.mkdir()
     log = root / 'acm.log'
     boot, first = pty.openpty()
@@ -104,13 +120,11 @@ def lifecycle(root, bundle, monitor, EXPECTED, logger, fake_fastboot, *,
     os.close(first)
     wait_for('usb=1d6b:0104')
     env = os.environ.copy()
-    env['PHONEWAVE_FASTBOOT'] = fastboot if fastboot != '/usr/bin/false' else str(fake_fastboot)
+    env['PHONEWAVE_FASTBOOT'] = str(fake_fastboot)
     env['FAKE_FASTBOOT_MODE'] = fastboot_mode
     if scenario == 'missing_fastboot':
         env['PHONEWAVE_FASTBOOT'] = str(root / 'no-such-fastboot')
     cmd = [sys.executable, '-I', '-B', str(bundle / 'monitor.py'), str(root), str(baseline)]
-    returning = False
-    output = ''
     got_return = False
     with subprocess.Popen(cmd, cwd=bundle, env=env, stdout=subprocess.PIPE,
                           stderr=subprocess.STDOUT, text=True) as proc:
@@ -121,23 +135,52 @@ def lifecycle(root, bundle, monitor, EXPECTED, logger, fake_fastboot, *,
                 "BERLNA-DIAG: DIAG-SUMMARY errors=0 (phonewave early userspace)\n"
                 + thermal(1.57) + "\n"
                 + "BERLNA-DIAG: USB-CONFIGURED host enumerated the gadget\n"
-                + "BERLNA-DIAG: SHELL-READY ttyGS0 (USB ACM)\n"
-                + "=== BERLNA kernel watch (since boot) ===\n"
+            )
+            if scenario != 'abort_before_hint':
+                initial += "BERLNA-DIAG: SHELL-READY ttyGS0 (USB ACM)\n"
+            initial += (
+                "=== BERLNA kernel watch (since boot) ===\n"
                 + 'K[    0.502778] ' + monitor.SUPPLIES[0] + '\n'
                 + 'K[    0.502779] ' + monitor.SUPPLIES[1] + '\n'
             )
             if scenario != 'delayed_ext4':
                 initial += "K[    0.900000] <3> EXT4-fs (sdb27): VFS: Can't find ext4 filesystem\n"
             initial += '\n'.join('K[    0.990000] ' + msg for msg in EXPECTED) + '\n'
+            if scenario == 'abort_before_hint':
+                initial += "BERLNA-DIAG: POWEROFF-REQUEST from the kernel (test)\n"
             os.write(master, initial.encode())
-
+            if scenario in ('abort_before_hint', 'missing_fastboot'):
+                deadline = time.monotonic() + 2
+                while proc.poll() is None and time.monotonic() < deadline:
+                    time.sleep(.05)
+                assert proc.poll() is not None, 'early abort did not exit'
+                extra = b''
+                while select.select([master], [], [], .05)[0]:
+                    extra += os.read(master, 4096)
+                assert monitor.RETURN.encode() not in extra
+                output = proc.communicate(timeout=2)[0]
+                return log.read_text(), output, proc.returncode, False
             assert select.select([master], [], [], 5)[0], log.read_text()[-400:]
             assert os.read(master, 4096) == (monitor.PROBE + '\n').encode()
+            if scenario == 'abort_after_hint':
+                os.write(master, b"BERLNA-DIAG: POWEROFF-REQUEST from the kernel (test)\n")
+                deadline = time.monotonic() + 2
+                while proc.poll() is None and time.monotonic() < deadline:
+                    time.sleep(.05)
+                assert proc.poll() is not None, 'hint abort did not exit'
+                extra = b''
+                while select.select([master], [], [], .05)[0]:
+                    extra += os.read(master, 4096)
+                assert monitor.RETURN.encode() not in extra
+                output = proc.communicate(timeout=2)[0]
+                return log.read_text(), output, proc.returncode, False
+            up = 1.57
             if scenario == 'delayed_shell':
-                time.sleep(1.0)
-            if scenario != 'no_owner':
-                token = 'SCREEN-OK\n' if scenario != 'bad_owner' else 'WRONG\n'
-                (root / 'owner.ok').write_text(token)
+                end = time.monotonic() + 3.2
+                while time.monotonic() < end:
+                    up += .4
+                    os.write(master, (thermal(up) + '\n').encode())
+                    time.sleep(.2)
             if scenario != 'shell_timeout':
                 os.write(master, (
                     monitor.PROBE + '\nP9BAT Charging\n' +
@@ -147,21 +190,37 @@ def lifecycle(root, bundle, monitor, EXPECTED, logger, fake_fastboot, *,
                     'DEVTYPE=partition PARTN=27 PARTNAME=userdata '
                     'PARTUUID=11111111-2222-3333-4444-555555555555\nP9END\n'
                 ).encode())
+            p9_time = time.monotonic()
             if scenario == 'delayed_ext4':
                 os.write(master, (
                     "K[    1.100000] <3> EXT4-fs (sdb27): VFS: Can't find ext4 filesystem\n"
                 ).encode())
-            up = 1.57
-            deadline = time.monotonic() + 7
+            owner_written = False
+            if scenario not in ('no_owner', 'late_owner'):
+                token = 'SCREEN-OK\n' if scenario != 'bad_owner' else 'WRONG\n'
+                time.sleep(.05)
+                (root / 'owner.ok').write_text(token)
+                owner_written = True
+            removed = wrote_root = False
+            if scenario == 'write_fail':
+                root.chmod(0o500)
+                wrote_root = True
+            deadline = time.monotonic() + 8
             while time.monotonic() < deadline:
                 if proc.poll() is not None:
                     break
-                ready, _, _ = select.select([master], [], [], .25)
+                if scenario == 'late_owner' and not owner_written:
+                    if time.monotonic() - p9_time >= 3.05:
+                        (root / 'owner.ok').write_text('SCREEN-OK\n')
+                        owner_written = True
+                if scenario == 'removed_owner' and not removed and time.monotonic() - p9_time >= 1.0:
+                    (root / 'owner.ok').unlink()
+                    removed = True
+                ready, _, _ = select.select([master], [], [], .1)
                 if ready:
                     chunk = os.read(master, 4096)
                     if chunk == (monitor.RETURN + '\n').encode():
                         got_return = True
-                        returning = True
                         if scenario != 'unconfirmed_return':
                             os.write(master, (monitor.RETURN + '\n').encode())
                         time.sleep(.12)
@@ -170,20 +229,28 @@ def lifecycle(root, bundle, monitor, EXPECTED, logger, fake_fastboot, *,
                 temp = thermal(up)
                 if scenario == 'thermal_abort' and up > 2.3:
                     temp = thermal(up, **{'gpuss0-thermal': 55000})
-                if scenario != 'shell_timeout' and scenario != 'delayed_shell':
-                    os.write(master, (temp + '\n').encode())
-                elif scenario == 'delayed_shell' and 'P9BAT' in log.read_text():
+                if scenario != 'delayed_shell' or 'P9BAT' in log.read_text():
                     os.write(master, (temp + '\n').encode())
             if scenario == 'shell_timeout':
                 deadline = time.monotonic() + 6
                 while proc.poll() is None and time.monotonic() < deadline:
                     time.sleep(.05)
+            if wrote_root:
+                root.chmod(0o700)
+        except BaseException:
+            if proc.poll() is None:
+                proc.kill()
+            raise
         finally:
             os.close(master)
             os.close(slave)
         thread.join(2)
         assert status == [0], status
-        output = proc.communicate(timeout=6)[0]
+        try:
+            output = proc.communicate(timeout=6)[0]
+        except subprocess.TimeoutExpired:
+            proc.kill()
+            output = proc.communicate()[0]
     return log.read_text(), output, proc.returncode, got_return
 
 
@@ -196,6 +263,32 @@ def replay(bundle, root, data, success=False):
     assert b'Traceback' not in result.stderr, result.stderr
 
 
+def stamp_prefix(ts):
+    dt = datetime.fromtimestamp(ts, timezone.utc)
+    return dt.strftime('%Y-%m-%dT%H:%M:%S.') + f'{dt.microsecond // 1000:03d}Z'
+
+
+def line_stamp(line):
+    return datetime.fromisoformat(line[1:line.index(']')]).timestamp()
+
+
+def child_gone(pid, timeout=2.0):
+    end = time.monotonic() + timeout
+    while time.monotonic() < end:
+        try:
+            os.kill(pid, 0)
+        except ProcessLookupError:
+            return True
+        try:
+            state = Path(f'/proc/{pid}/stat').read_text().split()[2]
+            if state == 'Z':
+                return True
+        except OSError:
+            return True
+        time.sleep(.02)
+    return False
+
+
 with tempfile.TemporaryDirectory() as tmp:
     tmp = Path(tmp)
     bundle = tmp / 'monitor'
@@ -205,9 +298,9 @@ with tempfile.TemporaryDirectory() as tmp:
         'e0287a845fb0ad0ec304465da31d511c412a3125e34bad3e99606802cfa51708')
     fake = make_fake_fastboot(tmp)
 
-    good_log, good_out, good_rc, got_return = lifecycle(
+    good_log, good_out, good_rc, good_ret = lifecycle(
         tmp / 'good', bundle, monitor, EXPECTED, logger, fake)
-    assert good_rc == 0 and got_return, good_out
+    assert good_rc == 0 and good_ret, good_out
     assert 'console return' in good_out, good_out
     replay(bundle, tmp / 'good', good_log, True)
 
@@ -227,17 +320,31 @@ with tempfile.TemporaryDirectory() as tmp:
     replay(bundle, tmp / 'slow_queries', slow_log, True)
 
     for name, kwargs, has_return in [
-        ('missing_fastboot', {'scenario': 'missing_fastboot'}, True),
         ('incomplete', {'fastboot_mode': 'incomplete'}, True),
         ('no_identity', {'fastboot_mode': 'no_identity'}, True),
+        ('contradictory', {'fastboot_mode': 'contradictory'}, True),
+        ('no_functionfs', {'fastboot_mode': 'no_device'}, True),
+        ('expired_query', {'fastboot_mode': 'expired'}, True),
         ('timeout', {'fastboot_mode': 'timeout'}, True),
         ('thermal', {'scenario': 'thermal_abort'}, True),
         ('bad_owner', {'scenario': 'bad_owner'}, True),
         ('no_owner', {'scenario': 'no_owner'}, True),
+        ('late_owner', {'scenario': 'late_owner'}, True),
+        ('removed_owner', {'scenario': 'removed_owner'}, True),
+        ('write_fail', {'scenario': 'write_fail'}, True),
         ('unconfirmed_return', {'scenario': 'unconfirmed_return'}, True),
     ]:
         log, out, rc, ret = lifecycle(tmp / name, bundle, monitor, EXPECTED, logger, fake, **kwargs)
         assert rc != 0 and ret == has_return, (name, rc, ret, out)
+        replay(bundle, tmp / name, log)
+
+    for name, scenario in [('abort_before_hint', 'abort_before_hint'),
+                           ('abort_after_hint', 'abort_after_hint'),
+                           ('missing_fastboot', 'missing_fastboot')]:
+        log, out, rc, ret = lifecycle(tmp / name, bundle, monitor, EXPECTED, logger, fake,
+                                      scenario=scenario)
+        assert rc != 0 and not ret, (name, rc, ret, out)
+        assert 'OWNER POWER REQUIRED' in out, (name, out)
         replay(bundle, tmp / name, log)
 
     shell_log, shell_out, shell_rc, shell_ret = lifecycle(
@@ -245,16 +352,64 @@ with tempfile.TemporaryDirectory() as tmp:
     assert shell_rc != 0 and not shell_ret, (shell_rc, shell_ret, shell_out)
     assert 'no verified shell console' in shell_out, shell_out
 
+    # Process-group cleanup: kill a running leader and a surviving child,
+    # and kill a child left after its leader exited.
+    for mode in ('spawn_child', 'leader_exit'):
+        pidfile = tmp / f'child-{mode}.pid'
+        env = os.environ.copy()
+        env.update({'PHONEWAVE_FASTBOOT': str(fake), 'FAKE_FASTBOOT_MODE': mode,
+                    'FAKE_CHILD_PID': str(pidfile)})
+        old = {k: os.environ.get(k) for k in ('PHONEWAVE_FASTBOOT', 'FAKE_FASTBOOT_MODE',
+                                              'FAKE_CHILD_PID')}
+        os.environ.update({k: env[k] for k in old})
+        runner = None
+        try:
+            runner = monitor.QueryRunner()
+            start = time.monotonic()
+            runner.tick(start)
+            for _ in range(100):
+                if pidfile.exists() and pidfile.read_text().strip():
+                    break
+                time.sleep(.01)
+            pid = int(pidfile.read_text())
+            if mode == 'spawn_child':
+                time.sleep(.8)
+                runner.tick(time.monotonic())
+            else:
+                time.sleep(.2)
+                runner.tick(time.monotonic())
+            assert child_gone(pid), (mode, pid)
+            assert not runner.errors, (mode, runner.errors)
+        finally:
+            if runner is not None:
+                runner.stop()
+            if 'pid' in locals():
+                try:
+                    os.kill(pid, 9)
+                except OSError:
+                    pass
+            for k, v in old.items():
+                if v is None:
+                    os.environ.pop(k, None)
+                else:
+                    os.environ[k] = v
+
     # Replay mutations against the good capture and qualification evidence.
     root = tmp / 'good'
     replay(bundle, root, good_log, True)
     ext4_body = "K[    0.900000] <3> EXT4-fs (sdb27): VFS: Can't find ext4 filesystem"
     lines = good_log.splitlines(True)
     ext4_idx = next(i for i, line in enumerate(lines) if ext4_body in line)
+    p9bat = next(line for line in lines if 'P9BAT Charging' in line)
+    shell_ts = line_stamp(p9bat)
     replay(bundle, root, ''.join(lines[:ext4_idx] + lines[ext4_idx + 1:]))
     replay(bundle, root, ''.join(lines[:ext4_idx + 1] + [lines[ext4_idx]] + lines[ext4_idx + 1:]))
     replay(bundle, root, good_log.replace("Can't find ext4 filesystem",
                                           "EXT4-fs error: bad superblock"))
+    replay(bundle, root, good_log.replace(ext4_body, ext4_body.replace('sdb27', 'sda27')))
+    late_ext4 = lines[ext4_idx].replace(lines[ext4_idx].split('] ', 1)[0],
+                                        f'[{stamp_prefix(shell_ts + 3.5)}')
+    replay(bundle, root, good_log.replace(lines[ext4_idx], late_ext4))
     replay(bundle, root, good_log.replace('0:0:0:4/block', '0:0:0:2/block'))
     replay(bundle, root, good_log.replace('31229952 463615960 1', '31229952 463615960 0'))
     replay(bundle, root, good_log.replace('PARTNAME=userdata', 'PARTNAME=other'))
@@ -273,7 +428,10 @@ with tempfile.TemporaryDirectory() as tmp:
     return_lines = [line for line in lines if line.rstrip().endswith('] reboot -f')]
     assert return_lines
     replay(bundle, root, good_log.replace(return_lines[-1], ''))
-    for mutation in ('missing_qual', 'bad_query', 'bad_session', 'missing_owner'):
+    send_line = next(line for line in lines if line.rstrip().endswith('] >>> reboot -f'))
+    early = send_line.replace(send_line.split('] ', 1)[0], f'[{stamp_prefix(shell_ts + 0.11)}')
+    replay(bundle, root, good_log.replace(send_line, early))
+    for mutation in ('missing_qual', 'bad_query', 'bad_session', 'missing_owner', 'stale_owner'):
         moved = tmp / f'q-{mutation}'
         moved.mkdir()
         for name in ('acm.log', 'owner.ok', 'rescue-qualification.txt'):
@@ -288,7 +446,14 @@ with tempfile.TemporaryDirectory() as tmp:
                                                'partition-size:userdata=0x0'))
         elif mutation == 'bad_session':
             q.write_text(q.read_text().replace('session=', 'session=other-'))
-        else:
+        elif mutation == 'missing_owner':
             (moved / 'owner.ok').unlink()
+        else:
+            handoff = next(line for line in lines if line.endswith('] Starting kernel ...\n'))
+            old_mtime = line_stamp(handoff) - 10
+            os.utime(moved / 'owner.ok', (old_mtime, old_mtime))
+            q.write_text('\n'.join(
+                f'owner-mtime={old_mtime:.6f}' if line.startswith('owner-mtime=') else line
+                for line in q.read_text().splitlines()) + '\n')
         replay(bundle, moved, good_log)
     print('PASS Phonewave monitor PTY lifecycle, queries, owner handshake, replay and refusals')

@@ -2067,5 +2067,13 @@ fresh post-handoff `SCREEN-OK` owner confirmation, session-bound qualification
 evidence, LUN 4 enforcement and poweroff-marker abort, and starts the
 three-second window only at actual shell readiness while queries run
 concurrently. `tests/test-phonewave-monitor.py` covers all corrected paths.
-Updated package `SHA256SUMS` `4780374e…`, monitor `SHA256SUMS` `b3b048ca…`,
-`monitor.py` `b5a5276c…`; delta re-review pending before owner approval.
+Delta review at `d06dcfc` found remaining C1/C1a/C1b/H1/H2/H3 issues; the
+host monitor/plan were corrected again without changing the boot image:
+abort exits immediately (owner Power if no verified shell, else monitored
+return), queries require one unambiguous response with deadline-enforced
+process-group cleanup, the observation deadline is absolute from actual shell
+readiness with session/timing/owner-file replay validation, ext4 evidence is
+bound to the mapped disk, and the plan uses pre-transfer logger arming,
+post-disconnect monitor activation and atomic owner evidence. Updated package
+`SHA256SUMS` `ba458a3e…`, monitor `SHA256SUMS` `54cd8310…`, `monitor.py`
+`c02a1a71…`; final delta re-review pending before owner approval.
