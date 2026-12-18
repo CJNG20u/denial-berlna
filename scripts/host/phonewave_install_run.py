@@ -271,19 +271,24 @@ class ReportingCapture(monitor.Capture):
                           requests * 4096 <= nbytes <= requests * maximum,
                           f'invalid coarse kernel progress record: {payload!r}')
                     boundary_index = nbytes // boundary
-                    if self.kernel_requests == 0:
+                    previous_bytes = self.kernel_write_bytes
+                    previous_requests = self.kernel_requests
+                    if previous_requests == 0:
                         check(boundary_index == 1,
                               'first coarse kernel progress did not cross the first boundary')
                     else:
-                        prev_boundary = self.kernel_write_bytes // boundary
-                        delta_bytes = nbytes - self.kernel_write_bytes
-                        delta_requests = requests - self.kernel_requests
+                        prev_boundary = previous_bytes // boundary
                         check(boundary_index > prev_boundary,
                               'coarse kernel progress did not cross a new boundary')
-                        check(delta_requests > 0 and
-                              delta_requests * 4096 <= delta_bytes <=
-                              delta_requests * maximum,
-                              'impossible coarse kernel progress transition')
+                    delta_bytes = nbytes - previous_bytes
+                    delta_requests = requests - previous_requests
+                    check(delta_requests > 0 and
+                          delta_requests * 4096 <= delta_bytes <=
+                          delta_requests * maximum,
+                          'impossible coarse kernel progress transition')
+                    crossing = boundary_index * boundary
+                    check(previous_bytes + (delta_requests - 1) * 4096 < crossing,
+                          'coarse boundary already reached before final request')
                     self.kernel_write_bytes = nbytes
                     self.kernel_requests = requests
             elif present == (b'P10 INSTALL readback',):

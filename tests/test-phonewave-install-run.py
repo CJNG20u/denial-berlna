@@ -93,6 +93,19 @@ def full_capture(missing=None, binding='valid', write=True, readback=True,
                 seq += 1
                 lines.append(kline(seq, b'P10 INSTALL progress bytes=536870912 requests=257'))
                 seq += 1
+            elif coarse == 'already_reached_first':
+                lines.append(kline(seq, b'P10 INSTALL progress bytes=268439552 requests=65537'))
+                seq += 1
+            elif coarse == 'already_reached_second':
+                lines.append(kline(seq, b'P10 INSTALL progress bytes=268435456 requests=256'))
+                seq += 1
+                lines.append(kline(seq, b'P10 INSTALL progress bytes=536875008 requests=65793'))
+                seq += 1
+            elif coarse == 'neighbor_feasible':
+                lines.append(kline(seq, b'P10 INSTALL progress bytes=268435456 requests=256'))
+                seq += 1
+                lines.append(kline(seq, b'P10 INSTALL progress bytes=536875008 requests=65792'))
+                seq += 1
             lines.append(kline(seq, b'P10 INSTALL progress bytes=%d frames=%d' %
                                     (run.SIZE, run.FRAMES)))
             seq += 1
@@ -144,9 +157,13 @@ for kwargs in (dict(binding='prefix'), dict(binding='suffix'),
 state, lines = full_capture(missing='trailer')
 feed(state, lines)
 assert run.completion_error(state) is not None
-for variant in ('overshoot', 'duplicate', 'delta'):
+for variant in ('overshoot', 'duplicate', 'delta',
+                'already_reached_first', 'already_reached_second'):
     state, lines = full_capture(coarse=variant)
     must_reject(lambda: feed(state, lines))
+state, lines = full_capture(coarse='neighbor_feasible')
+feed(state, lines)
+assert run.completion_error(state) is None
 
 # Exact progress grammar, coarse kernel records and non-monotonic rejection.
 state = run.ReportingCapture(FakeReporter())
