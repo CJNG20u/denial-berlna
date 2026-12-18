@@ -1,15 +1,18 @@
 # Phonewave RAM-only boot · focused readiness review and approval request
 
-**Status: ready to request the required independent review and fresh written
-owner approval for one exact RAM-only boot. Not approved; no device access,
-boot, flash, mount or write has been performed or is authorized by this file.**
-This is a lead host-only review, not the independent reviewer approval required
-by `AGENTS.md` and not an owner signature.
+**Status: revised after the independent Codex CLI review of 15fcba6; ready for
+delta re-review and fresh written owner approval of one exact RAM-only boot.
+Not approved; no device access, boot, flash, mount or write has been performed
+or is authorized by this file.** This is the lead operation plan, not the
+independent reviewer approval required by `AGENTS.md` and not an owner
+signature.
 
 The previous candidate package is preserved as
 `../denial-berlna-out/phonewave-berlna/UNSAFE-adapted-boot-3203059/`.
 The current package is
-`../denial-berlna-out/phonewave-berlna/UNSAFE-adapted-boot/`.
+`../denial-berlna-out/phonewave-berlna/UNSAFE-adapted-boot/`. The boot image
+itself is unchanged from the independently reviewed 15fcba6 candidate; only
+the pinned host monitor bundle and this operation plan changed.
 
 ## Candidate identity
 
@@ -26,14 +29,15 @@ Kernel `Image` (`a7ec7722…`), `kernel.gz` (`382a1a70…`), payload DTB
 | `ramdisk.cpio` | 23,268,864 | `c484eef3ba480a7e0df2c97f27f3572014399a464badedaefd1704aeff1cafdf` |
 | `tail.erofs` | 14,249,984 | `46ddf69bd13f74e2ba023717ca6540358bcada0e2db449c0a13fca9d2aa5c194` |
 | `contract.log` | 1,487 | `3f478e08684dcdb9900c7e2354228d7f5ad881dc1c04c62477ef26f1959d68d9` |
-| `monitor/SHA256SUMS` | 237 | `7c89b33fc22499a844c01dfc77c478d343b609de05c0fb946c0ed7be8f21cb0e` |
+| `monitor/SHA256SUMS` | 237 | `b3b048ca7357191827035898034139e0bdde5d9015a6b5bd18ef511d408d1f6a` |
+| `monitor/monitor.py` | — | `b5a5276c5befb5e5490822cf6172a06d0e0b757be6409e7c47248a2862c09cdb` |
 | `hook/phonewave-init` | 8,689 | `cb2ea7d0b2dcfadfeec539643d907e1d1d84c14ab0fc86faae18e3bb3a795d1d` |
 
 The package `SHA256SUMS` digest is
-`53a5a0bc34d9edd803c22b3cfb62074761f7019e854acc4ce254d52b4da95445`.
-The pinned monitor bundle files match the same `monitor.py`, `phase9_events.py`
-and `acm-log.py` sources used with boot #24, with the Phonewave adjustments
-below.
+`4780374e10435bed97a4cde849ed3c86b02a67879e8e2b3b21f3bf9c4561ce35`.
+The monitor bundle keeps the pinned `phase9_events.py` (`e0287a84…`) and
+`acm-log.py` (`2cd8675a…`) and replaces `monitor.py` with the bounded rescue
+qualification monitor described below.
 
 ## 1. Read-only storage confirmation
 
@@ -42,85 +46,101 @@ the unchanged discovery kernel:
 
 - `drivers/scsi/sd.c` `sd_read_write_protect_flag()` forces
   `sdkp->write_prot = 1` and `set_disk_ro(sdkp->disk, 1)` for every SCSI disk;
-  this runs during `sd_revalidate_disk()`, including first disk discovery.
-  Boot #24 already verified both parent and partition `ro=1` for userdata on
-  this kernel and DTB.
+  it runs during `sd_revalidate_disk()`, including first disk discovery. Boot
+  #24 already verified both parent and partition `ro=1` for userdata on this
+  kernel and DTB.
 - `drivers/ufs/core/ufshcd.c` rejects every non-whitelisted SCSI CDB in
   `ufshcd_queuecommand()` with `DATA_PROTECT`, and rejects every UFS device
   command except the read-only query opcodes or the narrowly allowed
-  `FDeviceInit` flag with `-EPERM`, before composition/submission. The compile
-  assertions and final config exclude `SCSI_UFS_BSG`, `SCSI_UFS_CRYPTO`, `RPMB`,
+  `FDeviceInit` flag with `-EPERM`, before submission. The compile assertions
+  and final config exclude `SCSI_UFS_BSG`, `SCSI_UFS_CRYPTO`, `RPMB`,
   `BLK_DEV_BSG`, `CHR_DEV_SG`, `DEVMEM`, `KEXEC` and `KEXEC_FILE`.
-- The Phonewave init tries only a read-only ext4 mount on userdata for root
-  detection. Stock `/data` is f2fs, so this fails without a write; even a
-  dirty ext4 image cannot replay its journal through a read-only block device
-  (`really_read_only` check in `ext4_load_and_init_journal`). The rescue
-  fastboot process can open only the named partitions, and any write attempt
-  is blocked by the read-only block device and the UFS CDB filter.
-- The proposed operation issues only `fastboot boot` and read-only `getvar`
-  queries; no `fastboot flash`, rescue write, mount, pstore, root or ADB reboot
-  is part of it.
+- The automatic root-detection ext4 mount is read-only. Stock `/data` is f2fs,
+  so this fails without a write; even a dirty ext4 image cannot replay its
+  journal through a read-only block device. The rescue fastboot binary contains
+  write commands, but storage writes are blocked by the read-only block device
+  and the UFS CDB filter.
+- The operator scope permits only the automatic early-userspace actions listed
+  in §5 plus `fastboot boot` and the four read-only `getvar` queries; no manual
+  flash, erase, format, slot change, write, mount, pstore, root or ADB reboot
+  is in scope.
 
 ## 2. Thermal monitoring, USB recovery and emergency reboot
 
-**Readiness blocker found and fixed without touching kernel, DTB or U-Boot.**
-The published Phonewave early userspace alone did not emit the Phase 9
-`boot-watch` markers, did not forward thermal samples to the ACM console, and
-did not install the reviewed `/sbin/poweroff` wrapper in the kernel's helper
-path. The existing monitor therefore could not verify thermal state and would
-also reject the expected ext4 probe error on stock f2fs data.
-
-The minimal delta in the adapted ramdisk is:
-
-- Added `hook/phonewave-watch` (`cc583d80…`), a small background bridge started
-  from the official init. It reads procfs/sysfs and `/dev/kmsg`; writes only
-  RAM (`/run`), `/dev/kmsg` and the ACM tty; never mounts, reboots or touches
-  storage. It emits the reviewed `KERNEL-OK`, `DIAG-SUMMARY`, USB-ready and
-  `SHELL-READY` markers and starts the unchanged `hook/boot-watch`
-  (`fa7cd68d…`).
-- Added the unchanged reviewed `hook/poweroff` (`33cbfe3a…`) at
-  `/sbin/poweroff`, so kernel thermal/hardware-protection `orderly_poweroff()`
-  (PID 2) logs the thermal state and powers off immediately. The kernel's
-  `CONFIG_THERMAL_EMERGENCY_POWEROFF_DELAY_MS=5000` forced-poweroff fallback
-  remains in place.
-- Changed the published init by exactly one added line:
-  `+/usr/lib/berlna/phonewave-watch >/dev/null 2>&1 &` (no removed lines; all
-  official binaries and firmware additions unchanged).
+The boot image carries the minimal ramdisk hook introduced for the 15fcba6
+candidate; it is unchanged here. It reuses the reviewed
+`tools/boot-watch/boot-watch` and `tools/boot-watch/poweroff` helpers plus a
+small `tools/phonewave/phonewave-watch` bridge behind exactly one added init
+line: `+/usr/lib/berlna/phonewave-watch >/dev/null 2>&1 &`. All official
+binaries and firmware additions are unchanged.
 
 The DTB has 32 thermal-zone nodes with passive/critical trips, the ADC board
 thermistors have 45/60 °C-equivalent passive/critical trips, and the kernel has
 `CONFIG_QCOM_TSENS=y` and `CONFIG_THERMAL_EMERGENCY_POWEROFF_DELAY_MS=5000`.
-The existing `tools/boot-watch/boot-watch` samples every zone each second and
-forwards kernel watch records. BusyBox in the published ramdisk provides
-`reboot`, `poweroff`, `halt`, `sh`, `sleep`, `ip` and the marker tooling.
+The watch samples every thermal zone each second and forwards kernel watch
+records. BusyBox provides `reboot`, `poweroff`, `halt`, `sh`, `sleep`, `ip`
+and the marker tooling.
 
-The new host monitor bundle (`scripts/host/phonewave_monitor.py`) reuses the
-pinned #24 monitor/classifier/logger with three deliberate Phonewave changes:
+The `/sbin/poweroff` wrapper logs the kernel thermal/hardware-protection state,
+attempts diagnostic output that may block only up to its bounded writes, then
+sleeps one second and calls `/bin/busybox poweroff -f`. The independent kernel
+`thermal_emergency_poweroff`/`__hw_protection_trigger` forced-poweroff delay
+of 5 s remains the backstop. This is a diagnostic delay, not instantaneous
+poweroff.
 
-- allows exactly one expected `EXT4-fs (sd[a-f]27): VFS: Can't find ext4
-  filesystem` line from the read-only ext4 probe on f2fs stock userdata;
-- completes on the fixed shell probe only after the two supply notices, the
-  35 ordered denials, the ext4 probe, the kernel-watch header and valid
-  thermal samples; and
-- holds three seconds after shell readiness while continuing thermal
-  monitoring so the rescue screen is visible before the monitored return.
+The host monitor bundle (`scripts/host/phonewave_monitor.py`) now enforces the
+rescue qualification rather than a fixed delay alone:
 
-Any other storage/filesystem warning, RTC error (expected around 10–11 s if the
-boot is held), thermal gap/violation, invalid mapping, missing marker or
-console loss returns immediately and rejects the attempt. The fixed probe
-checks battery status and LUN 4 entry 27 sysfs geometry, partition name/UUID
-and both parent and partition read-only flags (hardware WP0 remains the
-separate shadow/inspector check, not this probe).
+- It sends the fixed sysfs PROBE 0.25 s after the wrapper's `SHELL-READY` hint,
+  but does not accept that hint as actual shell readiness. Valid `P9BAT`/`P9MAP`
+  /`P9END` output proves command execution; `P9MAP` requires LUN 4 geometry,
+  `PARTNAME=userdata`, `PARTN=27`, valid `PARTUUID`, and both parent and
+  partition `ro=1`. If no valid shell response arrives within 4 s of the probe,
+  the monitor exits without sending an unverified return command and requires
+  owner Power recovery.
+- At Linux ACM open it starts a bounded worker for the four read-only rescue
+  queries, in identity-first order: `denial-install` must return
+  `denial-install: yes` before the worker accepts `product: Motorola Edge
+  (2021)`, `partition-size:userdata: 0x37446fb000` and
+  `max-download-size: 0x40000000`. Each command has a 0.75 s timeout; the
+  worker kills its process group on timeout, abort, return, disconnect or
+  deadline and never starts another query after return or disconnect.
+- It requires owner visual confirmation: a fresh `owner.ok` file containing
+  exactly `SCREEN-OK`, created after the handoff line. A wrong, symlinked or
+  pre-handoff file aborts qualification.
+- The three-second observation window begins only when valid `P9BAT` output
+  proves the shell executed the probe. Fastboot queries run concurrently from
+  Linux ACM open, so they normally finish before the window starts; a test
+  with 0.4 s per-query delay confirms they fit within the window. At
+  `shell_ready + 3.0 s` the monitor requires all queries, owner confirmation,
+  shell probe, ext4 event, two supply notices, 35 ordered denials, kernel-watch
+  header, and valid thermal samples; otherwise it marks missing evidence and
+  returns an aborted result. The one expected ext4 probe line may arrive before
+  or after P9END but before return; duplicate/unrelated/late filesystem events
+  still abort. Any `POWEROFF-REQUEST` or `HARDWARE PROTECTION` marker aborts.
+- On success the monitor writes a session-bound
+  `rescue-qualification.txt` (handoff session ISO plus the four verified query
+  values and `owner-screen=confirmed`) atomically, prints the result, and sends
+  `reboot -f` through the ACM command FIFO. It then requires the shell echo or
+  `Rebooting.` confirmation and the single disconnect; replay checks all log
+  evidence plus the qualification and owner files against the same handoff
+  session.
 
-**Verified host/QEMU:** `python3 -I -B tests/test-phonewave-monitor.py` passed
-the isolated PTY lifecycle, replay and fail-closed refusal cases. The final
-ramdisk in QEMU reached `KERNEL-OK`, `DIAG-SUMMARY`, `WATCH-START` and `THERM`
-markers, entered Phonewave rescue, and registered FunctionFS with fastboot
-descriptors read (`../denial-berlna-out/phonewave-berlna/qemu-rescue-final.log`)
+**Verified host/QEMU:** `python3 -I -B tests/test-phonewave-monitor.py` passes
+the isolated PTY lifecycle for normal, delayed-shell, delayed-ext4 and
+0.4 s-per-query cases; rejects missing fastboot, incomplete/wrong query,
+missing identity, query timeout, thermal abort, bad/missing owner confirmation,
+unconfirmed return and shell timeout; and passes replay with fail-closed
+mutations for missing/duplicate/wrong ext4, wrong LUN/RO/PARTNAME, thermal
+bounds, missing denial, late RTC error, poweroff marker, trailing capture,
+unconfirmed return and missing/altered qualification or owner evidence. The
+final ramdisk in QEMU reached `KERNEL-OK`, `DIAG-SUMMARY`, `WATCH-START` and
+`THERM` markers, entered Phonewave rescue, and registered FunctionFS with
+fastboot descriptors read (`../denial-berlna-out/phonewave-berlna/qemu-rescue-final.log`)
 without a panic. **Assumption / physical check:** actual USB enumeration of
-the ACM+ECM+FFS gadget, `/dev/fb0` rescue drawing, fastboot `getvar`
-responses, physical thermal-zone values and emergency reboot remain physical
-checks in the proposed operation.
+the ACM+ECM+FFS gadget, `/dev/fb0` rescue drawing, host fastboot query responses
+and response timing, physical thermal-zone values and emergency reboot remain
+physical checks in the proposed operation.
 
 ## 3. FIT and appended EROFS tail memory placement
 
@@ -173,45 +193,92 @@ review; the writable variant is a separate later artifact and gate.
 qualify Phonewave rescue display, USB recovery interface and safe return;
 one attempt only. No persistent operation is requested.
 
+**Automatic candidate behavior authorized by booting this exact artifact:**
+Phonewave init mounts procfs, sysfs, devtmpfs, tmpfs `/run`, configfs and
+FunctionFS; attempts the read-only ext4 root-detection probe on discovered
+partitions (including reading its superblock/journal metadata), attempts a
+read-only pstore mount in rescue, starts the ACM/ECM/FunctionFS gadget,
+Dropbear, the privileged ACM shell and the rescue fastboot process; the ramdisk
+monitor writes RAM `/run`, `/dev/kmsg`, `/dev/ttyGS0` and scans procfs/sysfs.
+These are intended automatic actions of the exact candidate, not additional
+operator actions, and no block storage can be written under the r6 policy.
+
+**Prohibited additional operator actions:** no manual `fastboot flash`, erase,
+format, rescue write, slot change, mount, filesystem/partition-content read
+(other than the automatic read-only ext4 probe), root, pstore, ADB reboot,
+retry or unrelated command.
+
 **Exact artifact and command (proposed; do not run without written approval):**
 
 - Artifact: `../denial-berlna-out/phonewave-berlna/UNSAFE-adapted-boot/phonewave-berlna-boot-UNSAFE.img`
   (46,313,472 bytes, SHA-256
   `ac1ec9148eee055df44f40961d4783551ec0159065082be1bb430b37e48ad577`).
-- After the owner manually enters fastboot and arms the private capture and
-  monitor, the single proposed host command, from the repository root, is:
+- One proposed host command, from the repository root, after the owner
+  manually enters fastboot and the host capture/monitor are armed:
   `fastboot boot ../denial-berlna-out/phonewave-berlna/UNSAFE-adapted-boot/phonewave-berlna-boot-UNSAFE.img`.
-  The absolute path of that same package artifact is pinned by the private
-  workspace; the image itself is the exact hash above.
-- Read-only checks during rescue, allowed after fastboot reports
-  `denial-install: yes`: `fastboot getvar product`,
-  `fastboot getvar denial-install`, `fastboot getvar partition-size:userdata`,
-  `fastboot getvar max-download-size`. Owner visually confirms the rescue
-  screen (`Denial OS`, product, missing-system reason and install/SSH lines).
-- No `fastboot flash`, erase, format, slot change, mount, partition content
-  read, root, pstore, ADB reboot, retry or unrelated command is in scope.
 
-**Review/control requirements before execution:** independent review of this
-operation plan and artifact under `AGENTS.md`; fresh written owner approval
-naming the exact artifact hash and one boot; private capture directory and
-packaged monitor verified in `monitor/` with Python assertions; isolated
-launch from that directory; exclusive host; known-good cable; owner present
-with physical Power recovery; fresh read-only Android identity/build,
-completed boot, unlocked/orange, slot A, HAB/vbmeta, battery health/level,
-charger and XO cool gate, and no competing ACM/serial consumer. Reuse the
-boot #20/#24 limits without relaxation: charger ≤30.5 °C, XO ≤30.0 °C,
-battery above 60% and below 40 °C, eight valid thermal zones, reviewed
-GPU/rising-temperature and ADC/PM7325 checks, 20-second handoff window,
-return target by 55 seconds after handoff, 60-second operator deadline.
-Immediate monitored return on result, refusal, unexpected storage/RTC/filesystem
-event, thermal/battery violation, warning, console loss or missing evidence;
-fallback is owner Power recovery. Replay the full private capture and require
-Android completion, identity/build, slot A, vbmeta match and healthy battery
-after return. Full restoration and recovery after ABL loss remain **NO-GO**.
+**Exact host orchestration contract:**
+
+1. Verify the package `SHA256SUMS` digest
+   `4780374e10435bed97a4cde849ed3c86b02a67879e8e2b3b21f3bf9c4561ce35`
+   and monitor `SHA256SUMS`
+   `b3b048ca7357191827035898034139e0bdde5d9015a6b5bd18ef511d408d1f6a`.
+   Run `python3 -I -B tests/test-phonewave-monitor.py` from the repository as
+   the host rehearsal. Confirm `fastboot --version` is the expected host tool
+   (37.0.0p1 recorded in preflight) and no competing ACM/serial/fastboot
+   consumer exists.
+2. Create a fresh owner-only private capture directory `CAPTURE` outside the
+   repository and bundle; it must not already contain `owner.ok` or
+   `rescue-qualification.txt`. Keep stdout/stderr private.
+3. Perform the fresh read-only Android preflight (identity/build,
+   boot-complete, unlocked/orange, slot A, HAB/vbmeta, battery health/level,
+   charger ≤30.5 °C, XO ≤30.0 °C, cool gate); confirm owner presence, known-good
+   cable and physical Power recovery.
+4. From the verified package `monitor/` directory arm the logged capture before
+   transfer:
+   `python3 -I -B acm-log.py --phase9 --reconnect --log "$CAPTURE/acm.log" --cmd-fifo "$CAPTURE/acm.cmd"`.
+   Require the phase9 header and ready FIFO. In a separate terminal prepare the
+   owner confirmation command (do not run it to completion until the rescue
+   screen is visible):
+   `read -r answer && [ "$answer" = SCREEN-OK ] && printf 'SCREEN-OK\n' > "$CAPTURE/owner.ok"`.
+5. Run the single `fastboot boot` transfer above once. At the moment the
+   bootloader fastboot USB device disconnects, record the monotonic disconnect
+   baseline from the host kernel journal/tool (`$DISCONNECT`), then immediately
+   start the monitor from the verified `monitor/` directory:
+   `python3 -I -B monitor.py "$CAPTURE" "$DISCONNECT"`.
+   Require `armed`; the monitor reads the already-armed capture from its start
+   and processes the handoff/Linux lines from the beginning. Do not transfer a
+   second time.
+6. Monitor behavior: the query worker runs the four read-only queries with
+   bounded timeouts and identity-first validation as soon as Linux ACM appears;
+   the shell probe proves command execution independently; the monitor launches
+   `reboot -f` only after a verified shell response, never through an
+   unverified console. After the rescue screen appears, the owner types
+   `SCREEN-OK`; the monitor requires that file, all four queries and all
+   log/thermal evidence before the three-second observation window from actual
+   shell readiness expires. If any item is missing or wrong at that deadline,
+   or on any error/abort, the monitor stops pending queries, sends an abort
+   return through the verified shell and rejects the attempt.
+7. Limits without relaxation: one attempt; charger ≤30.5 °C, XO ≤30.0 °C,
+   battery above 60% and below 40 °C, eight valid thermal zones, reviewed
+   GPU/rising-temperature and ADC/PM7325 checks, 20-second handoff window,
+   return target by 55 seconds after handoff, 60-second operator deadline.
+   Immediate return on result, refusal, unexpected storage/RTC/filesystem
+   event, thermal/battery violation, warning, console loss or missing evidence;
+   owner Power key fallback if the console or return is not confirmed. No
+   retry, manual FIFO input except the monitor's own command, or peripheral
+   troubleshooting.
+8. After return require the full private capture plus
+   `rescue-qualification.txt` and `owner.ok` intact; replay with
+   `python3 -I -B monitor.py "$CAPTURE" --replay` must pass (including same
+   handoff session and query values). Then repeat read-only Android identity/
+   build, boot-complete, slot A, vbmeta digest/size and battery health checks.
+   Require owner confirmation of the rescue screen observation. Full
+   restoration and recovery after ABL loss remain **NO-GO**.
 
 ## 6. Remaining limits
 
-Host-side boot blockers in scope are resolved. Remaining items are the
-physical checks above, required independent review, fresh owner approval, and
-the separate writable-userdata/persistent-operation gates; no physical boot,
+Remaining items are the physical checks above, required independent review of
+the changed host monitor and operation plan, fresh owner approval, and the
+separate writable-userdata/persistent-operation gates; no physical boot,
 flash, erase, format, mount or storage write occurred.

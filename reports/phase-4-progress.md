@@ -2053,3 +2053,19 @@ Review confirms r6 forced read-only storage, identifies the minimum normal
 writable-userdata kernel delta, and prepares the exact one-attempt RAM-only
 `fastboot boot` request. Independent review, fresh owner approval and all
 physical checks remain pending; no device operation occurred.
+
+**Boot #25 independent review and host-monitor corrections (2026-12-18).**
+Codex CLI reviewed commit `15fcba6` and returned NO-GO for the initial
+operation plan: critical C1 (rescue queries and owner confirmation not
+coordinated with automatic return), high H1 (delayed ext4 ordering race), H2
+(premature `SHELL-READY`), H3 (host orchestration/in-scope automatic actions
+incomplete), medium M1/M2 (LUN 4 and poweroff marker) and low L1. The boot
+image remains unchanged (`ac1ec914…`); only the host monitor bundle and plan
+were corrected. The monitor now runs bounded identity-first `fastboot getvar`
+queries with process-group cleanup, requires actual shell command output,
+fresh post-handoff `SCREEN-OK` owner confirmation, session-bound qualification
+evidence, LUN 4 enforcement and poweroff-marker abort, and starts the
+three-second window only at actual shell readiness while queries run
+concurrently. `tests/test-phonewave-monitor.py` covers all corrected paths.
+Updated package `SHA256SUMS` `4780374e…`, monitor `SHA256SUMS` `b3b048ca…`,
+`monitor.py` `b5a5276c…`; delta re-review pending before owner approval.
