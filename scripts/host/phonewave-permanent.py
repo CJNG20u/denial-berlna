@@ -51,7 +51,25 @@ def headers(store):
 
 
 def archive(raw, changes):
+    """Rewrite a newc archive. A renamed entry may move to another directory;
+    the kernel's initramfs unpacker silently drops a file whose parent
+    directory has not been created yet, so such entries are emitted right
+    after their parent and the final order is verified."""
     pos, buf = 0, bytearray()
+    seen, held, order = {''}, {}, []
+
+    def emit(h, name, body):
+        h[54:62] = f'{len(body):08x}'.encode()
+        h[94:102] = f'{len(name)+1:08x}'.encode()
+        buf.extend(h + name.encode() + bytes(1))
+        buf.extend(bytes(-len(buf)%4))
+        buf.extend(body)
+        buf.extend(bytes(-len(buf)%4))
+        order.append(name)
+        seen.add(name)
+        for child in held.pop(name, []):
+            emit(*child)
+
     while True:
         h = bytearray(raw[pos:pos+110])
         t.require(h[:6] == b'070701', 'newc')
@@ -70,16 +88,25 @@ def archive(raw, changes):
                     'usr/lib/berlna/phonewave-watch': 'usr/lib/berlna/outputs.conf'}.get(name, name)
             if name == 'init':
                 run('sh', '-n', data=body)
-        h[54:62] = f'{len(body):08x}'.encode()
-        h[94:102] = f'{len(name)+1:08x}'.encode()
-        buf.extend(h + name.encode() + bytes(1))
-        buf.extend(bytes(-len(buf)%4))
-        buf.extend(body)
-        buf.extend(bytes(-len(buf)%4))
+        parent = name.rsplit('/', 1)[0] if '/' in name else ''
+        if name != 'TRAILER!!!' and parent not in seen:
+            held.setdefault(parent, []).append((h, name, body))
+            continue
+        emit(h, name, body)
         if name == 'TRAILER!!!':
             break
-    t.require(not changes and not any(raw[pos:]), 'cpio inputs')
+    t.require(not changes and not held and not any(raw[pos:]), 'cpio inputs')
+    t.require(cpio_order_ok(order), 'cpio entry precedes its directory')
     return bytes(buf) + bytes(-len(buf)%512)
+
+
+def cpio_order_ok(names):
+    seen = {''}
+    for name in names:
+        if name != 'TRAILER!!!' and (name.rsplit('/', 1)[0] if '/' in name else '') not in seen:
+            return False
+        seen.add(name)
+    return True
 
 
 def installed_init(body):

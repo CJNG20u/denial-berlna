@@ -21,7 +21,7 @@ PKG="$PWD/../denial-berlna-out/phonewave-berlna/release/berlna-standalone"
 | File | Bytes | SHA-256 |
 |---|---:|---|
 | `installer.img` | 29,609,984 | `f453cb2cdcc6ad769773c424d38474c556659bb56840b5774936c97a9f806128` |
-| `boot_a.img` | 29,609,984 | `f64135050b21bb1eae8311195be1320e79d4554a02b08f2bf6fd328968574882` |
+| `boot_a.img` | 29,609,984 | `ae09ebe1cfb5923ac7681004329c05f3462a11daf31200c42988d5974cecc32f` |
 | `userdata.ext4` (official Denial Mobile 2026.12.06 image, full logical userdata) | 237,371,371,520 | `fe8caf88f7357e25ce88a4688ca7cd5da0dd22b8c9cba0ef67f2d4d102286166` |
 | host helpers | — | `install-berlna.py`, `phonewave_install_monitor.py`, `phase9_events.py`, `standalone_install.py`, `standalone_index.py`, `standalone_stream.py`, `SHA256SUMS`, `README.md` |
 
@@ -225,7 +225,7 @@ sha256sum "$PKG/boot_a.img"
 Before going further, confirm: exactly one device, product `berlna`, current
 slot `a`, `unlocked` is `yes`, `has-slot:boot` is `yes`, `partition-size:boot_a` is `100663296`
 bytes (`0x6000000`), and `boot_a.img` SHA-256 is
-`f64135050b21bb1eae8311195be1320e79d4554a02b08f2bf6fd328968574882`.
+`ae09ebe1cfb5923ac7681004329c05f3462a11daf31200c42988d5974cecc32f`.
 Stop if any value differs.
 
 ### Consequence — write only `boot_a`

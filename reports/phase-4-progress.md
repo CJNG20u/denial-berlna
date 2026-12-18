@@ -2535,3 +2535,36 @@ no`, verified `unmanaged`) before addressing it, checks the address on every
 ACK (stopping within one lease if it disappears), and reports the phone's
 `P10 STOP` reason, the offending line and stream-server errors.
 Regression tests: `tests/test-phonewave-install-run.py`.
+
+**Stage 1 completed (2026-12-18T22:43–23:10Z, run `stage1-20261218T224258Z`).**
+**Verified** (private run log): ordered binding, write 56,594/56,594 frames
+and readback 56,594/56,594 frames, `P10 INSTALL COMPLETE readback=verified`.
+Maximum `chg-skin` 40.01 °C against the 43.95 °C ceiling. The host fixes
+above were in use: NetworkManager released the NCM interface (state 10) and
+the transient udev ACM permission race was absorbed. The two preceding
+attempts stopped before any write (one early installer power-off at 22:34,
+one host ACM permission STOP at 22:41).
+
+**Stage 2 root cause: `boot_a` initramfs entry order (fixed).** The
+released `boot_a.img` `f6413505...` powered off ~1.5 s after the kernel
+started on every attempt (warm, cool and cold start; diagnostic copy with
+early USB kmsg streaming could not enumerate in time). The phone screen
+showed `cp: can't stat` from installed init, i.e. `stop firmware`.
+**Verified** offline: `phonewave-permanent.py` renamed `bin/key-held` to
+`usr/lib/berlna/phone.conf` in place, leaving it as archive entry 5 while
+`usr/lib/berlna` is created at entry 77. The kernel's initramfs unpacker
+drops a file whose parent directory does not yet exist (host `cpio -d`
+hides this), so `/usr/lib/berlna/phone.conf` was absent at boot. The
+builder now emits relocated entries right after their parent and fails the
+build if any entry precedes its directory
+(`tests/test-phonewave-permanent-archive.py`). The rebuild reproduced
+`installer.img` byte-identically (`f453cb2c...`); the new `boot_a.img`
+`ae09ebe1cfb5923ac7681004329c05f3462a11daf31200c42988d5974cecc32f` has the
+same 81 entries, contents and metadata, reordered only.
+
+**Stage 2/3 outcome (owner-approved).** RAM `fastboot boot` of `ae09ebe1...`
+reached the Denial session from installed userdata (owner observed;
+gadget `1d6b:0104` enumerated). Read-only checks (product berlna, slot a,
+has-slot boot, `partition-size:boot_a 0x6000000`, artifact hash) passed and
+`fastboot flash boot_a` succeeded at 23:39Z. With USB disconnected the phone
+cold-booted to Denial from internal storage (owner observed).
