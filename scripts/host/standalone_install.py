@@ -9,6 +9,7 @@ import hashlib
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import os
 from pathlib import Path
+import re
 import socket
 import stat
 import sys
@@ -87,29 +88,36 @@ def server(store_dir: Path, bind: str, port: int, check_only: bool,
             sys.stderr.write('serve: ' + fmt % args + '\n')
 
         def send_error(self, code, message=None, explain=None):
-            report_error(f'HTTP error {code} path={self.path!r}: {message or ""}')
+            path = getattr(self, 'path', None)
+            requestline = getattr(self, 'requestline', None)
+            report_error(f'HTTP error {code} path={path!r} line={requestline!r}: '
+                         f'{message or ""}')
             super().send_error(code, message, explain)
+
+        def handle_one_request(self):
+            try:
+                return super().handle_one_request()
+            except BaseException as exc:
+                report_error(f'HTTP handler failed: {exc}')
+                raise
 
         def reject(self, message, code=403):
             self.send_error(code, message)
             self.close_connection = True
 
         def do_GET(self):
-            try:
-                self._serve()
-            except (BrokenPipeError, ConnectionResetError):
-                raise
-            except BaseException as exc:
-                report_error(f'HTTP request failed path={self.path!r}: {exc}')
-                raise
+            self._serve()
 
         def _serve(self):
             client = self.client_address[0] if self.client_address else ''
             if allowed_client is not None and client != allowed_client:
                 self.reject(f'unexpected stream client {client}')
                 return
-            if self.path not in ('/table', '/stream'):
-                self.send_error(404)
+            requestline = getattr(self, 'requestline', '')
+            match = re.fullmatch(r'GET /(table|stream) HTTP/1\.[01]', requestline)
+            if (match is None or requestline.split(' ')[1] != self.path or
+                    self.path not in ('/table', '/stream')):
+                self.send_error(400, 'unexpected request target')
                 return
             with lock:
                 if (single_shot and self.path == '/stream' and

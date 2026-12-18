@@ -61,10 +61,11 @@ approval for the exact operation and artifact:
   and below 40 °C, charger is at most 30.5 °C and XO is at most 30.0 °C, with
   a known-good USB data cable.
 - Host USB is exclusive: close other serial/fastboot/network tools and do not
-  unplug, suspend or sleep the host during installation. The runner refuses
-  another accessible process holding the same ACM device, requests `TIOCEXCL`,
-  and requires no competing host consumer; only root could override tty
-  exclusivity, so keep the host exclusive.
+  unplug, suspend or sleep the host during installation. The runner checks
+  accessible `/proc` descriptor holders before and after opening the ACM tty,
+  requests `TIOCEXCL`, and rechecks before acknowledgements; a holder in an
+  inaccessible process/user namespace or a root process cannot be ruled out,
+  so keep the host exclusive and do not run other serial/fastboot consumers.
 - The owner is present with the physically demonstrated Power-key forced
   reset and manual Power + Volume Down bootloader entry.
 - Read the detailed scope in `reports/phonewave-permanent-operation.md`: stage

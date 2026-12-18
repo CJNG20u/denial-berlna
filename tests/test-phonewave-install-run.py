@@ -133,15 +133,30 @@ assert run.completion_error(state) is not None
 
 # Exact progress grammar, coarse kernel records and non-monotonic rejection.
 state = run.ReportingCapture(FakeReporter())
+state.samples = [valid_values()]
 state.seen_binding = True
 state._observe(kline(0, b'P10 INSTALL progress bytes=4194304 frames=1'))
 for bad in (b'P10 INSTALL progress bytes=4194304 frames=1 JUNK',
             b'P10 INSTALL progress bytes=1 frames=x',
-            b'P10 INSTALL progress bytes=4194304 requests=1 extra'):
+            b'P10 INSTALL progress bytes=4194304 requests=1 extra',
+            b'P10 INSTALL progress bytes=4096 requests=999999999',
+            b'BERLNA-DIAG: INSTALL INIT P10 INSTALL progress bytes=4194304 frames=1'):
     must_reject(lambda bad=bad: state._observe(kline(1, bad)))
 state._observe(kline(1, b'P10 INSTALL progress bytes=268435456 requests=256'))
 must_reject(lambda: state._observe(
     kline(2, b'P10 INSTALL progress bytes=2097152 frames=1')))
+
+# Binding must be exact, include the real offset and follow an initial sample.
+for bad_binding in (
+        b'6 LUNs 77 partitions installer-binding dual-GPT match '
+        b'userdata_offset=0\\x0a' + run.BINDING_TEXT,
+        run.BINDING_TEXT + b' JUNK'):
+    st = run.ReportingCapture(FakeReporter())
+    st.samples = [valid_values()]
+    must_reject(lambda bad_binding=bad_binding: st._observe(
+        kline(0, bad_binding)))
+st = run.ReportingCapture(FakeReporter())
+must_reject(lambda: st._observe(kline(0, run.BINDING_TEXT)))
 
 # USB parent binding and ambiguity refusal (simulated sysfs lookups only).
 usb_parent = Path('/usb/1')
@@ -223,6 +238,33 @@ must_reject(lambda: run.wait_for_acm(
     set(), FakeReporter(), 1, lookup=lookup_for(acm_map),
     devices_fn=lambda: [], opener=lambda _d, _p: 99))
 
+# Exclusive ACM ownership is rechecked after TIOCEXCL; a competing open
+# between the pre-scan and open is rejected.
+import termios as _termios
+class FakeStat:
+    st_rdev = 1
+    st_ino = 2
+with patch.object(run, 'usb_parent', return_value=(usb_parent, run.USB_IDS)), \
+     patch.object(run.os, 'stat', return_value=FakeStat()), \
+     patch.object(run.os, 'open', return_value=99), \
+     patch.object(run.os, 'fstat', return_value=FakeStat()), \
+     patch.object(run.os, 'close') as close_mock, \
+     patch.object(run.fcntl, 'ioctl') as ioctl_mock, \
+     patch.object(run.termios, 'tcgetattr', return_value=[0, 0, 0, 0, 0, 0, [0, 0]]), \
+     patch.object(run.termios, 'tcsetattr'), \
+     patch.object(run, 'other_fd_holders', side_effect=[[], [123]]) as holder_mock:
+    must_reject(lambda: run.open_port('/dev/ttyACM0', usb_parent))
+    assert holder_mock.call_count == 2 and ioctl_mock.call_count == 1
+    assert close_mock.called
+
+# Expired authorization during ACM wait fails immediately rather than
+# leaving the readiness wait outstanding.
+net_expired = run.HostNetwork(FakeReporter())
+net_expired.failed = 'STOP: sudo authorization expired during wait'
+must_reject(lambda: run.wait_for_acm(
+    set(), FakeReporter(), 1, lookup=lookup_for(acm_map),
+    devices_fn=lambda: [], opener=lambda _d, _p: 99, net=net_expired))
+
 # Host network command timeouts and expired sudo authorization are bounded.
 net = run.HostNetwork(FakeReporter())
 net.failed = 'STOP: sudo authorization expired during wait'
@@ -290,16 +332,31 @@ with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.St
             return r.status, body
         finally:
             c.close()
+    def wait_flag(key):
+        deadline = time.monotonic() + 1
+        while not status.get(key) and time.monotonic() < deadline:
+            time.sleep(0.005)
+        return bool(status.get(key))
     code, _ = request('GET', '/stream')
     assert code == 409 and errors and 'before table' in str(errors[-1])
-    assert request('GET', '/table')[0] == 200 and status.get('table_complete')
+    assert request('GET', '/table')[0] == 200 and wait_flag('table_complete')
     assert request('GET', '/table')[0] == 409
-    assert request('GET', '/stream')[0] == 200 and status.get('stream_complete')
+    assert request('GET', '/stream')[0] == 200 and wait_flag('stream_complete')
     assert request('GET', '/stream')[0] == 409
     before = len(errors)
-    assert request('GET', '/unexpected')[0] == 404 and len(errors) == before + 1
+    assert request('GET', '/unexpected')[0] == 400 and len(errors) == before + 1
+    before = len(errors)
+    assert request('GET', '//table')[0] == 400 and len(errors) == before + 1
     before = len(errors)
     assert request('POST', '/table')[0] == 501 and len(errors) == before + 1
+    before = len(errors)
+    raw = socket.create_connection(('127.0.0.1', port), timeout=3)
+    try:
+        raw.sendall(b'BAD\r\n\r\n')
+        raw.recv(4096)
+    finally:
+        raw.close()
+    assert len(errors) == before + 1
 
 with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
     wrong_errors = []
@@ -318,3 +375,40 @@ with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.St
         c.close()
     assert wrong_errors and 'unexpected stream client' in str(wrong_errors[0])
 print('PASS server fixed-peer, table-before-stream, single-shot and HTTP failure propagation')
+
+# Integrated supervision starts and acknowledges the first lease before
+# delayed network setup finishes; complete production-order evidence still
+# verifies after the delayed worker completes.
+import select
+import tempfile
+_, lines = full_capture()
+state = run.ReportingCapture(FakeReporter())
+started = threading.Event()
+config_done = threading.Event()
+def delayed_worker():
+    started.set()
+    time.sleep(0.5)
+    config_done.set()
+def before_ack():
+    if not started.is_set():
+        threading.Thread(target=delayed_worker, daemon=True).start()
+a, b = socket.socketpair()
+try:
+    with tempfile.TemporaryFile() as log:
+        worker = threading.Thread(
+            target=run.monitor.supervise,
+            args=(a.fileno(), log.fileno(), state),
+            kwargs={'before_ack': before_ack}, daemon=True)
+        worker.start()
+        b.sendall(b''.join(lines))
+        b.settimeout(0.5)
+        first = b.recv(128)
+        elapsed = time.monotonic()
+        assert first.startswith(b'ACK ') and started.is_set()
+        assert not config_done.is_set()
+        worker.join(timeout=3)
+        assert not worker.is_alive() and run.completion_error(state) is None
+finally:
+    a.close()
+    b.close()
+print('PASS supervision acknowledges before delayed network worker and verifies after')

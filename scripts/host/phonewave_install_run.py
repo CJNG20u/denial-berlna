@@ -49,7 +49,7 @@ USB_NET_DRIVERS = {'cdc_ncm', 'cdc_ether', 'rndis_host', 'usbnet'}
 BINDING_TEXT = b'P10 BINDING six LUNs GPT and userdata handle verified under lock'
 BINDING_RECORD = re.compile(
     rb'(?:6 LUNs 77 partitions installer-binding dual-GPT match '
-    rb'userdata_offset=[0-9]+\\x0a)?' + re.escape(BINDING_TEXT))
+    rb'userdata_offset=15989735424\\x0a)?' + re.escape(BINDING_TEXT))
 PROGRESS_FRAMES = re.compile(rb'P10 INSTALL progress bytes=([0-9]+) frames=([0-9]+)')
 PROGRESS_REQUESTS = re.compile(rb'P10 INSTALL progress bytes=([0-9]+) requests=([0-9]+)')
 READBACK_FRAMES = re.compile(rb'P10 INSTALL readback bytes=([0-9]+) frames=([0-9]+)')
@@ -195,15 +195,27 @@ class ReportingCapture(monitor.Capture):
         if text.startswith(b'K '):
             match = re.match(rb'K \d+,\d+,\d+,[^;]+;(.*)', text)
             payload = match.group(1) if match else b''
-            if b'P10 BINDING' in payload:
+            markers = (
+                b'P10 BINDING', b'BERLNA-DIAG: INSTALL INIT',
+                b'P10 INSTALL progress', b'P10 INSTALL readback',
+                b'P10 INSTALL verified', b'P10 INSTALL COMPLETE',
+            )
+            present = tuple(m for m in markers if m in payload)
+            check(len(present) <= 1,
+                  f'conflicting installer records in one payload: {payload!r}')
+            if present == (b'P10 BINDING',):
                 check(BINDING_RECORD.fullmatch(payload) is not None,
                       f'malformed binding record: {payload!r}')
+                check(len(self.samples) >= 1 and not self.final,
+                      'binding record before initial sample lease')
                 check(not self.seen_binding, 'duplicate binding record')
                 self.seen_binding = True
                 self.reporter('KERNEL: binding verified under lock')
-            elif b'BERLNA-DIAG: INSTALL INIT' in payload:
+            elif present == (b'BERLNA-DIAG: INSTALL INIT',):
+                check(payload == b'BERLNA-DIAG: INSTALL INIT',
+                      f'malformed installer init marker: {payload!r}')
                 self.reporter('KERNEL: installer init started')
-            elif b'P10 INSTALL progress' in payload:
+            elif present == (b'P10 INSTALL progress',):
                 match = PROGRESS_FRAMES.fullmatch(payload)
                 if match:
                     nbytes, frames = int(match.group(1)), int(match.group(2))
@@ -224,15 +236,19 @@ class ReportingCapture(monitor.Capture):
                     check(coarse is not None,
                           f'malformed installer progress record: {payload!r}')
                     nbytes, requests = int(coarse.group(1)), int(coarse.group(2))
+                    boundary = 256 << 20
+                    maximum = 4 << 20
                     check(self.seen_binding and not self.readback_started and
-                          nbytes % 4096 == 0 and 0 < nbytes <= SIZE and requests > 0,
+                          nbytes % 4096 == 0 and boundary <= nbytes <= SIZE and
+                          nbytes % boundary <= maximum and
+                          requests * 4096 <= nbytes <= requests * maximum,
                           f'invalid coarse kernel progress record: {payload!r}')
                     check(nbytes >= self.kernel_write_bytes and
                           requests >= self.kernel_requests,
                           'non-monotonic coarse kernel progress')
                     self.kernel_write_bytes = nbytes
                     self.kernel_requests = requests
-            elif b'P10 INSTALL readback' in payload:
+            elif present == (b'P10 INSTALL readback',):
                 match = READBACK_FRAMES.fullmatch(payload)
                 check(match is not None,
                       f'malformed installer readback record: {payload!r}')
@@ -251,9 +267,12 @@ class ReportingCapture(monitor.Capture):
                       'non-monotonic readback progress')
                 self.readback_frames, self.readback_bytes = frames, nbytes
                 self._progress('READBACK', nbytes, frames, now)
-            elif b'P10 INSTALL verified' in payload:
+            elif present == (b'P10 INSTALL verified',):
                 self.seen_verified = True
                 self.reporter('KERNEL: P10 INSTALL verified (informational)')
+            elif present == (b'P10 INSTALL COMPLETE',):
+                check(payload == COMPLETE_TEXT,
+                      f'malformed completion kernel record: {payload!r}')
             return
         if text.startswith(b'LEASE '):
             match = re.fullmatch(
@@ -342,6 +361,10 @@ def open_port(device: str, expected_parent: Path) -> int:
               after.st_ino == before.st_ino,
               f'{device} node changed during open')
         fcntl.ioctl(fd, termios.TIOCEXCL, 0)
+        holders = other_fd_holders(device)
+        check(not holders,
+              'exclusive ACM ownership unavailable after TIOCEXCL: '
+              f'competing pid(s) {holders}')
         attrs = termios.tcgetattr(fd)
         attrs[0] = 0
         attrs[1] = 0
@@ -448,7 +471,10 @@ class HostNetwork:
             self.reporter('Requesting sudo authorization now, before phone boot, '
                           'for host-only NCM address configuration ...')
             try:
-                result = subprocess.run([self.sudo, '-v'])
+                result = subprocess.run([self.sudo, '-v'], timeout=120)
+            except subprocess.TimeoutExpired as exc:
+                raise RuntimeError(
+                    'STOP: sudo authorization timed out before phone boot') from exc
             except OSError as exc:
                 raise RuntimeError(f'STOP: cannot run sudo: {exc}') from exc
             check(result.returncode == 0,
@@ -521,10 +547,12 @@ def configure_ncm(iface: str, net: HostNetwork, reporter: Reporter):
 
 
 def wait_for_acm(baseline_acm, reporter: Reporter, wait_seconds: int,
-                 lookup=usb_parent, devices_fn=None, opener=open_port):
+                 lookup=usb_parent, devices_fn=None, opener=open_port, net=None):
     deadline = time.monotonic() + wait_seconds if wait_seconds > 0 else None
     seen_errors = set()
     while deadline is None or time.monotonic() < deadline:
+        if net is not None:
+            net.check_alive()
         if devices_fn is None:
             candidates = acm_candidates(baseline_acm, lookup=lookup)
         else:
@@ -572,6 +600,10 @@ def make_revalidate(fd, acm, acm_parent, baseline_acm, baseline_net,
         stat_fd = os.fstat(fd)
         check(stat_node.st_rdev == stat_fd.st_rdev,
               'STOP: installer ACM descriptor no longer matches the device')
+        holders = other_fd_holders(acm)
+        check(not holders,
+              'STOP: competing ACM descriptor holder(s) during supervision: '
+              f'{holders}')
         iface = ncm_state.get('iface')
         if iface is None:
             ncms = ncm_candidates(baseline_net)
@@ -636,19 +668,21 @@ def main(argv=None) -> int:
     args = parser.parse_args(argv)
     package = (args.package or Path(__file__).resolve().parent).resolve()
     capture_base = args.capture_dir or (package.parent / 'install-runs')
-    capture_base.mkdir(parents=True, exist_ok=True, mode=0o700)
-    run_dir = Path(tempfile.mkdtemp(
-        prefix='stage1-' + time.strftime('%Y%m%dT%H%M%SZ', time.gmtime()) + '-',
-        dir=capture_base))
-    os.chmod(run_dir, 0o700)
-    reporter = Reporter(run_dir)
-    reporter(f'Package: {package}')
-    reporter(f'Private capture: {run_dir}')
+    run_dir = None
+    reporter = None
     fd = log_fd = None
     store = None
     net = None
     ncm_stop = threading.Event()
     try:
+        capture_base.mkdir(parents=True, exist_ok=True, mode=0o700)
+        run_dir = Path(tempfile.mkdtemp(
+            prefix='stage1-' + time.strftime('%Y%m%dT%H%M%SZ', time.gmtime()) + '-',
+            dir=capture_base))
+        os.chmod(run_dir, 0o700)
+        reporter = Reporter(run_dir)
+        reporter(f'Package: {package}')
+        reporter(f'Private capture: {run_dir}')
         store_path = verify_package(package)
         reporter('Release manifest, installer.img, boot_a.img and userdata.ext4 '
                  'pins verified')
@@ -676,7 +710,7 @@ def main(argv=None) -> int:
         reporter(f'  fastboot boot "{package / "installer.img"}"')
         reporter('Waiting for the new installer USB ACM device ...')
         fd, acm, acm_parent = wait_for_acm(
-            baseline_acm, reporter, args.wait_seconds)
+            baseline_acm, reporter, args.wait_seconds, net=net)
         server_errors = []
         server_status = {}
         server_holder = {}
@@ -715,7 +749,6 @@ def main(argv=None) -> int:
                 ncm_state['error'] = exc
                 reporter(f'NCM/SERVER SETUP FAILED: {exc}')
 
-        threading.Thread(target=ncm_worker, daemon=True).start()
         reporter(f'Installer ACM connected: {acm} address={BIND}/24 will be '
                  'configured on the new NCM interface')
         reporter('Thermal limits: board<=45000 raw (43.945C), battery<40C, '
@@ -724,9 +757,17 @@ def main(argv=None) -> int:
         log_path = run_dir / 'acm.log'
         log_fd = os.open(log_path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
         state = ReportingCapture(reporter)
-        before_ack = make_revalidate(
+        revalidate = make_revalidate(
             fd, acm, acm_parent, baseline_acm, baseline_net,
             ncm_state, net, server_errors, server_holder)
+        worker_started = {'value': False}
+
+        def before_ack():
+            revalidate()
+            if not worker_started['value']:
+                worker_started['value'] = True
+                threading.Thread(target=ncm_worker, daemon=True).start()
+
         monitor.supervise(fd, log_fd, state, before_ack=before_ack)
         if ncm_state.get('error') is not None:
             raise RuntimeError(f'STOP: NCM/server setup failed: {ncm_state["error"]}')
@@ -746,18 +787,27 @@ def main(argv=None) -> int:
         reporter('The phone should power off now. Do not retry stage 1.')
         return 0
     except KeyboardInterrupt:
-        reporter('STOPPED BY OPERATOR: do not retry. If the installer booted, '
-                 'hold Power until it powers off or restarts; preserve logs and '
-                 'require fresh reviewed approval before another attempt.')
+        if reporter is not None:
+            reporter('STOPPED BY OPERATOR: do not retry. If the installer booted, '
+                     'hold Power until it powers off or restarts; preserve logs and '
+                     'require fresh reviewed approval before another attempt.')
+        else:
+            print('STOPPED BY OPERATOR: do not retry; preserve logs and require '
+                  'fresh reviewed approval before another attempt.', file=sys.stderr)
         return 130
     except BaseException as exc:
-        reporter(f'FAILED: {exc}')
-        reporter('STOP: do not retry this attempt. If the installer booted, the '
-                 'write lease will expire and the phone should power off; if it '
-                 'does not, hold Power until it restarts.')
-        reporter('Preserve this capture directory and require fresh reviewed '
-                 'approval before another attempt.')
-        reporter(f'Capture directory: {run_dir}')
+        if reporter is not None:
+            reporter(f'FAILED: {exc}')
+            reporter('STOP: do not retry this attempt. If the installer booted, the '
+                     'write lease will expire and the phone should power off; if it '
+                     'does not, hold Power until it restarts.')
+            reporter('Preserve this capture directory and require fresh reviewed '
+                     'approval before another attempt.')
+            reporter(f'Capture directory: {run_dir}')
+        else:
+            print(f'FAILED: {exc}', file=sys.stderr)
+            print('STOP: do not retry this attempt; preserve any logs and require '
+                  'fresh reviewed approval before another attempt.', file=sys.stderr)
         return 1
     finally:
         ncm_stop.set()
@@ -776,7 +826,8 @@ def main(argv=None) -> int:
                 store.close()
             except OSError:
                 pass
-        reporter.close()
+        if reporter is not None:
+            reporter.close()
 
 
 if __name__ == '__main__':

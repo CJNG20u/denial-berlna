@@ -173,18 +173,21 @@ that boot.
 - **Artifact and proposed command** from the repository root (final release
   candidate, pending independent review and fresh approval):
   `fastboot boot ../denial-berlna-out/phonewave-berlna/release/berlna-standalone/installer.img`
-- **Automatic behavior inside that boot:** verify all six mirrored GPTs,
-  userdata UUID and target geometry; open the exclusive userdata descriptor;
-  repeat six-LUN binding under the held handle; start the eight-zone thermal
-  witness; arm the bounded kernel session; download the pinned frame table
-  and stream over isolated NCM from host `172.16.42.2:8080`; write only
-  userdata LBA range `[3903744, 61855739)` in ≤4 MiB FUA requests; flush;
-  read back and verify every frame; revalidate completion in the kernel;
-  print `P10 INSTALL verified ...` and `P10 INSTALL COMPLETE
-  readback=verified`; and power off. The reviewed kernel control device is
-  absent unless the image's compiled gate token is on the command line; it
-  permits only the exact userdata range and closes on refusal, stale thermal
-  evidence, reset/error, transport loss or deadline.
+- **Automatic behavior inside that boot (actual order):** verify all six
+  mirrored GPTs, userdata UUID and target geometry; start the eight-zone
+  thermal witness and wait for host acknowledgement/guard readiness; launch
+  the installer; open the exclusive userdata descriptor and repeat six-LUN
+  binding under the held handle; download the pinned frame table over
+  isolated NCM from host `172.16.42.2:8080`; arm the bounded kernel session;
+  open the authenticated stream and write only userdata LBA range
+  `[3903744, 61855739)` in ≤4 MiB FUA requests; flush; read back and verify
+  every frame; finish the thermal lease; revalidate completion in the kernel;
+  emit `P10 INSTALL verified ...` (informational after the witness exits) and
+  the direct `P10 INSTALL COMPLETE readback=verified` trailer; and power off.
+  The reviewed kernel control device is absent unless the image's compiled
+  gate token is on the command line; it permits only the exact userdata range
+  and closes on refusal, stale thermal evidence, reset/error, transport loss
+  or deadline.
 - **Host command (single manual runner):**
   `python3 -I -B "$PKG/install-berlna.py" "$PKG"` with
   `PKG="$PWD/../denial-berlna-out/phonewave-berlna/release/berlna-standalone"`.
