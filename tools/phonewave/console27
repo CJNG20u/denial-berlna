@@ -1,0 +1,65 @@
+# Sourced by phonewave-watch after the rescue gadget is configured.
+# The collectors continue appending in RAM. Never set the legacy usb-ready
+# flag: that would enable other tty writers, including the poweroff helper.
+# A complete line is the publication boundary even during history replay.
+drain() {
+    n=$(wc -l <"$1") || return 1
+    [ "$n" -ge "$2" ] || return 1
+    if [ "$n" -gt "$2" ]; then
+        sed -n "$(($2 + 1)),${n}p" "$1" >&3 || return 1
+    fi
+}
+
+# No interactive prompt, tty echo, or evaluation of received text. Accept
+# precisely the monitor's fixed probe, then its single return request.
+read_commands() {
+    IFS= read -r command <&3 && [ "$command" = "$probe" ] || return 1
+    : > /run/probe-request || return 1
+    IFS= read -r command <&3 && [ "$command" = 'reboot -f' ] || return 1
+    [ -f /run/probe-started ] || return 1
+    : > /run/return-request || return 1
+    # A stalled diagnostic write must not prevent a requested return.
+    # The host still requires acknowledgement AND disconnect.
+    usleep 250000
+    exec /bin/busybox reboot -f
+}
+
+console() {
+    exec 3<>/dev/ttyGS0
+    stty raw -echo min 1 time 0 <&3 || return 1
+    probe=@FIXED_PROBE@
+    (read_commands || : > /run/input-error) &
+    reader=$!
+    markers=0
+    records=0
+    drain /run/markers "$markers" || return 1
+    markers=$n
+    printf '%s\n' '=== BERLNA kernel watch (since boot) ===' >&3 || return 1
+    drain /run/kwatch "$records" || return 1
+    records=$n
+    printf '%s\n' 'BERLNA-DIAG: USB-CONFIGURED host enumerated the gadget' \
+        'BERLNA-DIAG: SHELL-READY ttyGS0 (USB ACM)' >&3 || return 1
+    while :; do
+        drain /run/markers "$markers" || return 1
+        markers=$n
+        drain /run/kwatch "$records" || return 1
+        records=$n
+        if [ -f /run/input-error ]; then
+            printf '%s\n' 'BERLNA-DIAG: ERROR invalid console input' >&3
+            return 1
+        fi
+        if [ -f /run/probe-request ] && [ ! -f /run/probe-started ]; then
+            : > /run/probe-started || return 1
+            # Only the compiled-in literal is executed. Its whole response
+            # is serialized with the log streams by this foreground writer.
+            /bin/sh -c "$probe" </dev/null >&3 || return 1
+        fi
+        if [ -f /run/return-request ]; then
+            printf '%s\n' 'Rebooting.' >&3
+            wait "$reader"
+            return 1
+        fi
+        usleep 50000
+    done
+}
+console

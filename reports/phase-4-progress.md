@@ -2205,3 +2205,76 @@ baseline `35ded9a`, #19 and #24 logs matched. #25's larger FIT models a
 omitted the EROFS tail and retained the #25 CPIO, DTB and monitor.
 Reproducible image `f28741ac…`, guarded contract, manifest checks and
 diskless QEMU rescue passed. No new device access or CI run.
+
+**Verified, boot #26 review.** Separate GPT-6 Codex CLI read-only review
+of `170d04de8fe68882f5b5275aa295278a9a365b6b` against `35ded9a` returned
+**READY TO REQUEST OWNER APPROVAL**. All four report pins, 15 package
+entries and three monitor entries passed. The reviewer verified #24's v3
+envelope, FIT hashes and geometry, tail removal, Zstd window and padding,
+#25 CPIO identity and unchanged controls. No critical blocker identified.
+Actual #25 placement, ABL tail handling and #26 physical behavior remain
+unknown. The memory contract remains GUARDED. Host rehearsal
+`python3 -I -B tests/test-phonewave-monitor.py` passed at `170d04d`.
+Fresh approval requested. No #26 device operation performed.
+
+**Verified, #26 preflight hold at `170d04d`.** The owner conditionally
+approved one monitored RAM-only boot of `f28741ac…`. Commit, review, image,
+both manifests, isolated monitor import, tool version and host exclusivity
+checks passed. The read-only ADB device-list gate did not establish a
+single matching authorized target. The host kernel journal showed a
+disconnect on the previous USB port. Stopped before Android property,
+battery and thermal checks. No transfer, attempt marker or automatic retry.
+
+**Verified, #26 owner-requested preflight recheck at `170d04d`.** ADB
+matched one authorized target, completed Android boot, build, slot A,
+vbmeta, HAB and unlock state. Battery healthy at 94% and 27.0 °C.
+Charger measured 32.024 °C against the 30.5 °C ceiling. Stopped before
+XO validation. No transfer, persistent write or automatic retry.
+
+**Verified, #26 requested recheck at 15:25 UTC (`170d04d`).** Read-only
+Android identity and boot checks passed. Healthy battery 94%, 26 °C.
+Charger 30.933 °C still exceeded 30.5 °C. Stopped before XO validation
+and transfer. No attempt consumed.
+
+**Verified, physical boot #26 on 2026-12-18, reviewed `170d04d`.**
+Phonewave rescue reached, qualification rejected, Android return verified.
+Approval spent for image
+`f28741ac05b065b8bc61491e526af76b32a676566977a40d5fa25a3f7d41a8db`.
+Private `milestone-boot26` capture and independent review verified with
+`sha256sum -c SHA256SUMS`. Fresh 15:30:28 UTC preflight passed (identity,
+build, boot, slot A, HAB, unlock, vbmeta, healthy 95% battery at 25 °C,
+charger 30.235 °C, XO 28.548 °C). Both manifests, host exclusivity,
+logger, terminal, bootloader identity and product passed. One transfer at
+15:31:21 UTC, both stages OKAY. Monitor armed after disconnect. U-Boot
+reported #24's initrd extent 0xae2f4000..0xafffe42e and FIT copy at
+0x258800000. Handoff at 15:31:37.464, Linux ACM at 15:31:40.190.
+KERNEL-OK and Phonewave rescue (no system installed) recorded.
+
+**Verified failure.** Shell-ready marker had a duplicate prefix. Live abort
+before verified shell, no FIFO command or automated return. Replay
+(`python3 -I -B monitor.py CAPTURE --replay`) rejected invalid evidence.
+First rejection in offline Monitor.feed at ACM line 161, 15:31:40.897,
+where a malformed thermal record contained part of the kernel watch header.
+Owner SCREEN-OK file present after abort. No valid qualification record.
+Power recovery requested immediately. Linux ACM disconnected at
+15:32:42.499, 65.035 s after handoff, beyond the 60 s operator deadline.
+Android postchecks at 15:33:23 UTC matched device, completed build, slot A,
+vbmeta digest and size, healthy 95% battery at 27 °C. No retry or
+persistent write command. No further operation authorized.
+
+**Inaccessible** exact cause of the mixed console bytes and physical
+Power-key timing. Resolve capture integrity and recovery timing before
+another trial. No evidence establishes #25's exact failure cause.
+
+**Verified, [#27 host candidate](phonewave-boot27.md) from `170d04d`.**
+Owner confirmed #26 reached rescue. Preserved #26 package and capture
+manifests passed. The new console serializes marker, kernel and fixed
+probe output. Only two CPIO members changed. Repack reproduced image
+`6e966e51…` with identical FIT geometry and identical GUARDED contract.
+Initial test fixtures missed the logger's real handoff, matched a UFS
+function name as a shell prompt and injected an RTC fault before probe
+verification. Corrected the fixtures and retained separate early and
+late RTC cases. `python3 -I -B tests/test-phonewave-boot27.py` and
+`python3 -I -B tests/test-phonewave-monitor.py` passed, including rejection
+of the real capture, monitored returns and strict refusal paths. No
+device access, kernel rebuild or CI run for #27. Delta review pending.

@@ -1,7 +1,8 @@
 # Boot #26 · Phonewave RAM rescue
 
-**Proposed only.** Boot #25 approval is spent. No physical operation
-until independent review, fresh owner approval and the Phase 9 gates.
+**Historical.** Boot #26 was executed once at `170d04d`. Rescue started,
+but qualification failed. Android returned. Approval is spent. See the
+[progress checkpoint](phase-4-progress.md) for the outcome.
 
 ## Why restore the smaller FIT?
 
