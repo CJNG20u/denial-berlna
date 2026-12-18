@@ -90,3 +90,12 @@ init starts. Require the exact 35 ordered discovery denials up to the
 first sample, including those crossing init. Reject extra or changed
 denials and faults during the monitored session. Normalize one terminal
 CRLF only for parsing. Preserve the raw log. No image change.
+
+**Verified** by independent GPT-6 Codex CLI on the host parser and test
+delta 07335a1..c323f369cd67b21499a11a7e8f94a092afc79dbb. **PASS** for
+LF/CRLF, 36 INIT placements, missing/reordered/extra denials, unexpected
+errors, post-ACK denials and completion using synthetic strings. The
+reviewer excluded the private capture and imported allowlist. Local replay
+separately passed with the actual #27 denials and with those messages
+injected before the first sample in an ARM64 QEMU challenge capture.
+No physical authorization.

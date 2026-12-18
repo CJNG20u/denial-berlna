@@ -2365,3 +2365,7 @@ Subsequent host monitor regression passed with #27's actual 35 denials
 crossing init, CRLF, missing and altered records, gap, thermal fault,
 duplicate ACK challenge and private socket capture. Images unchanged.
 No CI, physical qualification, phone access or persistent write.
+
+**Verified, c323f36** — independent host parser delta PASS. Both private
+image manifests and #27 package and capture manifests rechecked. See
+[scope and limits](phonewave-install.md). Recovery §7 remains open.
