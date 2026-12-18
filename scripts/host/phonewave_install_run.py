@@ -129,17 +129,44 @@ class Reporter:
         self.path = run_dir / 'run.log'
         self.file = self.path.open('a', encoding='utf-8', buffering=1)
         self.lock = threading.Lock()
+        self.failed = False
 
     def __call__(self, message: str):
         line = f"{time.strftime('%H:%M:%S', time.gmtime())} {message}"
         with self.lock:
-            print(line, flush=True)
-            self.file.write(line + '\n')
-            self.file.flush()
+            try:
+                print(line, flush=True)
+                self.file.write(line + '\n')
+                self.file.flush()
+            except BaseException:
+                self.failed = True
+                raise
 
     def close(self):
         with self.lock:
-            self.file.close()
+            try:
+                self.file.close()
+            except BaseException:
+                self.failed = True
+                raise
+
+
+def stderr_fallback(message: str):
+    line = f"{time.strftime('%H:%M:%S', time.gmtime())} {message}"
+    try:
+        print(line, file=sys.stderr, flush=True)
+    except BaseException:
+        pass
+
+
+def safe_report(reporter, message: str):
+    if reporter is not None and not getattr(reporter, 'failed', False):
+        try:
+            reporter(message)
+            return
+        except BaseException:
+            pass
+    stderr_fallback(message)
 
 
 class ReportingCapture(monitor.Capture):
@@ -240,12 +267,23 @@ class ReportingCapture(monitor.Capture):
                     maximum = 4 << 20
                     check(self.seen_binding and not self.readback_started and
                           nbytes % 4096 == 0 and boundary <= nbytes <= SIZE and
-                          nbytes % boundary <= maximum and
+                          nbytes % boundary < maximum and
                           requests * 4096 <= nbytes <= requests * maximum,
                           f'invalid coarse kernel progress record: {payload!r}')
-                    check(nbytes >= self.kernel_write_bytes and
-                          requests >= self.kernel_requests,
-                          'non-monotonic coarse kernel progress')
+                    boundary_index = nbytes // boundary
+                    if self.kernel_requests == 0:
+                        check(boundary_index == 1,
+                              'first coarse kernel progress did not cross the first boundary')
+                    else:
+                        prev_boundary = self.kernel_write_bytes // boundary
+                        delta_bytes = nbytes - self.kernel_write_bytes
+                        delta_requests = requests - self.kernel_requests
+                        check(boundary_index > prev_boundary,
+                              'coarse kernel progress did not cross a new boundary')
+                        check(delta_requests > 0 and
+                              delta_requests * 4096 <= delta_bytes <=
+                              delta_requests * maximum,
+                              'impossible coarse kernel progress transition')
                     self.kernel_write_bytes = nbytes
                     self.kernel_requests = requests
             elif present == (b'P10 INSTALL readback',):
@@ -298,6 +336,22 @@ def completion_error(state):
                 f'frames={state.readback_frames}')
     if not state.seen_complete:
         return f'missing {COMPLETE_TEXT.decode()} trailer'
+    return None
+
+
+def final_success_problem(state, ncm_state, server_errors, server_status):
+    if ncm_state.get('error') is not None:
+        return f'STOP: NCM/server setup failed: {ncm_state["error"]}'
+    if not ncm_state.get('ready'):
+        return 'STOP: installer USB NCM was not configured'
+    if server_errors:
+        return f'STOP: stream server failure: {server_errors[0]}'
+    problem = completion_error(state)
+    if problem is not None:
+        return problem
+    if not (server_status.get('table_complete') and
+            server_status.get('stream_complete')):
+        return 'STOP: stream server did not affirm ordered table and stream completion'
     return None
 
 
@@ -769,17 +823,9 @@ def main(argv=None) -> int:
                 threading.Thread(target=ncm_worker, daemon=True).start()
 
         monitor.supervise(fd, log_fd, state, before_ack=before_ack)
-        if ncm_state.get('error') is not None:
-            raise RuntimeError(f'STOP: NCM/server setup failed: {ncm_state["error"]}')
-        if not ncm_state.get('ready'):
-            raise RuntimeError('STOP: installer USB NCM was not configured')
-        if server_errors:
-            raise RuntimeError(f'STOP: stream server failure: {server_errors[0]}')
-        problem = completion_error(state)
+        problem = final_success_problem(
+            state, ncm_state, server_errors, server_status)
         check(problem is None, problem)
-        check(server_status.get('table_complete') and
-              server_status.get('stream_complete'),
-              'STOP: stream server did not affirm ordered table and stream completion')
         reporter(f'INSTALLATION VERIFIED: ordered binding, write and readback '
                  f'evidence complete; write_frames={state.write_frames}/{FRAMES} '
                  f'readback_frames={state.readback_frames}/{FRAMES}')
@@ -787,27 +833,18 @@ def main(argv=None) -> int:
         reporter('The phone should power off now. Do not retry stage 1.')
         return 0
     except KeyboardInterrupt:
-        if reporter is not None:
-            reporter('STOPPED BY OPERATOR: do not retry. If the installer booted, '
-                     'hold Power until it powers off or restarts; preserve logs and '
-                     'require fresh reviewed approval before another attempt.')
-        else:
-            print('STOPPED BY OPERATOR: do not retry; preserve logs and require '
-                  'fresh reviewed approval before another attempt.', file=sys.stderr)
+        safe_report(reporter, 'STOPPED BY OPERATOR: do not retry. If the installer '
+                    'booted, hold Power until it powers off or restarts; preserve logs '
+                    'and require fresh reviewed approval before another attempt.')
         return 130
     except BaseException as exc:
-        if reporter is not None:
-            reporter(f'FAILED: {exc}')
-            reporter('STOP: do not retry this attempt. If the installer booted, the '
-                     'write lease will expire and the phone should power off; if it '
-                     'does not, hold Power until it restarts.')
-            reporter('Preserve this capture directory and require fresh reviewed '
-                     'approval before another attempt.')
-            reporter(f'Capture directory: {run_dir}')
-        else:
-            print(f'FAILED: {exc}', file=sys.stderr)
-            print('STOP: do not retry this attempt; preserve any logs and require '
-                  'fresh reviewed approval before another attempt.', file=sys.stderr)
+        safe_report(reporter, f'FAILED: {exc}')
+        safe_report(reporter, 'STOP: do not retry this attempt. If the installer '
+                    'booted, the write lease will expire and the phone should power '
+                    'off; if it does not, hold Power until it restarts.')
+        safe_report(reporter, 'Preserve this capture directory and require fresh '
+                    'reviewed approval before another attempt.')
+        safe_report(reporter, f'Capture directory: {run_dir}')
         return 1
     finally:
         ncm_stop.set()
@@ -827,7 +864,10 @@ def main(argv=None) -> int:
             except OSError:
                 pass
         if reporter is not None:
-            reporter.close()
+            try:
+                reporter.close()
+            except BaseException:
+                safe_report(reporter, 'WARNING: private run.log close failed')
 
 
 if __name__ == '__main__':

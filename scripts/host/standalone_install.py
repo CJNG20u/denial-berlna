@@ -88,11 +88,21 @@ def server(store_dir: Path, bind: str, port: int, check_only: bool,
             sys.stderr.write('serve: ' + fmt % args + '\n')
 
         def send_error(self, code, message=None, explain=None):
+            self._error_reported = True
             path = getattr(self, 'path', None)
             requestline = getattr(self, 'requestline', None)
             report_error(f'HTTP error {code} path={path!r} line={requestline!r}: '
                          f'{message or ""}')
             super().send_error(code, message, explain)
+
+        def parse_request(self):
+            self._error_reported = False
+            result = super().parse_request()
+            if not result and not getattr(self, '_error_reported', False):
+                report_error(
+                    'HTTP malformed/empty request line: '
+                    f'{getattr(self, "raw_requestline", b"")!r}')
+            return result
 
         def handle_one_request(self):
             try:

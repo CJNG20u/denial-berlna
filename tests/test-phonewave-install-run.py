@@ -51,7 +51,7 @@ def valid_values():
 
 
 def full_capture(missing=None, binding='valid', write=True, readback=True,
-                 finish_early=False, bad_progress=False):
+                 finish_early=False, bad_progress=False, coarse='valid'):
     boot, seq = boot_lines()
     lines = list(boot)
     # Production order: installer-init waits for guard readiness, so sample
@@ -77,8 +77,22 @@ def full_capture(missing=None, binding='valid', write=True, readback=True,
         else:
             lines.append(kline(seq, b'P10 INSTALL progress bytes=4194304 frames=1'))
             seq += 1
-            lines.append(kline(seq, b'P10 INSTALL progress bytes=268435456 requests=256'))
-            seq += 1
+            if coarse == 'valid':
+                lines.append(kline(seq, b'P10 INSTALL progress bytes=268435456 requests=256'))
+                seq += 1
+            elif coarse == 'overshoot':
+                lines.append(kline(seq, b'P10 INSTALL progress bytes=272629760 requests=65'))
+                seq += 1
+            elif coarse == 'duplicate':
+                lines.append(kline(seq, b'P10 INSTALL progress bytes=268435456 requests=256'))
+                seq += 1
+                lines.append(kline(seq, b'P10 INSTALL progress bytes=268435456 requests=256'))
+                seq += 1
+            elif coarse == 'delta':
+                lines.append(kline(seq, b'P10 INSTALL progress bytes=268435456 requests=256'))
+                seq += 1
+                lines.append(kline(seq, b'P10 INSTALL progress bytes=536870912 requests=257'))
+                seq += 1
             lines.append(kline(seq, b'P10 INSTALL progress bytes=%d frames=%d' %
                                     (run.SIZE, run.FRAMES)))
             seq += 1
@@ -130,6 +144,9 @@ for kwargs in (dict(binding='prefix'), dict(binding='suffix'),
 state, lines = full_capture(missing='trailer')
 feed(state, lines)
 assert run.completion_error(state) is not None
+for variant in ('overshoot', 'duplicate', 'delta'):
+    state, lines = full_capture(coarse=variant)
+    must_reject(lambda: feed(state, lines))
 
 # Exact progress grammar, coarse kernel records and non-monotonic rejection.
 state = run.ReportingCapture(FakeReporter())
@@ -349,14 +366,19 @@ with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.St
     assert request('GET', '//table')[0] == 400 and len(errors) == before + 1
     before = len(errors)
     assert request('POST', '/table')[0] == 501 and len(errors) == before + 1
-    before = len(errors)
-    raw = socket.create_connection(('127.0.0.1', port), timeout=3)
-    try:
-        raw.sendall(b'BAD\r\n\r\n')
-        raw.recv(4096)
-    finally:
-        raw.close()
-    assert len(errors) == before + 1
+    for raw_line in (b'BAD\r\n\r\n', b'\r\n\r\n', b'   \r\n\r\n'):
+        before = len(errors)
+        raw = socket.create_connection(('127.0.0.1', port), timeout=3)
+        try:
+            raw.sendall(raw_line)
+            raw.settimeout(0.5)
+            try:
+                raw.recv(4096)
+            except OSError:
+                pass
+        finally:
+            raw.close()
+        assert len(errors) == before + 1
 
 with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
     wrong_errors = []
@@ -407,8 +429,37 @@ try:
         assert first.startswith(b'ACK ') and started.is_set()
         assert not config_done.is_set()
         worker.join(timeout=3)
-        assert not worker.is_alive() and run.completion_error(state) is None
+        assert not worker.is_alive()
+        assert config_done.wait(1)
+        ready_state = {'ready': True, 'error': None}
+        server_status = {'table_complete': True, 'stream_complete': True}
+        assert run.final_success_problem(
+            state, ready_state, [], server_status) is None
+        assert run.final_success_problem(
+            state, {'ready': False, 'error': None}, [], server_status) is not None
+        assert run.final_success_problem(
+            state, ready_state, [], {'table_complete': True}) is not None
 finally:
     a.close()
     b.close()
 print('PASS supervision acknowledges before delayed network worker and verifies after')
+
+# A failing reporter cannot suppress STOP guidance; stderr fallback is used.
+for _ in ():
+    pass
+with tempfile.TemporaryDirectory() as td:
+    reporter = run.Reporter(Path(td))
+    original = reporter.file
+    class BadFile:
+        def write(self, *_args):
+            raise OSError('injected log write failure')
+        def flush(self):
+            pass
+    reporter.file = BadFile()
+    stderr = io.StringIO()
+    with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(stderr):
+        run.safe_report(reporter, 'STOP: injected reporter failure')
+    assert reporter.failed and 'STOP: injected reporter failure' in stderr.getvalue()
+    reporter.file = original
+    reporter.close()
+print('PASS reporter write failure falls back to stderr STOP guidance')
