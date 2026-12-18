@@ -2369,3 +2369,103 @@ No CI, physical qualification, phone access or persistent write.
 **Verified, c323f36** — independent host parser delta PASS. Both private
 image manifests and #27 package and capture manifests rechecked. See
 [scope and limits](phonewave-install.md). Recovery §7 remains open.
+
+**Verified host checks, 2026-12-18** — both `installer/` and `boot_a/`
+manifests passed `sha256sum -c`, direct image hashes matched the reviewed
+pins, and `standalone_install.py --phonewave --check-only` passed the
+authenticated table/wire pins (`bytes=4838579242`) with the full logical
+store digest pinned. No phone access. Owner accepted loss of Android,
+Magisk and userdata and does not require 17-8-2 restoration; the configured
+exact stock boot is not a brick-prevention blocker for standalone Denial.
+The unchanged official 17-12 package is a verified one-way emergency
+Android restore target with documented limitations. Forced-reset and manual
+bootloader-entry timing are resolved from existing physical boots 1–3,
+#18, #23, #24, #26 and #27. The staged operation and exact stage 1
+userdata-write approval request are in
+[phonewave-permanent-operation.md](phonewave-permanent-operation.md).
+No approval or device operation occurred yet for the staged request.
+
+**Attempt 1, 2026-12-18 18:55 UTC — stage 1 incomplete, approval spent.**
+Owner approved the exact `installer.img` stage 1 request. Fresh read-only
+preflight matched identity/build/slot A/vbmeta/HAB/unlocked/boot and cool
+gate (charger 30.136, XO 29.121 °C, battery 91 % at 26 °C). Fastboot preflight
+matched slot A, unlocked, boot slot health, `boot_a` 100663296 bytes and
+`userdata` 237371371520 bytes. One `fastboot boot` returned transfer/Booting
+OKAY. Host prebound server served `/table` and `/stream`; guest reached
+`INSTALL READY` and `P10 BINDING ... verified under lock`. The reviewed
+monitor rejected the expected one-shot r6 UFS RTC filter-denial pair at
+11.241/11.243 s after 10 thermal LEASE cycles (it treats any post-ACK error
+record as a fault), stopped ACKs, witness timed out, init killed installer
+and powered off. Server sent 54,526,987 wire bytes before client close, so
+only a prefix of userdata may have been written; no non-userdata write path
+was active. Phone enumerated off-mode (no ADB/fastboot). Private capture
+`stage1-permanent-20261218T185515Z.eTDBF6` has verified checksums. Host-only
+monitor fix whitelists exactly that ordered pair once and rejects mutations;
+tests and actual-capture parse pass. No image rebuild, no automatic retry;
+fresh approval required for attempt 2. Details in
+[phonewave-permanent-operation.md](phonewave-permanent-operation.md).
+
+**Attempt 2, 2026-12-18 20:00–20:10 UTC — stage 1 interrupted at 118 GB by
+thermal guard, approval spent.** Owner-approved stage 1 used the same
+`UNREVIEWED-w8gsii1k/installer/installer.img` (`713f524f...`) with the
+host-only RTC-pair correction. The monitor opened `/dev/ttyACM0` at 20:00:49
+UTC; `INSTALL INIT` appeared at kernel 1.2477 s, binding at 3.4393 s, and
+the guest reached frame 28,144 / 56,594 (`bytes=118044491776`, 118.0 GB,
+49.7 % of logical userdata) at 603.751 s. The guest emitted 593 LEASE lines;
+the monitor accepted 592 and refused the 593rd at
+`xo=37855 quiet=31625 sdm-skin=40022 chg-skin=40978 pm7325=37000 batt=31000
+gpuss0=39900 gpuss1=39500` raw ADC7 counts. Only `chg-skin-thermal` exceeded
+the old 40960 ceiling (40.000 °C; 40978 raw = 40.018 °C using the 1024
+counts/°C table unit, so the earlier "40.960/40.978 °C" labels were the raw
+counts read as milli-°C). The host monitor wrote `SUPERVISE_FAIL` at
+20:10:51 UTC without ACK; the witness lease was not renewed. The monitor
+stopped capturing before the guest-side STOP/power-off; that power-off is
+the reviewed fail-closed path but was not host-captured this attempt. The
+armed write window was only userdata `[3903744, 61855739)`; no protected
+partition was in any write window. Private attempt log/monitor evidence is
+`../denial-berlna-out/denial-install.iKML7D/`, not committed.
+
+**Sensor and hardware evidence.** `chg-skin-thermal` is the PM7325B /
+PM8350B-class ADC7 GPIO2 channel `0x34b`, stock label
+`pm7325b_chg_skin_therm` / stock zone `chg_therm`, not the PM7325 temperature
+alarm or `pm7325b_chg_temp`. Stock `thermal-engine-berlna.conf` uses
+`chg_therm` only as a weighted input to virtual `BACK_TEMP` for staged
+battery current actions (no 40 °C hard limit); the stock zone is a
+`user_space` placeholder. The permanent kernel DTB has four board zones with
+passive `45000` and critical `60000` raw ADC7 trips; `chg-skin` additionally
+has the stock-table charge-current trips `37888` (3.0 A), `39936` (1.5 A)
+and `41984` (0.5 A) in `kernel/phase8/berlna-glink.dtsi`. The old 40960
+installer guard was below the chg-skin charge trips and the passive trip, not
+a hardware-derived limit.
+
+**Host/kernel thermal fix and new host candidate.** `tools/standalone/physical-abi.h`
+and `kernel/phase9/physical-window.h` now define/use
+`BERLNA_PHYSICAL_BOARD_MIN=10240` and shared per-zone board ceiling
+`BERLNA_PHYSICAL_BOARD_MAX=45000`; `scripts/host/phonewave_install_monitor.py`
+uses the identical `BOARD_MIN=10240` and `BOARD_MAX=(45000,45000,45000,45000)`
+order. Samples above 45000 fail closed. Battery remains `10000–<40000`, the
+PM7325 sentinel remains `37000`, GPU zones remain `10000–<55000` with the
+rising-four-sample refusal, the kernel critical trip remains `60000`, and the
+exact LBA range/FUA/session/epoch checks are untouched.
+`tests/test-phonewave-install-monitor.py` passes with the attempt-2 values
+and boundary/mutation cases; replaying the actual 593-LEASE attempt-2 capture
+passes with the new ceiling. Rebuilt physical kernel
+`p9-physical.O8jGq33F/UNREVIEWED-Image` (`dbbb25a3...`), then fresh host
+package `permanent-host/UNREVIEWED-dgcirx7i/`: `installer.img`
+`f453cb2cdcc6ad769773c424d38474c556659bb56840b5774936c97a9f806128`,
+`boot_a.img` unchanged `f6413505...`; manifests, `phase9-installer.sh`,
+`phase9-physical-confinement.sh`, `tests/check-phonewave-permanent.sh` and
+store checks pass. No independent review or new physical approval yet.
+
+**Resume determination.** No incremental-resume development is required or
+justified. The installer always starts at offset 0, authenticates the full
+frame table and stream, writes only exact userdata with O_DIRECT/O_DSYNC/FUA
+and verifies every readback frame; `tests/install-end-to-end.c` already
+exercises interruption after the first frame followed by a fresh generation
+rewriting from zero while preserving protected bytes. A fresh full rewrite
+from byte 0 on the new candidate (after independent review, fresh preflight
+and exact owner approval) safely overwrites the partial prefix; attempt 2
+averaged about 196 MB/s during write progress so its full write projects near
+20 min, within the 3600 s kernel write session and 4500 s total deadline
+(readback duration still unmeasured). Do not treat the partial userdata as
+resumable state.

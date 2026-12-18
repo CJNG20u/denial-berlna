@@ -1,15 +1,28 @@
 # Standalone Phonewave installation proposal · HOLD
 
-**Verified host candidates** under private `phonewave-berlna/permanent-host/UNREVIEWED-w8gsii1k/`.
+**Verified host candidates** under private `phonewave-berlna/permanent-host/UNREVIEWED-dgcirx7i/`.
 Supersedes the old store proposal for this goal. No physical permission.
+The attempt 1/2 pair `UNREVIEWED-w8gsii1k/` is preserved and must not be
+reused; its installer still has the old 40960 raw thermal ceiling that
+aborted attempt 2 at 118 GB.
 
 | Artifact | Bytes | SHA-256 |
 |---|---:|---|
 | Official 2026.12.06 sparse userdata | 4779158752 | c9a5368b9e3b1740e5b93e4878605f78b714ffd6c7bf9c147867b10f3f35cd30 |
 | Expanded ext4 | 7631536128 | bd281066ed7eed1fa904897543b12025c10bade5c06be475e103ac5df8d7c3e0 |
 | Full userdata, zero extended | 237371371520 | fe8caf88f7357e25ce88a4688ca7cd5da0dd22b8c9cba0ef67f2d4d102286166 |
-| installer/installer.img | 29609984 | 713f524f1f9745d83bbc381100d9bde0b99ff76f512ebea6bd8d118727ef0e1e |
-| boot_a/boot_a.img | 29609984 | f64135050b21bb1eae8311195be1320e79d4554a02b08f2bf6fd328968574882 |
+| installer/installer.img (new) | 29609984 | f453cb2cdcc6ad769773c424d38474c556659bb56840b5774936c97a9f806128 |
+| old attempt 1/2 installer.img (preserved, do not use) | 29609984 | 713f524f1f9745d83bbc381100d9bde0b99ff76f512ebea6bd8d118727ef0e1e |
+| boot_a/boot_a.img (unchanged) | 29609984 | f64135050b21bb1eae8311195be1320e79d4554a02b08f2bf6fd328968574882 |
+
+**Final handover package.** The clean release directory is private
+`../denial-berlna-out/phonewave-berlna/release/berlna-standalone/` with
+`installer.img`, `boot_a.img`, the full logical official `userdata.ext4`,
+the manual host script `install-berlna.py` plus its helper modules,
+`README.md` and `SHA256SUMS`. The operator-facing procedure, exact
+copy-and-paste commands and emergency recovery instructions are in
+[`docs/install-berlna.md`](../docs/install-berlna.md). No agent, ADB or
+fastboot automation is required during installation.
 
 **Verified** with sha256sum against the [release pins](phonewave-berlna-assessment.md),
 simg2img, e2fsck -fn, debugfs (marker, systemd, modules directory and
@@ -23,6 +36,25 @@ installer keeps its prior DTB and requires continuous ACM acknowledgement
 of the kernel records and thermal samples. No ACK means no renewal. The
 final sample follows readback and the kernel checks owner, completion,
 epoch, disk sequence, fault latch and thermal freshness before success.
+The new installer kernel and host monitor both use the kernel passive board
+ceiling 45000 raw ADC7 counts (43.945 °C) instead of the old 40960 ceiling;
+battery <40000, the PM7325 37000 alarm sentinel, the GPU limits, critical
+trip 60000 and the exact userdata write window are unchanged.
+
+**Attempt 2 (2026-12-18):** the owner-approved second stage 1 attempt using
+the old `713f524f...` image wrote 28,144 / 56,594 frames (118,044,491,776
+bytes) before the host monitor refused the 593rd LEASE because
+`chg-skin-thermal` was 40,978 raw (40.018 °C in ADC7 table units) against
+the old 40,960 ceiling. The monitor stopped ACKs; the witness/init fail-closed
+path followed, and no non-userdata write window existed. The 40960 ceiling
+was an unsupported qualification guard, below the kernel's 45000 passive and
+60000 critical trips and below the `chg-skin` charge-current trips
+37888/39936/41984; it is replaced by the sensor-specific/per-zone kernel
+passive ceiling in both host and kernel. The interrupted install does not
+need a resume protocol: the installer always starts at byte 0, authenticates
+the full stream and verifies every readback frame, so a fresh full rewrite
+from zero (with fresh review/approval) safely discards the partial prefix.
+Details are in [the staged operation](phonewave-permanent-operation.md).
 
 ## Proposed order, separate authorizations
 
@@ -54,14 +86,20 @@ start, systemd, thermal protection, writable home persistence and orderly
 shutdown. No automatic retry or slot fallback.
 
 **Inaccessible / blockers.** No proven physical FUA, duration, live monitor
-behavior, physical installed-root handoff or
-reviewed boot_a writer and readback. Persistent ABL/tail handling unproven.
-Backup checks passed for 39 original manifest entries, 23 R1 images and
-four logical hash trees. The archived patched boot is not stock 17-8-2.
-Stored rollback indexes and exact stock recovery remain unavailable.
+behavior or physical installed-root handoff. Persistent ABL/tail handling
+unproven. Backup checks passed for 39 original manifest entries, 23 R1 images
+and four logical hash trees. The archived patched boot is not stock 17-8-2;
+that exact image matters only to reconstruct the previous Android build.
+The official verified 17-12 package is an optional one-way emergency restore
+to 17-12 (bootloader/GPT flash risk, no blankflash) and is not required for
+the standalone objective. Stored rollback indexes remain unavailable.
 R4 rescue and the UFS-disabled escape FIT passed private manifests.
-Independent recovery after loss of ABL and forced-reset timing remain
-unverified. Stop on mismatch, heat, loss of monitor, I/O error or timeout.
+Forced-reset/recovery timing is resolved from repeated physical evidence:
+holding Power until restart worked in boots 1–3 and for owner recovery after
+#18, #23 and #26; manual bootloader entry worked in R3/R3c and #24/#26/#27.
+Independent recovery after loss of ABL remains unavailable. See the
+[staged operation and stage 1 request](phonewave-permanent-operation.md).
+Stop on mismatch, heat, loss of monitor, I/O error or timeout.
 Keep boot_a unchanged on any first-stage failure. If reachable, preserve
 bootloader access for separately authorized read-only rescue. Never switch
 to older B, retry or attempt automatic restoration.
@@ -99,3 +137,15 @@ reviewer excluded the private capture and imported allowlist. Local replay
 separately passed with the actual #27 denials and with those messages
 injected before the first sample in an ARM64 QEMU challenge capture.
 No physical authorization.
+
+**Post-attempt-2 thermal delta (host only).** `tools/standalone/physical-abi.h`
+and `kernel/phase9/physical-window.h` plus
+`scripts/host/phonewave_install_monitor.py` now enforce the shared per-zone
+board ceiling 45000 raw (passive trip) while preserving lower bound 10240,
+battery <40000, PM7325 == 37000, GPU <55000 with rising refusal, critical
+60000 and every write-window/session check. A rebuilt physical kernel
+(`dbbb25a3...`) produced new `UNREVIEWED-dgcirx7i/installer/installer.img`
+(`f453cb2c...`) with byte-identical `boot_a.img`; manifests, installer
+tests, architecture-QEMU fixture and actual attempt-2 capture parse pass.
+Independent review of the delta and fresh owner approval are still required;
+no physical operation followed.

@@ -9,6 +9,7 @@ import hashlib
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import os
 from pathlib import Path
+import socket
 import stat
 import sys
 
@@ -56,10 +57,12 @@ class Store:
         check(cursor == SIZE and sent == WIRE_BYTES)
 
 
-def server(store_dir: Path, bind: str, port: int, check_only: bool):
-    store_file, = store_dir.glob('userdata.ext4')
-    check(not store_dir.is_symlink())
-    store = Store(store_file)
+def server(store_dir: Path, bind: str, port: int, check_only: bool,
+           freebind: bool = False, ready=None, store=None):
+    if store is None:
+        store_file, = store_dir.glob('userdata.ext4')
+        check(not store_dir.is_symlink())
+        store = Store(store_file)
     print(f'PASS authenticated table and wire pins, bytes={store.wire_bytes}', flush=True)
     if check_only:
         store.close()
@@ -104,8 +107,20 @@ def server(store_dir: Path, bind: str, port: int, check_only: bool):
             except (BrokenPipeError, ConnectionResetError):
                 sys.stderr.write(f'serve: client closed bytes={sent}\n')
 
-    httpd = ThreadingHTTPServer((bind, port), Handler)
+    if freebind:
+        class Server(ThreadingHTTPServer):
+            allow_reuse_address = True
+
+            def server_bind(self):
+                self.socket.setsockopt(
+                    socket.SOL_IP, getattr(socket, 'IP_FREEBIND', 15), 1)
+                super().server_bind()
+    else:
+        Server = ThreadingHTTPServer
+    httpd = Server((bind, port), Handler)
     print(f'SERVING table_bytes={len(table)} wire_bytes={WIRE_BYTES} bind={bind}:{port}', flush=True)
+    if ready is not None:
+        ready.set()
     try:
         httpd.serve_forever()
     finally:
@@ -120,12 +135,14 @@ if __name__ == '__main__':
     ap.add_argument('--port', type=int, default=8080)
     ap.add_argument('--check-only', action='store_true')
     ap.add_argument('--phonewave', action='store_true')
+    ap.add_argument('--freebind', action='store_true')
     args = ap.parse_args()
     if args.phonewave:
         TABLE_PIN = '2d04dc799facc81d304d9624321768c2991b78384746c3baeb9b0280bfd64064'
         WIRE_PIN = '51fba3485c6e64f8e81b0fa1c0a521b9fb99e64d2a4a8b411892d10669100efe'
         WIRE_BYTES = 4838579242
     try:
-        server(args.store_dir, args.bind, args.port, args.check_only)
+        server(args.store_dir, args.bind, args.port, args.check_only,
+               freebind=args.freebind)
     except (ValueError, OSError) as exc:
         sys.exit(f'STOP installer stream refused: {exc}')

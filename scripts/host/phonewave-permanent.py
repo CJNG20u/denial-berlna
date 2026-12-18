@@ -146,7 +146,7 @@ if __name__ == '__main__':
     os.environ['SOURCE_DATE_EPOCH'] = '1765584000'
     installed, physical = [Path(x).resolve()/'UNREVIEWED-Image' for x in sys.argv[1:]]
     pin(installed, '2456f643f5d0bffda6ca90b0b61699603591884e6cfdb81cf9bcdb1779a03c7d')
-    pin(physical, '0ab885736ac18aec5f1c8511af6eee9e7692e867d0f54e5cc3f0b7f7c6a89984')
+    pin(physical, 'dbbb25a396336a400dfc98f823c05a404e5aea575db3727e6d9fba4d084f3395')
     pin(base/'SHA256SUMS', '87b3878bcceefbf45ad78f0cb3a1a7967f9e0fd474127acb264da96dbbd6970c')
     pin(old/'SHA256SUMS', 'a1f1079993004c9caf9eed033c24166fa7a12f6074b4df3ff28786af9ca6d8f4')
     for source in (base, old):

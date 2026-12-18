@@ -7,7 +7,9 @@ import sys
 import tempfile
 from concurrent.futures import ThreadPoolExecutor
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]/'scripts/host'))
+repo = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(repo/'scripts/host'))
+import phonewave_install_monitor as monitor
 from phonewave_install_monitor import Capture, supervise
 
 import phase9_target as t
@@ -28,11 +30,37 @@ start = boot[0]
 first = b'LEASE 0000000000000001 sample 28000 26000 29000 29500 37000 25000 29800 29000\n'
 final = first.replace(b'1 sample', b'2 finish')
 end = b'P10 INSTALL COMPLETE readback=verified\n'
+# Host and kernel installer guards use the same ADC7 board ceiling, matching
+# the kernel passive trip and staying well below the 60000 critical trip.
+abi = (repo/'tools/standalone/physical-abi.h').read_text()
+assert '#define BERLNA_PHYSICAL_BOARD_MIN 10240' in abi
+assert '#define BERLNA_PHYSICAL_BOARD_MAX 45000' in abi
+window = (repo/'kernel/phase9/physical-window.h').read_text()
+assert 'BERLNA_PHYSICAL_BOARD_MAX' in window and '40960' not in window
+thermal = (repo/'kernel/phase8/berlna-thermal.dtsi').read_text()
+assert thermal.count('temperature = <45000>;') == 4
+assert thermal.count('temperature = <60000>;') == 4
+assert monitor.BOARD_MIN == 10240 and monitor.BOARD_MAX == (45000,) * 4
+def rtc(seq, text):
+    return b'K 3,' + str(seq).encode() + b',11241985,-;' + text + b'\r\n'
+rtc1 = rtc(36, b'ufshcd-qcom 1d84000.ufshc: ufshcd_query_attr: opcode 0x04 for idn 15 failed, index 0, err = -1')
+rtc1b = b' SUBSYSTEM=platform\r\n'
+rtc2 = rtc(37, b'ufshcd-qcom 1d84000.ufshc: ufshcd_update_rtc: Failed to update rtc -1')
+wrong1 = rtc(36, b'ufshcd-qcom 1d84000.ufshc: ufshcd_query_attr: opcode 0x04 for idn 14 failed, index 0, err = -1')
+wrong2 = rtc(37, b'ufshcd-qcom 1d84000.ufshc: ufshcd_update_rtc: Failed to update rtc -2')
 for rows in ([first], boot[:-1]+[first], [boot[0].replace(b'failed', b'skipped')],
              boot+[final], boot+[first, first], boot+[first, end],
              boot+[first.replace(b'25000', b'40000')], [start, b'K 6,2,21000,-;gap\n'],
              [start, b'K 3,1,21000,-;UFS failure\n'], boot+[first, final, first],
-             boot+[first, final, end, end]):
+             boot+[first, final, end, end],
+             boot+[first, rtc2, rtc1, rtc1b], boot+[first, rtc1, rtc1b, rtc(37, rtc1[8:-2])],
+             boot+[first, rtc1, rtc1b, rtc2, rtc(38, rtc1[8:-2])],
+             boot+[first, wrong1, rtc1b, rtc2], boot+[first, rtc1, rtc1b, wrong2],
+             boot+[first.replace(b'29500', b'45001')],
+             boot+[first.replace(b'28000', b'45001')],
+             boot+[first.replace(b'26000', b'45001')],
+             boot+[first.replace(b'29000', b'45001')],
+             boot+[first.replace(b'29500', b'10239')]):
     state = Capture()
     try:
         for line in rows:
@@ -40,6 +68,16 @@ for rows in ([first], boot[:-1]+[first], [boot[0].replace(b'failed', b'skipped')
     except ValueError:
         continue
     raise AssertionError('accepted invalid supervision')
+for chg in (40978, 41984, 45000):
+    state = Capture()
+    for line in boot:
+        state.accept(line)
+    sample = first.replace(b'29500', str(chg).encode())
+    assert state.accept(sample) == b'ACK 0000000000000001\n'
+state = Capture()
+for line in boot+[first]+[rtc1, rtc1b, rtc2]+[final]:
+    state.accept(line)
+assert state.rtc == 2 and state.final and state.denials == len(boot)-1
 with tempfile.TemporaryFile() as log:
     a, b = socket.socketpair()
     with a, b, ThreadPoolExecutor(1) as pool:

@@ -18,6 +18,19 @@
 #define BERLNA_PHYSICAL_THERMAL_MS 3000ULL
 #define BERLNA_PHYSICAL_GATE_LEN 64
 
+/*
+ * Board thermistor limits in ADC7 raw table units (1024 counts per degC).
+ * All four board zones in kernel/phase8/berlna-thermal.dtsi share a passive
+ * trip at 45000 and a critical trip at 60000.  chg-skin also has the
+ * charge-current cooling trips 37888/39936/41984 in berlna-glink.dtsi; those
+ * are active cooling below the passive ceiling, not a shutdown limit.  The
+ * installer fails closed above the kernel passive trip while preserving the
+ * battery <40000 check and the 60000 critical shutdown.  The host monitor
+ * scripts/host/phonewave_install_monitor.py enforces the same ceiling.
+ */
+#define BERLNA_PHYSICAL_BOARD_MIN 10240
+#define BERLNA_PHYSICAL_BOARD_MAX 45000
+
 struct berlna_physical_arm {
 	uint32_t version;
 	int32_t target_fd;

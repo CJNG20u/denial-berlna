@@ -116,15 +116,29 @@ directs proceeding once its readiness conditions pass.
 | 5 | Motorola Software Fix/RSA confirmed to offer this SKU and build for the phone (owner action on Windows) | 🟡 Software Fix selected [17-12](../reports/phase-4.6-progress.md). Exact installed 17-8-2 still missing. |
 | 6 | Fastboot mode entered manually by the owner (Power + Volume Down) and seen in `fastboot devices` on the host | ✅ manual entry and single matching target in [boot #24](../reports/phase-9-boot24.md). Recheck identity before any new operation. |
 | 7 | `fastboot getvar all` reviewed privately (serial redacted): slot, unlocked, anti-rollback | ❌ #24 checked identity and product only. [R3 and R3c](../reports/standalone-r3.md) confirmed healthy slot A, unlocked state, boot slot support and both target sizes. Stored rollback indexes remain inaccessible. |
-| 8 | Forced-reset key combination and timing confirmed on this unit | ❌ owner action |
+| 8 | Forced-reset key combination and timing confirmed on this unit | ✅ **functional evidence.** Hold Power until power-cycle worked in boots 1–3 (Phase 5D `hardware_reset`, 5F and later) and owner Power-key recovery after #18, #23 and #26; manual bootloader entry with Power + Volume Down worked in R3/R3c and #24/#26/#27. Exact hold duration in seconds was not measured; operator holds until restart. |
+| 2a | Standalone scope disposition (2026-12-18) | The owner accepts loss of Android/Magisk/userdata and does not require restoring `T1RM33.1-110-17-8-2`. Missing exact 17-8-2 stock boot is therefore **not a brick-prevention blocker** for standalone Denial. Official `T1RMS33.1-110-17-12` is a verified one-way emergency Android-restore alternative (rollback 34→37; flashes GPT/bootloader; no blankflash; may erase userdata/carrier/ddr; untested on unlocked/Magisk unit; no offline OEM HAB trust). See [staged operation](../reports/phonewave-permanent-operation.md). |
 | 9 | Battery > 60 %, known-good USB cable, host `android-tools` version recorded | 🟡 R4 passed at 99%, android-tools 37.0.0.p1-1. Reconfirm cable and battery for the actual operation. |
 | 10 | Owner data backed up (spare device, but confirm) | 🟡 Owner accepts loss of userdata. R1 verified the 18 device-specific recovery images. No user file backup claimed. |
 | 11 | Written plan: operation, image SHA-256, expected outputs, abort and recovery | 🟡 [Standalone procedure](standalone-installation.md) and [host qualification](../reports/standalone-installation.md). No qualified physical release or approved command. |
 | 12 | Explicit approval of that single command by the human owner | ❌ |
 
-Until every item is ✅, full recovery and modifying operations remain
-**NOT READY**. This does not close the separate RAM-only review gate or
-authorize a temporary boot.
+**Standalone-scope distinction (2026-12-18).** Restoring the previous
+`T1RM33.1-110-17-8-2` Android build is not required by the owner, who accepts
+loss of Android, Magisk and userdata and accepts the missing exact stock
+boot. Items whose only purpose is exact previous-Android restoration are not
+brick-prevention blockers for standalone Denial. The verified official
+17-12 package remains an optional one-way emergency Android restore with the
+limitations above. Genuine brick-prevention requirements remain: preserve
+bootloader, GPT, slot metadata, `vbmeta*`, calibration/modem firmware and all
+non-target partitions; use the reviewed fail-closed confinement; obtain
+explicit approval for each destructive stage; keep the owner present with
+the physically demonstrated Power-key forced reset and manual Power+Volume
+Down bootloader entry. See [the staged operation and stage 1 request](../reports/phonewave-permanent-operation.md).
+
+Until every item applicable to the chosen scope is ✅, the relevant modifying
+operation remains **NOT READY**. This does not close the separate RAM-only
+review gate or authorize a temporary boot.
 
 **Analysis firmware vs recovery firmware.** A package is *useful for hardware
 analysis* if it is the right model and board generation; `T1RMS33.1-110-17-8`

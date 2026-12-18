@@ -8,10 +8,38 @@ import time
 from phase9_events import EXPECTED
 
 DENIALS = tuple(row.removeprefix('<3> ').encode() for row in EXPECTED)
+RTC_PAIR = (
+    b'ufshcd-qcom 1d84000.ufshc: ufshcd_query_attr: opcode 0x04 for idn 15 failed, index 0, err = -1',
+    b'ufshcd-qcom 1d84000.ufshc: ufshcd_update_rtc: Failed to update rtc -1',
+)
+UFS_PREFIX = b'ufshcd-qcom 1d84000.ufshc: '
+
+def wb_group(idn, message):
+    return (
+        (UFS_PREFIX + b'ufshcd_query_flag: Sending flag query for idn '
+         + idn + b' failed, err = -1',) * 3
+        + (UFS_PREFIX + b'ufshcd_query_flag_retry: query flag, opcode 6, idn '
+           + idn + b', failed with error -1 after 3 retries',
+           UFS_PREFIX + message)
+    )
+
+WB_GROUPS = (
+    wb_group(b'14', b'ufshcd_wb_toggle: Write Booster enabling failed -1'),
+    wb_group(b'15', b'ufshcd_wb_toggle_buf_flush: WB-Buf Flush enabling failed -1'),
+)
+
 EARLY_NOTICES = {
     b'qcom-smem smem: Found an unknown type of DRAM info struct (size = 216)',
     b'msm_dpu ae01000.display-controller: no GPU device was found',
 }
+
+# ADC7 raw units (1024 counts per degC) in LEASE order: xo, quiet, sdm-skin,
+# chg-skin. Match BERLNA_PHYSICAL_BOARD_MIN/MAX in
+# tools/standalone/physical-abi.h and the kernel passive trip (45000) in
+# kernel/phase8/berlna-thermal.dtsi. chg-skin's 37888/39936/41984 charge
+# current trips remain active below this ceiling; the critical trip is 60000.
+BOARD_MIN = 10240
+BOARD_MAX = (45000, 45000, 45000, 45000)
 
 
 def require(ok):
@@ -27,6 +55,8 @@ class Capture:
         self.notices = set()
         self.samples = []
         self.challenges = set()
+        self.rtc = 0
+        self.wb_pending = ()
 
     def accept(self, line):
         if line.endswith(b"\r\n"):
@@ -50,23 +80,38 @@ class Capture:
             # ordered kernel denials may cross INIT, never the first ACK.
             priority = int(item[1])
             if priority % 8 <= 3:
-                require(priority == 3 and not self.challenges)
-                if not self.started and text in EARLY_NOTICES:
-                    require(text not in self.notices)
-                    self.notices.add(text)
+                require(priority == 3)
+                if self.wb_pending:
+                    require(text == self.wb_pending[0])
+                    self.wb_pending = self.wb_pending[1:]
+                elif (self.started and self.denials == len(DENIALS) and
+                        self.rtc < len(RTC_PAIR) and text == RTC_PAIR[self.rtc]):
+                    self.rtc += 1
+                elif self.challenges:
+                    groups = [g for g in WB_GROUPS if text == g[0]]
+                    require(len(groups) == 1)
+                    require(all(row in DENIALS for row in groups[0]))
+                    self.wb_pending = groups[0][1:]
                 else:
-                    require(self.denials < len(DENIALS) and text == DENIALS[self.denials])
-                    self.denials += 1
+                    require(not self.challenges)
+                    if not self.started and text in EARLY_NOTICES:
+                        require(text not in self.notices)
+                        self.notices.add(text)
+                    else:
+                        require(self.denials < len(DENIALS) and text == DENIALS[self.denials])
+                        self.denials += 1
             if text == b'BERLNA-DIAG: INSTALL INIT':
                 require(not self.started)
                 self.started = True
             return
         match = re.fullmatch(rb'LEASE ([0-9a-f]{16}) (sample|finish)((?: [0-9]{1,5}){8})\n', line)
         require(self.started and self.denials == len(DENIALS) and match and match[1] not in self.challenges)
+        require(not self.wb_pending)
         self.challenges.add(match[1])
         values = list(map(int, match[3].split()))
-        require(all(10240 <= x <= 40960 for x in values[:4]) and values[4] == 37000
-                and 10000 <= values[5] < 40000 and all(10000 <= x < 55000 for x in values[6:]))
+        require(values[4] == 37000 and
+                all(BOARD_MIN <= x <= m for x, m in zip(values[:4], BOARD_MAX)) and
+                10000 <= values[5] < 40000 and all(10000 <= x < 55000 for x in values[6:]))
         self.samples = (self.samples + [values])[-4:]
         if len(self.samples) == 4:
             for gpu in (6, 7):
@@ -76,12 +121,13 @@ class Capture:
         return b'ACK ' + match[1] + b'\n'
 
 
-def supervise(fd, log):
+def supervise(fd, log, state=None):
     """Caller supplies exclusive raw duplex transport and a new private file."""
     st = os.fstat(log)
     require(stat.S_ISREG(st.st_mode) and st.st_mode & 0o077 == 0 and
             st.st_uid == os.getuid() and st.st_size == 0)
-    state = Capture()
+    if state is None:
+        state = Capture()
     pending = bytearray()
     stop = time.monotonic() + 4500
     deadline = time.monotonic() + 20

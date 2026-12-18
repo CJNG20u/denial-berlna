@@ -5,6 +5,11 @@ loss of existing userdata and wants one standalone OS. No physical operation
 is authorized. [Boot #24](../reports/phase-9-boot24.md) completes discovery.
 Do not repeat discovery as a separate trial unless evidence invalidates it.
 
+**Manual installation handover:** use [install-berlna.md](install-berlna.md)
+for the packaged artifacts, host-side installer script, exact copy-and-paste
+commands for userdata installation, standalone startup verification and
+`boot_a` flashing, and emergency recovery instructions.
+
 ## Fixed boundaries
 
 | Object | Scope and required validation |

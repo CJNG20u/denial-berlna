@@ -19,6 +19,7 @@ device operations.
 | `host/phase9-inputs-r6.sh`, `host/phase9-repack-r6.sh` | Host-only r6 inspector/initramfs and FIT candidate preparation; reuse the pinned r5 DTBs/cmdline and r2 kernel, with no Android wrapper or device access. |
 | `host/phonewave-berlna-boot.sh` | Host-only adapted Phonewave early-userspace/boot-tail candidate on the reviewed r6 chainloader; no device operation or boot authorization. |
 | `host/phonewave_monitor.py` | Stage the pinned #24 monitor adapted for Phonewave rescue markers, expected ext4 probe and monitored return. |
+| `host/phonewave_install_run.py` | Manual host-side proxy/monitor for the final Phonewave installer: validates the release, serves the authenticated stream, configures only the USB NCM host address, reports progress and thermal telemetry, verifies completion and preserves private logs. It never invokes adb/fastboot or writes the phone. |
 
 Tests live in `tests/`; `tests/check-phonewave-bootimg.py` checks the version 3
 wrapper and appended erofs tail, `tests/test-phonewave-monitor.py` exercises the

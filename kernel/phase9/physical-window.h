@@ -256,7 +256,8 @@ static int thermal_sample_ok(const struct berlna_physical_thermal *t)
 	int32_t board[] = { t->xo, t->quiet, t->sdm_skin, t->chg_skin };
 
 	for (unsigned i = 0; i < 4; i++)
-		if (board[i] < 10240 || board[i] > 40960)
+		if (board[i] < BERLNA_PHYSICAL_BOARD_MIN ||
+		    board[i] > BERLNA_PHYSICAL_BOARD_MAX)
 			return 0;
 	if (t->pm7325 != 37000 || t->batt < 10000 || t->batt >= 40000 ||
 	    t->gpuss0 < 10000 || t->gpuss0 >= 55000 ||
