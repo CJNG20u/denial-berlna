@@ -1,10 +1,11 @@
 # Physical installer qualification · exact approval request
 
-**Status: pending independent review and fresh owner approval. No device
+**Status: pending re-review of this corrected candidate and fresh owner approval. No device
 access, boot, activation, flash or persistent write is authorized by this
 file.** Target is the privately identified XT2141-2 RETUS berlna slot A.
 The owner has accepted permanent loss of Android and userdata; the other
-75 partitions and both GPTs must remain unchanged.
+76 partitions (including boot_a) and both GPTs must remain unchanged for this
+userdata-only operation.
 
 ## Exact operation
 
@@ -12,16 +13,19 @@ This request covers one manually entered fastboot session, one `fastboot boot`
 of the private candidate, **and the persistent rewrite of the logical
 237,371,371,520-byte userdata target performed by that boot**. The boot is
 RAM-only; the install is destructive to Android/userdata as accepted by the
-owner and preserves all other 75 partitions and both GPTs.
+owner and preserves all other 76 partitions (including boot_a) and both GPTs.
 `../denial-berlna-out/UNSAFE-standalone-installer/installer.img`
-(29,736,960 bytes, SHA-256
-`49f0f400d49d98427718708456f85abfcfcbad555cd059f318bfcc8ab1763eb6`).
+(29,745,152 bytes, SHA-256
+`36594db023b6aa3c1ea1b0c33444a7b6244b3477b13c413ae7cdcbc49108e096`).
 The package pins the physical confinement kernel, installer and thermal
 witness; its component hashes are in its `SHA256SUMS` (`payload.itb`
-`675a654e...`, `kernel.gz` `66a11141...`, `payload.dtb` `6fe2f85c...`,
-`cmdline` `233e585c...`, `ramdisk.cpio.zst` `42fddaf3...`). The kernel
+`4fdd628d...`, `kernel.gz` `c4dd8145...`, `payload.dtb` `6fe2f85c...`,
+`cmdline` `233e585c...`, `ramdisk.cpio.zst` `20be0b0e...`). The kernel
 cmdline carries the exact gate token that enables `/dev/berlna_physical`;
-without that token the device is absent and all writes remain denied.
+without that token the device is absent and all writes remain denied. The
+installer repeats complete six-LUN binding verification while holding the
+exclusive userdata descriptor and binds that same descriptor and reset
+epoch into the arm ioctl.
 
 Inside the RAM initramfs, `inspect-ufs` verifies all six mirrored GPTs,
 the userdata UUID and target geometry before any network or write.
@@ -68,9 +72,11 @@ wire digests, and never opens a device.
 ## Timing and limits
 
 - Kernel bounded session: maximum 3600 s from arm; 4 MiB maximum
-  request; exact userdata range only; thermal witness must be ≤3 s old
-  for every accepted request; any refusal, stale thermal, reset/error,
-  transport fault, unprotected request or completion closes the window.
+  request; exact userdata range only; thermal witness must be ≤3 s old; a timer revokes the session on
+  heartbeat loss and any refusal, stale thermal, reset/error, unsupported
+  operation or rejected flush latches it closed. Clean disarm before
+  completion supports interruption recovery; the packaged init still makes
+  one attempt and stops on any installer failure.
 - Init wall-clock abort: 4500 s, after which the guest powers off.
 - Thermal ceilings reused from the qualification guard: board zones
   10.24–40.96 °C, `pm7325-thermal` 37 °C, battery 10–<40 °C, GPU zones

@@ -14,7 +14,7 @@
 static uint8_t image[SIZE], target[SIZE], table[FRAMES * INSTALL_HEADER_SIZE];
 static uint8_t stream[FRAMES * (INSTALL_HEADER_SIZE + CHUNK)];
 static size_t stream_len, stream_pos;
-static int fail_write, fail_read;
+static int fail_write, fail_read, fail_flush, corrupt_once;
 
 static void put32(uint8_t *p, uint32_t v)
 {
@@ -43,6 +43,7 @@ static int twrite(void *ctx, uint64_t off, const void *buf, size_t len)
 	(void)ctx;
 	if (fail_write || off + len > sizeof(target)) return -1;
 	memcpy(target + off, buf, len);
+	if (corrupt_once) { target[off] ^= 1; corrupt_once = 0; }
 	return 0;
 }
 static int tread(void *ctx, uint64_t off, void *buf, size_t len)
@@ -52,7 +53,7 @@ static int tread(void *ctx, uint64_t off, void *buf, size_t len)
 	memcpy(buf, target + off, len);
 	return 0;
 }
-static int tflush(void *ctx) { (void)ctx; return 0; }
+static int tflush(void *ctx) { (void)ctx; return fail_flush ? -1 : 0; }
 static void progress(void *ctx, int phase, uint64_t bytes, uint64_t frames)
 {
 	(void)ctx; (void)phase; (void)bytes; (void)frames;
@@ -112,6 +113,7 @@ int main(void)
 	table_hex[0] = table_hex[0] == '0' ? '1' : '0';
 	assert(install_run(&pins, NULL, &ops, table, sizeof(table), 1) != 0);
 	build();
+	sha256_init(&s); sha256_update(&s, table, sizeof(table)); sha256_final(&s, d);
 	hex(d, table_hex);
 	stream[INSTALL_HEADER_SIZE + 5] ^= 1;
 	stream_pos = 0;
@@ -122,12 +124,16 @@ int main(void)
 	stream[5] = saved;
 	stream_pos = stream_len - 1;
 	assert(install_run(&pins, NULL, &ops, table, sizeof(table), 1) != 0);
-	build(); stream_pos = 0;
-	target[0] ^= 1;
-	assert(install_run(&pins, NULL, &ops, table, sizeof(table), 1) != 0);
-	/* Target write failure stops without claiming success. */
 	build(); stream_pos = 0; fail_write = 1;
 	assert(install_run(&pins, NULL, &ops, table, sizeof(table), 1) != 0);
+	/* Corruption after a successful write is caught by readback only. */
+	build(); stream_pos = 0; fail_write = 0; corrupt_once = 1;
+	assert(install_run(&pins, NULL, &ops, table, sizeof(table), 1) != 0);
+	/* A failing flush refuses before claiming success. */
+	build(); stream_pos = 0; fail_flush = 1;
+	assert(install_run(&pins, NULL, &ops, table, sizeof(table), 1) != 0);
+	build(); stream_pos = 0; fail_flush = 0;
+	assert(install_run(&pins, NULL, &ops, table, sizeof(table), 1) == 0);
 	puts("PASS actual installer core: pinned table, frame payloads, zero runs, writer, readback and refusal cases");
 	return 0;
 }

@@ -47,16 +47,18 @@ int install_run(const struct install_pins *pins, void *ctx,
 		const struct install_ops *ops, const uint8_t *table,
 		size_t table_len, int verify_readback)
 {
-	const uint64_t size = pins->size, chunk = pins->chunk;
-	const uint64_t frames = (size + chunk - 1) / chunk;
+	const uint64_t size = pins ? pins->size : 0, chunk = pins ? pins->chunk : 0;
+	uint64_t frames;
 	uint8_t *data = NULL, *zero = NULL;
 	uint8_t digest[32], zero_full[32], zero_last[32];
 	int result = -1;
 
 	if (!pins || !ops || !ops->stream_read || !ops->target_write ||
 	    !ops->target_read || !ops->target_flush || !table ||
-	    !size || !chunk || size % 4096 || chunk % 4096 || chunk > (4U << 20) ||
-	    table_len != frames * HEADER_SIZE)
+	    !size || !chunk || size % 4096 || chunk % 4096 || chunk > (4U << 20))
+		goto out;
+	frames = (size + chunk - 1) / chunk;
+	if (table_len != frames * HEADER_SIZE)
 		goto out;
 	struct sha256_state hs;
 	sha256_init(&hs);

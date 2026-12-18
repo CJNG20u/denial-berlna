@@ -1976,25 +1976,25 @@ verified userdata handle and fresh kernel-validated eight-zone thermal
 heartbeat (3 s staleness, board/battery/GPU/pm7325 limits and rising-GPU
 4-sample latch). Reset/error/refusal closes and latches the session;
 clean disarm/restart supports interruption recovery before completion.
-The corrected physical kernel candidate compiled at `p9-physical.iGTxaI5m`:
-`UNREVIEWED-Image` `27b8c87e...`, `ufshcd.o` `f5027377...`,
-`sd.o` `7546b532...`, config unchanged; the gate token file is private
+The latest corrected physical kernel candidate compiled at `p9-physical.95xavpcm`:
+`UNREVIEWED-Image` `8e3f9b80...`, `ufshcd.o` `656fc203...`,
+`sd.o` `301c5bcf...`, config unchanged; the gate token file is private
 outside Git. Added `tools/standalone/installer-init` and
 `scripts/host/standalone-installer-image.sh`, which reuse the r6
 inputs/DT/U-Boot/mkbootimg toolchain and the unchanged verified store
 pins to build the dedicated RAM installer/repair image candidate.
 Package `../denial-berlna-out/UNSAFE-standalone-installer` has
 `installer.img` SHA-256
-`49f0f400d49d98427718708456f85abfcfcbad555cd059f318bfcc8ab1763eb6`,
-`payload.itb` `675a654e...`, `kernel.gz` `66a11141...`, `payload.dtb`
+`36594db023b6aa3c1ea1b0c33444a7b6244b3477b13c413ae7cdcbc49108e096`,
+`payload.itb` `4fdd628d...`, `kernel.gz` `c4dd8145...`, `payload.dtb`
 `6fe2f85c...`, `cmdline` `233e585c...`, `ramdisk.cpio.zst`
-`42fddaf3...`, `archive.cpio` `327c2e48...`, `contract.log`
-`45334911...` (contract GUARDED; placement runtime guard required as
+`20be0b0e...`, `archive.cpio` `8514c81a...`, `contract.log`
+`cc731e2d...` (contract GUARDED; placement runtime guard required as
 before). The image verifies six LUN GPTs/userdata UUID, starts the
 thermal witness, arms the bounded userdata session, streams the
 authenticated sparse-store table/stream, writes only userdata, flushes,
 readback-verifies every frame and powers off; no approval or operation
-exists yet. Built ARM64 installer `74aabda6...` and witness
+exists yet. Built ARM64 installer `af4491dd...` and witness
 `88669df9...`. Tests passed with UBSan: `install-window`, `install-core`,
 `install-end-to-end` (interrupted stream restart, bounded writes,
 readback, protected-range preservation) and host server actual table/wire
@@ -2003,7 +2003,20 @@ logical write at 100–400 MB/s = 9.9–39.6 min; readback at 200–400 MB/s =
 9.9–19.8 min; 2.284 GB wire transfer ~46–114 s; kernel session max
 3600 s, init wall-clock 4500 s. No physical activation, boot or write.
 
-**Exact physical qualification request** — prepared
-[`standalone-installer-operation.md`](standalone-installer-operation.md)
-for independent review and owner approval; §7 recovery readiness items
-remain to be explicitly satisfied/recorded before any physical write.
+**Independent reviews and follow-up fixes** — Codex CLI reviewed
+`1e801a2` and returned NO-GO with six critical integration defects
+(recorded in [review](standalone-installer-review-1e801a2.md)); a second
+read-only review of `7d23318` confirmed five fixed and one partial, and
+returned NO-GO with remaining critical findings C7 (binding continuity),
+C8 (live kernel/UFS monitor and abort), C9 (thermal-expiry race), plus
+high findings on shared RO regression, shutdown flush, FUA physical
+qualification, false-positive fault tests, one-attempt semantics and
+watchdog behavior. The current source addresses C7 (repeat binding under
+held exclusive fd plus reset-epoch ABI), C9 (expired-heartbeat rejection
+and retained rising history), H1 (conditional read-only target states),
+H2 (shutdown drain after completed session), H4 (real readback/flush
+failures and post-write interruption), M1/L1/L3/M5; it is not yet
+re-reviewed. [Review of 7d23318](standalone-installer-review-7d23318.md)
+and the exact physical qualification request remain pending fresh
+independent review and owner approval; §7 recovery readiness items
+remain open before any physical write.

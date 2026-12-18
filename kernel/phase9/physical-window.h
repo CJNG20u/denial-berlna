@@ -45,6 +45,7 @@ static bool berlna_physical_faulted;
 static bool berlna_physical_boot_done;
 static u64 berlna_physical_generation = 1;
 static u64 berlna_physical_thermal_ms;
+static u64 berlna_physical_epoch = 1;
 static bool berlna_physical_accepted;
 static int32_t gpuss0_history[4], gpuss1_history[4];
 static unsigned int thermal_history_count;
@@ -58,7 +59,7 @@ static void thermal_expiry_work(struct work_struct *work)
 	u64 now = ktime_get_boottime_ns() / 1000000;
 
 	spin_lock_irqsave(&berlna_physical_lock, flags);
-	if (READ_ONCE(berlna_physical_window.armed) &&
+	if ((READ_ONCE(berlna_physical_window.armed) || berlna_physical_accepted) &&
 	    (!READ_ONCE(berlna_physical_thermal_ms) ||
 	     now - READ_ONCE(berlna_physical_thermal_ms) >=
 	     BERLNA_PHYSICAL_THERMAL_MS)) {
@@ -102,6 +103,7 @@ void berlna_physical_revoke(void)
 	WRITE_ONCE(berlna_physical_window.armed, 0);
 	berlna_physical_window.completed = 0;
 	berlna_physical_accepted = false;
+	berlna_physical_epoch++;
 	spin_unlock_irqrestore(&berlna_physical_lock, flags);
 }
 
@@ -112,6 +114,7 @@ void berlna_physical_fault(void)
 	bool active;
 
 	spin_lock_irqsave(&berlna_physical_lock, flags);
+	berlna_physical_epoch++;
 	active = READ_ONCE(berlna_physical_window.armed) || berlna_physical_accepted;
 	if (active) {
 		WRITE_ONCE(berlna_physical_window.armed, 0);
@@ -201,7 +204,8 @@ static bool berlna_physical_shutdown_flush(struct ufs_hba *hba,
 	bool ok = false;
 
 	spin_lock_irqsave(&berlna_physical_lock, flags);
-	if (berlna_physical_accepted &&
+	if ((berlna_physical_accepted ||
+	     READ_ONCE(berlna_physical_boot_done)) &&
 	    hba == berlna_physical_window.controller &&
 	    system_state == SYSTEM_POWER_OFF && hba->shutting_down &&
 	    cmd->device->lun == 4 && !cmd->device->channel && !cmd->device->id &&
@@ -275,6 +279,7 @@ static long berlna_physical_ioctl(struct file *file, unsigned int cmd,
 {
 	struct berlna_physical_arm arm;
 	struct berlna_physical_thermal thermal;
+	struct berlna_physical_epoch proof;
 	unsigned long flags;
 	struct fd target = {0};
 	struct block_device *bdev;
@@ -302,7 +307,8 @@ static long berlna_physical_ioctl(struct file *file, unsigned int cmd,
 		if (berlna_physical_target || berlna_physical_owner ||
 		    READ_ONCE(berlna_physical_window.armed) ||
 		    READ_ONCE(berlna_physical_faulted) ||
-		    READ_ONCE(berlna_physical_boot_done)) {
+		    READ_ONCE(berlna_physical_boot_done) ||
+		    arm.reset_epoch != READ_ONCE(berlna_physical_epoch)) {
 			spin_unlock_irqrestore(&berlna_physical_lock, flags);
 			mutex_unlock(&berlna_physical_mutex);
 			return -EPERM;
@@ -382,11 +388,21 @@ static long berlna_physical_ioctl(struct file *file, unsigned int cmd,
 		berlna_physical_window.completed = 0;
 		berlna_physical_window.armed = 1;
 		berlna_physical_accepted = false;
-		thermal_history_count = 0;
 		spin_unlock_irqrestore(&berlna_physical_lock, flags);
 		mutex_unlock(&berlna_physical_mutex);
 		mod_delayed_work(system_wq, &berlna_physical_thermal_work,
 				 msecs_to_jiffies(BERLNA_PHYSICAL_THERMAL_MS));
+		return 0;
+	case BERLNA_PHYSICAL_IOC_EPOCH:
+		if (copy_from_user(&proof, (void __user *)arg, sizeof(proof)) ||
+		    proof.version != BERLNA_PHYSICAL_ABI_VERSION || proof.reserved ||
+		    !gate_token_ok(proof.gate_token))
+			return -EINVAL;
+		spin_lock_irqsave(&berlna_physical_lock, flags);
+		proof.epoch = READ_ONCE(berlna_physical_epoch);
+		spin_unlock_irqrestore(&berlna_physical_lock, flags);
+		if (copy_to_user((void __user *)arg, &proof, sizeof(proof)))
+			return -EFAULT;
 		return 0;
 	case BERLNA_PHYSICAL_IOC_DISARM:
 		mutex_lock(&berlna_physical_mutex);
@@ -410,7 +426,18 @@ static long berlna_physical_ioctl(struct file *file, unsigned int cmd,
 			return -EINVAL;
 		}
 		spin_lock_irqsave(&berlna_physical_lock, flags);
-		if (!thermal_sample_ok(&thermal)) {
+		if ((READ_ONCE(berlna_physical_window.armed) ||
+		     berlna_physical_accepted) &&
+		    (!READ_ONCE(berlna_physical_thermal_ms) ||
+		     now - READ_ONCE(berlna_physical_thermal_ms) >=
+		     BERLNA_PHYSICAL_THERMAL_MS)) {
+			WRITE_ONCE(berlna_physical_thermal_ms, 0);
+			WRITE_ONCE(berlna_physical_window.armed, 0);
+			berlna_physical_window.completed = 0;
+			berlna_physical_accepted = false;
+			WRITE_ONCE(berlna_physical_faulted, true);
+			result = -ERANGE;
+		} else if (!thermal_sample_ok(&thermal)) {
 			WRITE_ONCE(berlna_physical_thermal_ms, 0);
 			WRITE_ONCE(berlna_physical_window.armed, 0);
 			berlna_physical_window.completed = 0;

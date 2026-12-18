@@ -26,6 +26,7 @@ struct berlna_physical_arm {
 	uint64_t last_lba;
 	uint64_t max_requests;
 	uint64_t deadline_ms;
+	uint64_t reset_epoch;
 	char gate_token[BERLNA_PHYSICAL_GATE_LEN];
 };
 
@@ -50,4 +51,12 @@ struct berlna_physical_thermal {
 	_IOR(BERLNA_PHYSICAL_IOC_MAGIC, 2, char)
 #define BERLNA_PHYSICAL_IOC_THERMAL \
 	_IOW(BERLNA_PHYSICAL_IOC_MAGIC, 3, struct berlna_physical_thermal)
+struct berlna_physical_epoch {
+	uint32_t version;
+	uint32_t reserved;
+	uint64_t epoch;
+	char gate_token[BERLNA_PHYSICAL_GATE_LEN];
+};
+#define BERLNA_PHYSICAL_IOC_EPOCH \
+	_IOWR(BERLNA_PHYSICAL_IOC_MAGIC, 4, struct berlna_physical_epoch)
 #endif

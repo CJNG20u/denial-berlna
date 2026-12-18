@@ -97,14 +97,19 @@ int main(void)
 		snprintf(path, sizeof(path), "/sys/class/block/sd%c%d", disk, index);
 		size_t n = strlen(expected);
 		snprintf(expected+n, sizeof(expected)-n, "/sd%c%d", disk, index);
+#ifdef INSTALL_BIND
+		const int want_ro = lun == 4 ? 0 : 1;
+#else
+		const int want_ro = 1;
+#endif
 		if (!realpath(path, resolved) || strcmp(expected, resolved) ||
 		    !sysvalue(disk, index, "partition", index) ||
-		    !sysvalue(disk, index, "ro", lun == 4 ? 0 : 1) ||
+		    !sysvalue(disk, index, "ro", want_ro) ||
 		    !sysvalue(disk, index, "start", lun == 3 ? 163552*8 : 31229952) ||
 		    !sysvalue(disk, index, "size", size/512))
 			return 1;
-		int fd = opened(disk, 0, capacity, lun == 4 ? 0 : 1),
-		    part = opened(disk, index, size, lun == 4 ? 0 : 1);
+		int fd = opened(disk, 0, capacity, want_ro),
+		    part = opened(disk, index, size, want_ro);
 		struct part parts[maxparts] = {0};
 		if (fd < 0 || part < 0 || !tables(fd, capacity, parts) ||
 		    !matches('a' + lun, capacity, parts) ||

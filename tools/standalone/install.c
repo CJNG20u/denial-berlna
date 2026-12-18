@@ -7,6 +7,10 @@
 #include "install-pins.h"
 #include "physical-abi.h"
 #include "physical-gate.h"
+
+#define main inspect_all
+#include "../../kernel/phase9/inspect.c"
+#undef main
 #include <arpa/inet.h>
 #include <errno.h>
 #include <fcntl.h>
@@ -321,11 +325,29 @@ static void arm_token(char token[BERLNA_PHYSICAL_GATE_LEN])
 	memcpy(token, BERLNA_PHYSICAL_GATE_TOKEN, BERLNA_PHYSICAL_GATE_LEN);
 }
 
-static int arm_physical(struct target *t, int *misc_fd)
+static int open_control(int *misc_fd)
 {
 	int fd = open("/dev/berlna_physical", O_RDWR | O_CLOEXEC);
 	if (fd < 0)
 		return -1;
+	*misc_fd = fd;
+	return 0;
+}
+
+static int query_epoch(int misc_fd, uint64_t *epoch)
+{
+	struct berlna_physical_epoch proof = {
+		.version = BERLNA_PHYSICAL_ABI_VERSION,
+	};
+	arm_token(proof.gate_token);
+	if (ioctl(misc_fd, BERLNA_PHYSICAL_IOC_EPOCH, &proof))
+		return -1;
+	*epoch = proof.epoch;
+	return *epoch ? 0 : -1;
+}
+
+static int arm_physical(struct target *t, int misc_fd, uint64_t epoch)
+{
 	struct berlna_physical_arm arm = {
 		.version = BERLNA_PHYSICAL_ABI_VERSION,
 		.target_fd = t->fd,
@@ -334,14 +356,10 @@ static int arm_physical(struct target *t, int *misc_fd)
 		.last_lba = BERLNA_PHYSICAL_LAST_LBA,
 		.max_requests = BERLNA_PHYSICAL_LAST_LBA - BERLNA_PHYSICAL_FIRST_LBA,
 		.deadline_ms = BERLNA_PHYSICAL_MAX_SESSION_MS,
+		.reset_epoch = epoch,
 	};
 	arm_token(arm.gate_token);
-	if (ioctl(fd, BERLNA_PHYSICAL_IOC_ARM, &arm)) {
-		close(fd);
-		return -1;
-	}
-	*misc_fd = fd;
-	return 0;
+	return ioctl(misc_fd, BERLNA_PHYSICAL_IOC_ARM, &arm) ? -1 : 0;
 }
 
 static void disarm_physical(int fd)
@@ -369,6 +387,24 @@ int main(int argc, char **argv)
 		fprintf(stderr, "P10 INSTALL refused binding\n");
 		return 3;
 	}
+	if (open_control(&misc_fd)) {
+		fprintf(stderr, "P10 INSTALL refused control\n");
+		goto out;
+	}
+	uint64_t reset_epoch;
+	if (query_epoch(misc_fd, &reset_epoch)) {
+		fprintf(stderr, "P10 INSTALL refused epoch\n");
+		goto out;
+	}
+	/* Repeat the complete six-LUN GPT inspection while the exclusive
+	 * writable userdata descriptor is held; ARM then pins this same
+	 * descriptor and rejects any reset/re-enumeration epoch change. */
+	if (inspect_all()) {
+		fprintf(stderr, "P10 INSTALL refused binding-repeat\n");
+		goto out;
+	}
+	puts("P10 BINDING six LUNs GPT and userdata handle verified under lock");
+	fflush(stdout);
 	table = malloc(TABLE_BYTES);
 	if (!table) {
 		fprintf(stderr, "P10 INSTALL refused memory\n");
@@ -378,7 +414,7 @@ int main(int argc, char **argv)
 		fprintf(stderr, "P10 INSTALL refused table-transfer\n");
 		goto out;
 	}
-	if (arm_physical(&ctx.target, &misc_fd)) {
+	if (arm_physical(&ctx.target, misc_fd, reset_epoch)) {
 		fprintf(stderr, "P10 INSTALL refused arm-or-thermal\n");
 		goto out;
 	}

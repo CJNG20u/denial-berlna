@@ -21,7 +21,7 @@ static uint8_t table[FRAMES * INSTALL_HEADER_SIZE];
 static uint8_t stream[FRAMES * (INSTALL_HEADER_SIZE + CHUNK)];
 static size_t stream_len, stream_pos, fail_after = (size_t)-1;
 static struct install_window policy;
-static int healthy_controller, healthy_partition;
+static int healthy_controller, healthy_partition, fail_flush;
 static int saw_write, saw_readback;
 static unsigned progress_writes, progress_readbacks;
 
@@ -82,7 +82,7 @@ static int tread(void *ctx, uint64_t offset, void *buf, size_t len)
 static int tflush(void *ctx)
 {
 	(void)ctx;
-	return 0;
+	return fail_flush ? -1 : 0;
 }
 static void progress(void *ctx, int phase, uint64_t bytes, uint64_t frames)
 {
@@ -169,6 +169,13 @@ int main(void)
 		assert(media[4096 + SIZE + i] == (uint8_t)(i * 7 + 0x3c));
 	}
 
+	/* Flush failure refuses and does not mark durable success. */
+	fail_flush = 1;
+	start_generation(6);
+	memset(target, 0xdd, SIZE);
+	assert(install_run(&pins, NULL, &ops, table, sizeof(table), 1) != 0);
+	assert(!policy.armed && policy.completed);
+	fail_flush = 0;
 	/* Any out-of-range request is refused and closes a fresh session. */
 	start_generation(3);
 	assert(!policy_take(FIRST - 1, 1));
