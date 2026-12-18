@@ -363,6 +363,36 @@ with tempfile.TemporaryDirectory() as tmp:
     monitor, EXPECTED, logger = load_bundle(bundle)
     assert hashlib.sha256((bundle / 'phase9_events.py').read_bytes()).hexdigest() == (
         'e0287a845fb0ad0ec304465da31d511c412a3125e34bad3e99606802cfa51708')
+    # A FIFO command can wait in the logger across either absolute cutoff.
+    from types import SimpleNamespace
+    for mono, wall, partial in ((60.1, 59.9, False), (59.9, 60.1, False),
+                                (60.0, 60.0, True)):
+        now = [59.9, 59.9]
+        writes = []
+
+        def blocked_write(fd, data):
+            writes.append(bytes(data))
+            if len(writes) > 1:
+                raise AssertionError('late serial write')
+            now[:] = [mono, wall]
+            if partial:
+                return 1
+            raise BlockingIOError
+
+        saved = logger.os, logger.time, logger.select
+        try:
+            logger.os = SimpleNamespace(write=blocked_write)
+            logger.time = SimpleNamespace(monotonic=lambda: now[0], time=lambda: now[1])
+            logger.select = SimpleNamespace(select=lambda *args: None)
+            try:
+                logger.write_all(0, b'command', cutoff=(60, 60))
+            except TimeoutError:
+                assert writes == [b'command']
+            else:
+                raise AssertionError('serial cutoff ignored')
+        finally:
+            logger.os, logger.time, logger.select = saved
+
     fake = make_fake_fastboot(tmp)
 
     good_log, good_out, good_rc, good_ret = lifecycle(

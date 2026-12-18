@@ -1,7 +1,7 @@
 # Phonewave RAM-only boot · focused readiness review and approval request
 
 **Status: revised after the independent Codex CLI reviews of 15fcba6,
-d06dcfc, 03eda10, 5042e9f, 6130871, faefbff and fbd8f9f; await fresh delta re-review before requesting
+d06dcfc, 03eda10, 5042e9f, 6130871, faefbff, fbd8f9f and 41e34d4; await fresh delta re-review before requesting
 fresh written owner approval of one exact RAM-only boot. Not approved; no
 device access, boot, flash, mount or write has been performed or is authorized
 by this file.** This is the lead operation plan, not the
@@ -11,7 +11,7 @@ signature.
 The previous candidate package is preserved as
 `../denial-berlna-out/phonewave-berlna/UNSAFE-adapted-boot-3203059/`.
 The current package is
-`../denial-berlna-out/phonewave-berlna/UNSAFE-adapted-boot-0839b6ac/`. The boot image
+`../denial-berlna-out/phonewave-berlna/UNSAFE-adapted-boot-d3d0361f/`. The boot image
 itself is unchanged from the independently reviewed 15fcba6 candidate; only
 the pinned host monitor bundle and this operation plan changed.
 
@@ -30,14 +30,14 @@ Kernel `Image` (`a7ec7722…`), `kernel.gz` (`382a1a70…`), payload DTB
 | `ramdisk.cpio` | 23,268,864 | `c484eef3ba480a7e0df2c97f27f3572014399a464badedaefd1704aeff1cafdf` |
 | `tail.erofs` | 14,249,984 | `46ddf69bd13f74e2ba023717ca6540358bcada0e2db449c0a13fca9d2aa5c194` |
 | `contract.log` | 1,487 | `3f478e08684dcdb9900c7e2354228d7f5ad881dc1c04c62477ef26f1959d68d9` |
-| `monitor/SHA256SUMS` | 237 | `97098ec63b2ecb0a43e6f5a776668f2283fd5fa633f20e05884d73d95e764f65` |
+| `monitor/SHA256SUMS` | 237 | `623659ef2a395f28ce5671dd8aec6fd0d14783f4de58b7ecc0b5bde9f6a9dfe0` |
 | `monitor/monitor.py` | — | `0839b6acfc3b2c23e8ae4b10fbb101158229feb3f158e0749fa25fd8feabba1c` |
 | `hook/phonewave-init` | 8,689 | `cb2ea7d0b2dcfadfeec539643d907e1d1d84c14ab0fc86faae18e3bb3a795d1d` |
 
 The package `SHA256SUMS` digest is
-`7aa0557061a2f452573259d2fd04f8060c5f1a545aa65bc87e4c6f4eeb7f56da`.
-The monitor bundle keeps the pinned `phase9_events.py` (`e0287a84…`) and
-`acm-log.py` (`2cd8675a…`) and replaces `monitor.py` with the bounded rescue
+`be4521d76370c52657967177521e385faf6f31cfa33561af8ffaa1998f813b79`.
+The monitor bundle keeps the pinned `phase9_events.py` (`e0287a84…`),
+adds serial deadlines to `acm-log.py` (`d3d0361f…`) and replaces `monitor.py` with the bounded rescue
 qualification monitor described below.
 
 ## 1. Read-only storage confirmation
@@ -167,6 +167,9 @@ bounded rescue qualification and fail-closed emergency response:
   owner Power recovery without sending a command. At or past 60 seconds
   after handoff, owner Power recovery is mandatory even for a verified shell.
   Both clocks are checked before dispatch and again before the FIFO write.
+  The logger latches the first handoff on both clocks. It refuses commands
+  without that baseline and rechecks both limits at each serial write,
+  including partial writes and retries after a blocked port.
 - At query completion the monitor records the session, timestamp and results
   in an exclusive `queries.txt`. Live validation and replay require an exact
   match. An abort still consumes return confirmation and disconnect while
@@ -289,19 +292,19 @@ retry or unrelated command.
 
 **Exact artifact and command (proposed; do not run without written approval):**
 
-- Artifact: `../denial-berlna-out/phonewave-berlna/UNSAFE-adapted-boot-0839b6ac/phonewave-berlna-boot-UNSAFE.img`
+- Artifact: `../denial-berlna-out/phonewave-berlna/UNSAFE-adapted-boot-d3d0361f/phonewave-berlna-boot-UNSAFE.img`
   (46,313,472 bytes, SHA-256
   `ac1ec9148eee055df44f40961d4783551ec0159065082be1bb430b37e48ad577`).
 - One proposed host command, from the repository root, after the owner
   manually enters fastboot and the logger is armed:
-  `fastboot boot ../denial-berlna-out/phonewave-berlna/UNSAFE-adapted-boot-0839b6ac/phonewave-berlna-boot-UNSAFE.img`.
+  `fastboot boot ../denial-berlna-out/phonewave-berlna/UNSAFE-adapted-boot-d3d0361f/phonewave-berlna-boot-UNSAFE.img`.
 
 **Exact host orchestration contract:**
 
 1. Verify the package `SHA256SUMS` digest
-   `7aa0557061a2f452573259d2fd04f8060c5f1a545aa65bc87e4c6f4eeb7f56da`
+   `be4521d76370c52657967177521e385faf6f31cfa33561af8ffaa1998f813b79`
    and monitor `SHA256SUMS`
-   `97098ec63b2ecb0a43e6f5a776668f2283fd5fa633f20e05884d73d95e764f65`.
+   `623659ef2a395f28ce5671dd8aec6fd0d14783f4de58b7ecc0b5bde9f6a9dfe0`.
    Run `python3 -I -B tests/test-phonewave-monitor.py` from the repository as
    the host rehearsal. Confirm `fastboot --version` is the expected host tool
    (37.0.0p1 recorded in preflight) and no competing ACM/serial/fastboot

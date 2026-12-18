@@ -1026,6 +1026,37 @@ def patched_monitor(data: bytes) -> bytes:
     return body.encode()
 
 
+def patched_logger(data):
+    """Constrain only the Phonewave bundle, leaving prior monitor pins intact."""
+    body = data.decode()
+    changes = [
+        ('timeout: float = 5.0) -> None:', 'timeout: float = 5.0, *, cutoff=None) -> None:'),
+        ('    view = memoryview(data)', """    if cutoff is not None:
+        deadline = min(deadline, cutoff[0])
+    view = memoryview(data)"""),
+        ('            written = os.write(fd, view)', """            if cutoff is not None and (
+                    time.time() >= cutoff[1] or time.monotonic() >= deadline):
+                raise TimeoutError("serial deadline, owner power key required")
+            written = os.write(fd, view)"""),
+        ('    writable = forward_stdin', """    cutoff = None
+    writable = forward_stdin"""),
+        ('                    out.write(f"[{stamp()}] {text}\\n")', """                    observed = time.monotonic()
+                    timestamp = stamp()
+                    if phase9 and text == "Starting kernel ..." and cutoff is None:
+                        cutoff = (observed + 60, datetime.fromisoformat(timestamp).timestamp() + 60)
+                    out.write(f"[{timestamp}] {text}\\n")"""),
+        ('                            write_all(fd, line.rstrip(b"\\r") + b"\\n")',
+         """                            if phase9 and cutoff is None:
+                                raise TimeoutError("missing handoff")
+                            write_all(fd, line.rstrip(b"\\r") + b"\\n", cutoff=cutoff)"""),
+    ]
+    for old, new in changes:
+        if body.count(old) != 1:
+            raise ValueError('logger layout changed: ' + old)
+        body = body.replace(old, new)
+    return body.encode()
+
+
 def files():
     for name, pin in PINS.items():
         data = (SOURCE / name).read_bytes()
@@ -1033,6 +1064,8 @@ def files():
             raise ValueError('monitor source changed: ' + name)
         if name == 'monitor.py':
             data = patched_monitor(data)
+        elif name == 'acm-log.py':
+            data = patched_logger(data)
         yield name, data
 
 

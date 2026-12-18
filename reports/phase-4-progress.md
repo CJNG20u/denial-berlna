@@ -2156,3 +2156,11 @@ gap, then reused stale capture evidence. Separate synthetic captures now
 pass the focused boundary tests. Package `7aa05570…` and monitor `97098ec6…`
 passed both manifest checks with the same image. No device access or CI run.
 The full `python3 -I -B tests/test-phonewave-monitor.py` suite passed.
+
+**Verified, boot #25 serial cutoff.** Independent Codex CLI review of
+`41e34d4` cleared the monitor guards and query grammar but returned NO-GO
+after reproducing late serial delivery at 60.1 s. The Phonewave bundle now
+checks both handoff clocks at every serial write. Blocked and partial write
+tests and the full `python3 -I -B tests/test-phonewave-monitor.py` suite
+passed. Both manifests verified with `sha256sum -c` (package `be4521d7…`,
+monitor `623659ef…`). No CI or physical operation by this session.
