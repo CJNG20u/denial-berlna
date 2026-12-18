@@ -4,6 +4,7 @@ import importlib.util
 import os
 from pathlib import Path
 import pty
+import re
 import select
 import subprocess
 import sys
@@ -61,6 +62,7 @@ if mode in ('spawn_child', 'leader_exit'):
     child = subprocess.Popen(['sleep', '30'])
     open(os.environ['FAKE_CHILD_PID'], 'w').write(str(child.pid))
     if mode == 'leader_exit':
+        print('denial-install: yes')
         sys.exit(0)
     time.sleep(5)
 if mode == 'timeout':
@@ -72,6 +74,10 @@ if mode == 'slow':
     time.sleep(0.4)
 if mode in ('incomplete', 'no_identity', 'contradictory', 'no_device'):
     time.sleep(0.5)
+if mode == 'prefixed_contradictory' and name == os.environ.get('FAKE_QUERY_TARGET'):
+    print(f"{name}: {values.get(name, 'unknown')}")
+    print(f"(bootloader) {name}: no")
+    sys.exit(0)
 if mode == 'no_device':
     print('fastboot: error: no devices found')
     sys.exit(1)
@@ -162,12 +168,33 @@ def lifecycle(root, bundle, monitor, EXPECTED, logger, fake_fastboot, *,
                 return log.read_text(), output, proc.returncode, False
             assert select.select([master], [], [], 5)[0], log.read_text()[-400:]
             assert os.read(master, 4096) == (monitor.PROBE + '\n').encode()
+            warning = "BERLNA-DIAG: POWEROFF-REQUEST from the kernel (test)\n"
+            response = (
+                monitor.PROBE + '\nP9BAT Charging\n' +
+                'P9MAP /sys/devices/platform/soc@0/1d84000.ufshc/host0/'
+                'target0:0:0/0:0:0:4/block/sdb/sdb27 494845952 4096 1 '
+                '31229952 463615960 1 65:11 MAJOR=65 MINOR=11 DEVNAME=sdb27 '
+                'DEVTYPE=partition PARTN=27 PARTNAME=userdata '
+                'PARTUUID=11111111-2222-3333-4444-555555555555\nP9END\n'
+            )
             if scenario == 'abort_after_hint':
-                os.write(master, b"BERLNA-DIAG: POWEROFF-REQUEST from the kernel (test)\n")
+                os.write(master, warning.encode())
                 deadline = time.monotonic() + 2
                 while proc.poll() is None and time.monotonic() < deadline:
                     time.sleep(.05)
                 assert proc.poll() is not None, 'hint abort did not exit'
+                extra = b''
+                while select.select([master], [], [], .05)[0]:
+                    extra += os.read(master, 4096)
+                assert monitor.RETURN.encode() not in extra
+                output = proc.communicate(timeout=2)[0]
+                return log.read_text(), output, proc.returncode, False
+            if scenario == 'abort_same_read_before_shell':
+                os.write(master, (warning + response).encode())
+                deadline = time.monotonic() + 2
+                while proc.poll() is None and time.monotonic() < deadline:
+                    time.sleep(.05)
+                assert proc.poll() is not None, 'same-read abort did not exit'
                 extra = b''
                 while select.select([master], [], [], .05)[0]:
                     extra += os.read(master, 4096)
@@ -181,22 +208,23 @@ def lifecycle(root, bundle, monitor, EXPECTED, logger, fake_fastboot, *,
                     up += .4
                     os.write(master, (thermal(up) + '\n').encode())
                     time.sleep(.2)
-            if scenario != 'shell_timeout':
-                os.write(master, (
-                    monitor.PROBE + '\nP9BAT Charging\n' +
-                    'P9MAP /sys/devices/platform/soc@0/1d84000.ufshc/host0/'
-                    'target0:0:0/0:0:0:4/block/sdb/sdb27 494845952 4096 1 '
-                    '31229952 463615960 1 65:11 MAJOR=65 MINOR=11 DEVNAME=sdb27 '
-                    'DEVTYPE=partition PARTN=27 PARTNAME=userdata '
-                    'PARTUUID=11111111-2222-3333-4444-555555555555\nP9END\n'
-                ).encode())
+            if scenario == 'late_shell':
+                end = time.monotonic() + 4.25
+                while time.monotonic() < end and proc.poll() is None:
+                    up += .4
+                    os.write(master, (thermal(up) + '\n').encode())
+                    time.sleep(.15)
+            if scenario == 'abort_same_read_after_shell':
+                os.write(master, (response + warning).encode())
+            elif scenario not in ('shell_timeout', 'late_shell'):
+                os.write(master, response.encode())
             p9_time = time.monotonic()
             if scenario == 'delayed_ext4':
                 os.write(master, (
                     "K[    1.100000] <3> EXT4-fs (sdb27): VFS: Can't find ext4 filesystem\n"
                 ).encode())
             owner_written = False
-            if scenario not in ('no_owner', 'late_owner'):
+            if scenario not in ('no_owner', 'late_owner', 'late_shell'):
                 token = 'SCREEN-OK\n' if scenario != 'bad_owner' else 'WRONG\n'
                 time.sleep(.05)
                 (root / 'owner.ok').write_text(token)
@@ -221,6 +249,10 @@ def lifecycle(root, bundle, monitor, EXPECTED, logger, fake_fastboot, *,
                     chunk = os.read(master, 4096)
                     if chunk == (monitor.RETURN + '\n').encode():
                         got_return = True
+                        if scenario == 'post_return_tamper_qual':
+                            (root / 'rescue-qualification.txt').write_text('invalid\n')
+                        elif scenario == 'post_return_tamper_owner':
+                            (root / 'owner.ok').unlink()
                         if scenario != 'unconfirmed_return':
                             os.write(master, (monitor.RETURN + '\n').encode())
                         time.sleep(.12)
@@ -289,6 +321,32 @@ def child_gone(pid, timeout=2.0):
     return False
 
 
+def synthetic_monitor(monitor, EXPECTED, *, replay=False, shell_offset=0.2, base=1800000000.0):
+    m = monitor.Monitor()
+    m.replay = replay
+
+    def line(ts, body):
+        return f'[{stamp_prefix(ts)}] {body}'
+
+    m.feed(line(base, 'Starting kernel ...'), 0)
+    m.feed(f'# opened /dev/pts/1 usb=1d6b:0104 {stamp_prefix(base)}', 0)
+    for body in (
+            "BERLNA-DIAG: KERNEL-OK 7.3.7-berlna-stage1 on 'Motorola Edge (2021)'",
+            'BERLNA-DIAG: DIAG-SUMMARY errors=0 (phonewave early userspace)',
+            thermal(1.57),
+            'BERLNA-DIAG: USB-CONFIGURED host enumerated the gadget',
+            'BERLNA-DIAG: SHELL-READY ttyGS0 (USB ACM)',
+            '=== BERLNA kernel watch (since boot) ===',
+            'K[    0.502778] ' + monitor.SUPPLIES[0],
+            'K[    0.502779] ' + monitor.SUPPLIES[1],
+            *['K[    0.990000] ' + msg for msg in EXPECTED]):
+        m.feed(line(base, body), 0)
+    m.feed(line(base + 0.1, '>>> ' + monitor.PROBE), 0)
+    if shell_offset is not None:
+        m.feed(line(base + shell_offset, 'P9BAT Charging'), 0)
+    return m, base
+
+
 with tempfile.TemporaryDirectory() as tmp:
     tmp = Path(tmp)
     bundle = tmp / 'monitor'
@@ -332,6 +390,9 @@ with tempfile.TemporaryDirectory() as tmp:
         ('late_owner', {'scenario': 'late_owner'}, True),
         ('removed_owner', {'scenario': 'removed_owner'}, True),
         ('write_fail', {'scenario': 'write_fail'}, True),
+        ('post_return_tamper_qual', {'scenario': 'post_return_tamper_qual'}, True),
+        ('post_return_tamper_owner', {'scenario': 'post_return_tamper_owner'}, True),
+        ('abort_same_read_after_shell', {'scenario': 'abort_same_read_after_shell'}, True),
         ('unconfirmed_return', {'scenario': 'unconfirmed_return'}, True),
     ]:
         log, out, rc, ret = lifecycle(tmp / name, bundle, monitor, EXPECTED, logger, fake, **kwargs)
@@ -340,6 +401,7 @@ with tempfile.TemporaryDirectory() as tmp:
 
     for name, scenario in [('abort_before_hint', 'abort_before_hint'),
                            ('abort_after_hint', 'abort_after_hint'),
+                           ('abort_same_read_before_shell', 'abort_same_read_before_shell'),
                            ('missing_fastboot', 'missing_fastboot')]:
         log, out, rc, ret = lifecycle(tmp / name, bundle, monitor, EXPECTED, logger, fake,
                                       scenario=scenario)
@@ -351,6 +413,10 @@ with tempfile.TemporaryDirectory() as tmp:
         tmp / 'shell_timeout', bundle, monitor, EXPECTED, logger, fake, scenario='shell_timeout')
     assert shell_rc != 0 and not shell_ret, (shell_rc, shell_ret, shell_out)
     assert 'no verified shell console' in shell_out, shell_out
+    late_log, late_out, late_rc, late_ret = lifecycle(
+        tmp / 'late_shell', bundle, monitor, EXPECTED, logger, fake, scenario='late_shell')
+    assert late_rc != 0 and not late_ret, (late_rc, late_ret, late_out)
+    assert 'no verified shell console' in late_out, late_out
 
     # Process-group cleanup: kill a running leader and a surviving child,
     # and kill a child left after its leader exited.
@@ -394,6 +460,91 @@ with tempfile.TemporaryDirectory() as tmp:
                 else:
                     os.environ[k] = v
 
+    # Prefixed contradictory response must fail for every query name.
+    query_names = ('denial-install', 'product', 'partition-size:userdata', 'max-download-size')
+    for target in query_names:
+        saved = {k: os.environ.get(k) for k in (
+            'PHONEWAVE_FASTBOOT', 'FAKE_FASTBOOT_MODE', 'FAKE_QUERY_TARGET')}
+        os.environ.update({'PHONEWAVE_FASTBOOT': str(fake),
+                           'FAKE_FASTBOOT_MODE': 'prefixed_contradictory',
+                           'FAKE_QUERY_TARGET': target})
+        runner = None
+        try:
+            runner = monitor.QueryRunner()
+            for _ in range(100):
+                runner.tick(time.monotonic())
+                if runner.done or runner.errors:
+                    break
+                time.sleep(.01)
+            assert runner.errors and runner.done, (target, runner.errors, runner.values)
+        finally:
+            if runner is not None:
+                runner.stop()
+            for k, v in saved.items():
+                if v is None:
+                    os.environ.pop(k, None)
+                else:
+                    os.environ[k] = v
+
+    # Live monotonic observation deadline, shell-response timeout, return
+    # dispatch and confirmation timing, and qualification file validation.
+    late_live, base = synthetic_monitor(monitor, EXPECTED)
+    late_line = (f'[{stamp_prefix(base + 0.7)}] K[    0.900000] <3> EXT4-fs (sdb27): '
+                 "VFS: Can't find ext4 filesystem")
+    late_live.feed(late_line, 3.05)
+    assert 'late evidence' in late_live.errors, late_live.errors
+    assert late_live.abort_shell_ready is True and late_live.ext4 == 0
+
+    late_probe, _ = synthetic_monitor(monitor, EXPECTED)
+    late_probe.feed(f'[{stamp_prefix(base + 0.2)}] ignored', 3.05)
+    assert 'late evidence' in late_probe.errors, late_probe.errors
+
+    replay_late_shell, base = synthetic_monitor(
+        monitor, EXPECTED, replay=True, shell_offset=None)
+    replay_late_shell.stamp = base + 1.5
+    replay_late_shell.feed(f'[{stamp_prefix(base + 4.3)}] P9BAT Charging', 0)
+    assert 'shell response timeout' in replay_late_shell.errors, replay_late_shell.errors
+    assert replay_late_shell.shell_ready is None
+
+    for offset, reason in ((2.96, 'early return'), (9.0, 'late return')):
+        m, base = synthetic_monitor(monitor, EXPECTED)
+        m.stamp = base + 0.2 + offset - 1.0
+        m.feed(f'[{stamp_prefix(base + 0.2 + offset)}] >>> reboot -f', offset)
+        assert reason in m.errors, (offset, m.errors)
+
+    confirm_late, base = synthetic_monitor(monitor, EXPECTED)
+    confirm_late.sent = True
+    confirm_late.return_line_stamp = base + 0.2 + 3.0
+    confirm_late.stamp = base + 0.2 + 3.0 + 5.01 - 1.0
+    confirm_late.feed(f'[{stamp_prefix(base + 0.2 + 3.0 + 5.01)}] reboot -f', 8.3)
+    assert 'confirmation timing' in confirm_late.errors, confirm_late.errors
+
+    # Qualification temporary-file cleanup ownership and live content validation.
+    qdir = tmp / 'qual-test'
+    qdir.mkdir()
+    qstate, base = synthetic_monitor(monitor, EXPECTED)
+    qstate.queries_complete_at = base + 1.0
+    qstate.owner_mtime = base + 1.0
+    qstate.qual_values = {name: expected for name, expected in monitor.EXPECTED_QUERIES}
+    pre_tmp = qdir / 'rescue-qualification.txt.tmp'
+    pre_tmp.write_text('keep-me\n')
+    try:
+        monitor.write_qualification(qdir, qstate)
+    except OSError:
+        pass
+    else:
+        raise AssertionError('pre-existing qualification temp unexpectedly accepted')
+    assert pre_tmp.read_text() == 'keep-me\n'
+    assert not (qdir / 'rescue-qualification.txt').exists()
+    pre_tmp.unlink()
+    (qdir / 'owner.ok').write_text('SCREEN-OK\n')
+    os.utime(qdir / 'owner.ok', (base + 1.0, base + 1.0))
+    monitor.write_qualification(qdir, qstate)
+    assert monitor.validate_evidence(qdir, qstate)
+    (qdir / 'rescue-qualification.txt').write_text('invalid\n')
+    assert not monitor.validate_evidence(qdir, qstate)
+    assert qstate.errors
+
     # Replay mutations against the good capture and qualification evidence.
     root = tmp / 'good'
     replay(bundle, root, good_log, True)
@@ -429,8 +580,22 @@ with tempfile.TemporaryDirectory() as tmp:
     assert return_lines
     replay(bundle, root, good_log.replace(return_lines[-1], ''))
     send_line = next(line for line in lines if line.rstrip().endswith('] >>> reboot -f'))
-    early = send_line.replace(send_line.split('] ', 1)[0], f'[{stamp_prefix(shell_ts + 0.11)}')
-    replay(bundle, root, good_log.replace(send_line, early))
+    for delta in (0.11, 2.96, 9.0):
+        early = send_line.replace(send_line.split('] ', 1)[0], f'[{stamp_prefix(shell_ts + delta)}')
+        replay(bundle, root, good_log.replace(send_line, early))
+    # Disconnect 6 s after return with fresh thermal records is still a
+    # confirmation-timeout failure.
+    send_ts = line_stamp(send_line)
+    last_therm = max(i for i, line in enumerate(lines[:-1]) if 'BERLNA-DIAG: THERM ' in line)
+    last_up = float(re.search(r'up=([0-9.]+)', lines[last_therm]).group(1))
+    fresh = [
+        f'[{stamp_prefix(send_ts + 2.0)}] ' + thermal(last_up + 1.0) + '\n',
+        f'[{stamp_prefix(send_ts + 4.5)}] ' + thermal(last_up + 2.0) + '\n',
+    ]
+    assert lines[-1].startswith('# device disappeared')
+    delayed_disconnect = (''.join(lines[:-1]) + ''.join(fresh) +
+                          f"# device disappeared {stamp_prefix(send_ts + 6.0)}\n")
+    replay(bundle, root, delayed_disconnect)
     for mutation in ('missing_qual', 'bad_query', 'bad_session', 'missing_owner', 'stale_owner'):
         moved = tmp / f'q-{mutation}'
         moved.mkdir()

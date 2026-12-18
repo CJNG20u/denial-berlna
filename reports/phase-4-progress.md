@@ -2077,3 +2077,24 @@ bound to the mapped disk, and the plan uses pre-transfer logger arming,
 post-disconnect monitor activation and atomic owner evidence. Updated package
 `SHA256SUMS` `ba458a3e…`, monitor `SHA256SUMS` `54cd8310…`, `monitor.py`
 `c02a1a71…`; final delta re-review pending before owner approval.
+
+Delta review at `03eda10` (recorded in
+[`phonewave-berlna-boot25-delta-review-03eda10.md`](phonewave-berlna-boot25-delta-review-03eda10.md))
+returned NO-GO for remaining critical/high findings: same-read abort could
+select the wrong emergency response; a prefixed contradictory `fastboot`
+response could bypass validation; live monotonic shell-response/observation
+deadlines could be bypassed; replay accepted premature/late return and
+confirmation delay; and live success did not reload/validate qualification
+contents while temporary-file cleanup could delete a pre-existing file. The
+host monitor and tests were corrected without changing the boot image: the
+first abort latches contemporaneous shell-verification state, query output
+uses an exact accepted grammar across all four names, shell and observation
+deadlines are enforced before accepting evidence and apply to query start/
+completion, return dispatch and five-second confirmation timing are validated
+live and in replay, qualification contents are reloaded and validated after
+write and at disconnect, and temporary cleanup is invocation-owned. The plan
+documents the allowed owner publication interval, exact orchestration and
+timing contract. Current package `SHA256SUMS` `64147e4f…`, monitor
+`SHA256SUMS` `e50193b1…`, `monitor.py` `87bcfd88…`; boot image remains
+`ac1ec914…` unchanged. Final independent delta re-review is required before
+any owner approval request; no physical operation has occurred.

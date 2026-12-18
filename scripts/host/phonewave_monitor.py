@@ -38,7 +38,9 @@ QUERY_TIMEOUT = 0.75
 QUERY_RETRY = 0.10
 SHELL_RESPONSE_TIMEOUT = 4.0
 OBSERVATION_SECONDS = 3.0
-TIME_TOLERANCE = 0.05
+TIME_TOLERANCE = 0.001
+RETURN_DISPATCH_LIMIT = 0.5
+RETURN_CONFIRM_LIMIT = 5.0
 EXT4_PROBE = (r'\[[^]]+\] (?:~ # )?K\[ *[0-9]+\.[0-9]{6}\] '
               r"<3> EXT4-fs \((sd[a-f])27\): VFS: Can't find ext4 filesystem")
 EXT4_MSG = r"<3> EXT4-fs \((sd[a-f])27\): VFS: Can't find ext4 filesystem"
@@ -60,30 +62,30 @@ def check_owner(root, state, expected_mtime=None):
     try:
         info = path.lstat()
     except FileNotFoundError:
-        state.errors.add('owner confirmation missing')
+        state.fail('owner confirmation missing')
         return False
     except OSError:
-        state.errors.add('invalid owner confirmation')
+        state.fail('invalid owner confirmation')
         return False
     if not stat.S_ISREG(info.st_mode) or info.st_size > 64:
-        state.errors.add('invalid owner confirmation')
+        state.fail('invalid owner confirmation')
         return False
     try:
         text = path.read_text(errors='replace').strip()
     except OSError:
-        state.errors.add('invalid owner confirmation')
+        state.fail('invalid owner confirmation')
         return False
     if text != OWNER_TOKEN:
-        state.errors.add('invalid owner confirmation')
+        state.fail('invalid owner confirmation')
         return False
     if expected_mtime is not None and abs(info.st_mtime - expected_mtime) > 0.01:
-        state.errors.add('owner evidence changed')
+        state.fail('owner evidence changed')
         return False
     if state.start is None or info.st_mtime < state.start:
-        state.errors.add('owner confirmation before handoff')
+        state.fail('owner confirmation before handoff')
         return False
     if state.observation_deadline is not None and info.st_mtime > state.observation_deadline + 0.001:
-        state.errors.add('owner confirmation after deadline')
+        state.fail('owner confirmation after deadline')
         return False
     return True
 
@@ -153,6 +155,31 @@ def load_qualification(root):
     return result
 
 
+def qualification_matches(state, qual):
+    return (
+        qual is not None and qual['session'] == state.handoff_iso and
+        state.shell_ready_stamp is not None and
+        state.observation_deadline is not None and
+        state.queries_complete_at is not None and state.owner_mtime is not None and
+        abs(qual['shell-ready'] - state.shell_ready_stamp) <= 0.01 and
+        abs(qual['observation-deadline'] - state.observation_deadline) <= 0.01 and
+        abs(qual['queries-complete'] - state.queries_complete_at) <= 0.01 and
+        abs(qual['owner-mtime'] - state.owner_mtime) <= 0.01)
+
+
+def validate_evidence(root, state):
+    owner = check_owner(root, state, expected_mtime=state.owner_mtime)
+    qual = load_qualification(root)
+    if qual is None:
+        state.fail('qualification evidence invalid')
+        return False
+    if (not qualification_matches(state, qual) or
+            any(qual[name] != state.qual_values.get(name) for name, _ in EXPECTED_QUERIES)):
+        state.fail('qualification evidence changed')
+        return False
+    return owner
+
+
 def write_qualification(root, state):
     path = root / 'rescue-qualification.txt'
     tmp = root / 'rescue-qualification.txt.tmp'
@@ -170,8 +197,10 @@ def write_qualification(root, state):
         lines.append(f"{name}={state.qual_values[name]}")
     lines.append('owner-screen=confirmed')
     body = ('\n'.join(lines) + '\n').encode()
+    created = False
     try:
         fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+        created = True
         try:
             view = memoryview(body)
             while view:
@@ -184,10 +213,11 @@ def write_qualification(root, state):
             os.close(fd)
         os.rename(tmp, path)
     except OSError:
-        try:
-            os.unlink(tmp)
-        except OSError:
-            pass
+        if created:
+            try:
+                os.unlink(tmp)
+            except OSError:
+                pass
         raise
 
 
@@ -263,23 +293,47 @@ class QueryRunner:
                 return
             name, expected = EXPECTED_QUERIES[self.index]
             lines = [line.strip() for line in (out or '').replace('\r', '').splitlines()]
-            keyed = [line for line in lines if line.startswith(name + ':')]
-            good = f'{name}: {expected}'
-            if (rc == 0 and len(keyed) == 1 and keyed[0] == good and
-                    not any('FAIL' in line for line in lines)):
-                if self.index > 0 and not self.identity:
-                    self.errors.add('rescue identity missing')
-                    self.done = True
+            known = [n for n, _ in EXPECTED_QUERIES]
+            responses = []
+            other = []
+            for text in lines:
+                if not text or text.startswith('Finished. Total time:'):
+                    continue
+                rest = text
+                if rest.startswith('(bootloader) '):
+                    rest = rest[len('(bootloader) '):]
+                matched = None
+                for candidate in known:
+                    prefix = candidate + ':'
+                    if rest.startswith(prefix):
+                        matched = (candidate, rest[len(prefix):].strip())
+                        break
+                if matched is None:
+                    other.append(text)
+                else:
+                    responses.append(matched)
+            if rc == 0:
+                if (not other and len(responses) == 1 and
+                        responses[0] == (name, expected)):
+                    if self.index > 0 and not self.identity:
+                        self.errors.add('rescue identity missing')
+                        self.done = True
+                        return
+                    self.values[name] = expected
+                    if self.index == 0:
+                        self.identity = True
+                    self.index += 1
+                    if self.index == len(EXPECTED_QUERIES):
+                        self.done = True
+                    self.next = now
                     return
-                self.values[name] = expected
-                if self.index == 0:
-                    self.identity = True
-                self.index += 1
-                if self.index == len(EXPECTED_QUERIES):
-                    self.done = True
-                self.next = now
+                if not responses and not other:
+                    self.next = now + QUERY_RETRY
+                    return
+                self.errors.add('invalid rescue query')
+                self.done = True
                 return
-            if keyed:
+            if responses:
                 self.errors.add('invalid rescue query')
                 self.done = True
                 return
@@ -324,6 +378,16 @@ class Monitor:
         self.qual_session = None
         self.qual_values = {}
         self.replay_qual = None
+        self.replay = False
+        self.abort_shell_ready = None
+        self.return_line_stamp = self.confirm_stamp = self.probe_stamp = None
+        self.probe_at = None
+
+    def fail(self, reason):
+        self.errors.add(reason)
+        if self.abort_shell_ready is None:
+            self.abort_shell_ready = self.shell_ready is not None
+        return True
 
     def thermal(self, line, now, stamp):
         fields = line.split('BERLNA-DIAG: THERM ', 1)[1].split()
@@ -334,22 +398,22 @@ class Monitor:
                 not 10000 <= int(z['qcom-battmgr-bat']) < 40000 or
                 any(not 10240 <= int(z[x+'-thermal']) <= 40960
                     for x in ('xo', 'sdm-skin', 'quiet', 'chg-skin'))):
-            self.errors.add('unsafe thermal')
+            return self.fail('unsafe thermal')
         if ((self.temp is None and up > 3) or
                 (self.temp is not None and (now-self.temp > 3 or
                  not 0 < up-self.up <= 3 or not 0 <= stamp-self.stamp <= 3))):
-            self.errors.add('thermal gap')
+            return self.fail('thermal gap')
         self.temp, self.up, self.stamp = now, up, stamp
         g = [int(z[f'gpuss{i}-thermal']) for i in (0, 1)]
         self.gpu.append(g)
         if min(g) <= 0 or max(g) >= 55000 or (len(self.gpu) >= 4 and any(
                 all(a < b for a, b in zip(v, v[1:])) for v in zip(*self.gpu[-4:]))):
-            self.errors.add('GPU abort')
+            return self.fail('GPU abort')
 
     def feed(self, line, now):
         if line.endswith('] Starting kernel ...'):
             if self.handoff is not None:
-                self.errors.add('duplicate handoff')
+                return self.fail('duplicate handoff')
             self.handoff = now
             self.handoff_iso = line[1:line.index(']')]
             self.start = datetime.fromisoformat(self.handoff_iso).timestamp()
@@ -360,39 +424,43 @@ class Monitor:
             return
         if not self.console:
             return
-        if line.startswith(('# opened ', '# device disappeared', '# read error')):
-            raise SystemExit('console lost, verify return')
+        if line.startswith('# opened '):
+            raise SystemExit('unverified console')
+        if line.startswith('# read error'):
+            return self.fail('console lost')
+        if (not self.replay and self.probe_at is not None and self.shell_ready is None and
+                now - self.probe_at > SHELL_RESPONSE_TIMEOUT):
+            return self.fail('shell response timeout')
         try:
             prefix, body = line.split('] ', 1)
             body = body.removeprefix('~ # ')
             stamp = datetime.fromisoformat(prefix[1:]).timestamp()
         except (ValueError, IndexError):
-            self.errors.add('invalid evidence')
-            return
+            return self.fail('invalid evidence')
         if self.last is not None and stamp < self.last:
-            self.errors.add('clock regression')
+            return self.fail('clock regression')
         self.last = stamp
         if self.start is None or stamp < self.start or stamp-self.start > (60 if self.sent else 55):
-            self.errors.add('deadline')
+            return self.fail('deadline')
         if self.stamp is not None and stamp-self.stamp > 3:
-            self.errors.add('thermal gap')
+            return self.fail('thermal gap')
         if (self.shell_ready_stamp is not None and not self.returning and not self.sent and
-                stamp > self.observation_deadline + 0.001 and body != '>>> ' + RETURN):
+                ((stamp > self.observation_deadline + TIME_TOLERANCE) or
+                 (not self.replay and now > self.shell_ready + OBSERVATION_SECONDS))) and (
+                body != '>>> ' + RETURN):
             if not (body.startswith('BERLNA-DIAG: THERM ') or
                     body.startswith('BERLNA-DIAG: WATCH')):
-                self.errors.add('late evidence')
-                return
+                return self.fail('late evidence')
         ext4 = re.fullmatch(EXT4_PROBE, line)
         if ext4:
             disk = ext4.group(1)
             if (self.ext4 or self.sent or self.returning or
                     (self.userdata_disk is not None and disk != self.userdata_disk)):
-                self.errors.add('storage abort')
-            else:
-                self.ext4 += 1
-                self.ext4_disk = disk
+                return self.fail('storage abort')
+            self.ext4 += 1
+            self.ext4_disk = disk
         elif FAULT_PHONE.search(line):
-            self.errors.add('abort signal')
+            return self.fail('abort signal')
         if 'K[' in line:
             record = re.fullmatch(r'\[[^]]+\] (?:~ # )?K\[ *[0-9]+\.[0-9]{6}\] (<[0-7]> .+)', line)
             before = self.events.count
@@ -411,7 +479,7 @@ class Monitor:
                             raise ValueError
                         self.supplies += 1
             except ValueError:
-                self.errors.add('storage abort')
+                return self.fail('storage abort')
         try:
             if body.startswith("BERLNA-DIAG: KERNEL-OK 7.3.7-berlna-stage1 on 'Motorola Edge (2021)'"):
                 self.kernel = True
@@ -427,16 +495,26 @@ class Monitor:
                 self.ready = now
             if 'BERLNA-DIAG: THERM ' in body:
                 self.thermal(body, now, stamp)
+                if self.errors:
+                    return
             if body.startswith('>>> '):
                 if body == '>>> ' + PROBE and not self.probe and self.ready is not None:
                     self.probe = True
+                    self.probe_stamp = stamp
                 elif body == '>>> ' + RETURN and not self.sent:
                     self.sent = True
-                    if (self.shell_ready_stamp is None or
-                            stamp < self.shell_ready_stamp + OBSERVATION_SECONDS - TIME_TOLERANCE):
-                        self.errors.add('early return')
+                    self.return_line_stamp = stamp
+                    if self.shell_ready_stamp is None:
+                        return self.fail('early return')
+                    earliest = self.shell_ready_stamp + OBSERVATION_SECONDS - TIME_TOLERANCE
+                    latest = self.shell_ready_stamp + OBSERVATION_SECONDS + RETURN_DISPATCH_LIMIT
+                    if stamp < earliest:
+                        return self.fail('early return')
+                    if stamp > latest:
+                        return self.fail('late return')
                     if not self.complete():
-                        self.errors.add('early return')
+                        return self.fail('early return')
+                    return
                 else:
                     raise ValueError
             if body.startswith(('P9BAT', 'P9END', 'P9MAP')) and not (
@@ -445,6 +523,9 @@ class Monitor:
             if body.startswith('P9BAT '):
                 if not self.probe or self.battery or body[6:] not in ('Full', 'Charging', 'Not charging'):
                     raise ValueError
+                if (self.shell_ready is None and self.probe_stamp is not None and
+                        stamp > self.probe_stamp + SHELL_RESPONSE_TIMEOUT + TIME_TOLERANCE):
+                    return self.fail('shell response timeout')
                 self.battery = True
                 if self.shell_ready is None:
                     self.shell_ready = now
@@ -453,7 +534,7 @@ class Monitor:
                     self.observation_deadline = stamp + OBSERVATION_SECONDS
                     if (self.owner_mtime is not None and
                             self.owner_mtime > self.observation_deadline + 0.001):
-                        self.errors.add('owner confirmation after deadline')
+                        return self.fail('owner confirmation after deadline')
             if body.startswith('P9MAP '):
                 if not self.battery or self.lun is not None or self.end:
                     raise ValueError
@@ -478,9 +559,15 @@ class Monitor:
                 self.events.finish()
                 self.inventory = True
             if self.sent and body in (RETURN, 'Rebooting.'):
-                self.confirm = True
+                if not self.confirm:
+                    self.confirm = True
+                    self.confirm_stamp = stamp
+                    if (self.return_line_stamp is None or
+                            stamp < self.return_line_stamp or
+                            stamp > self.return_line_stamp + RETURN_CONFIRM_LIMIT + TIME_TOLERANCE):
+                        return self.fail('confirmation timing')
         except (KeyError, ValueError, OverflowError):
-            self.errors.add('invalid evidence')
+            return self.fail('invalid evidence')
 
     def complete(self):
         if self.errors:
@@ -502,18 +589,8 @@ class Monitor:
                 self.owner_mtime > self.observation_deadline + 0.001 or
                 self.queries_complete_at > self.observation_deadline + 0.001):
             return False
-        if self.replay_qual is not None:
-            q = self.replay_qual
-            if q['session'] != self.handoff_iso:
-                return False
-            if abs(q['shell-ready'] - self.shell_ready_stamp) > 0.01:
-                return False
-            if abs(q['observation-deadline'] - self.observation_deadline) > 0.01:
-                return False
-            if abs(q['queries-complete'] - self.queries_complete_at) > 0.01:
-                return False
-            if abs(q['owner-mtime'] - self.owner_mtime) > 0.01:
-                return False
+        if self.replay_qual is not None and not qualification_matches(self, self.replay_qual):
+            return False
         return True
 
 
@@ -529,19 +606,46 @@ def send(path, command):
 
 def run(root, baseline, replay=False):
     state = Monitor()
+    state.replay = replay
     limit = baseline + 20
-    probed = returning = False
+    returning = False
+    until = math.inf
+    probed = False
     probe_at = None
     previous = ''
     queries = QueryRunner()
+
+    def stop_queries():
+        queries.stop()
+        for error in sorted(queries.errors):
+            state.fail(error)
+
+    def request_return(now):
+        nonlocal returning, until
+        stop_queries()
+        if state.abort_shell_ready is None:
+            state.abort_shell_ready = state.shell_ready is not None
+        if not state.abort_shell_ready:
+            print('OWNER POWER REQUIRED: abort before verified shell', flush=True)
+            sys.exit('abort before verified shell, owner power key required')
+        if state.errors:
+            print('RETURN', sorted(state.errors), flush=True)
+        else:
+            print('RETURN rescue result', flush=True)
+        send(root/'acm.cmd', RETURN)
+        returning = True
+        state.returning = True
+        until = min(now + RETURN_CONFIRM_LIMIT, limit + RETURN_CONFIRM_LIMIT)
+
     if not replay:
         if not math.isfinite(baseline) or baseline > time.monotonic():
             sys.exit('invalid disconnect baseline')
         if not (root/'acm.cmd').is_fifo() or not (root/'acm.log').is_file():
             sys.exit('capture unavailable')
-        qpath = root / 'rescue-qualification.txt'
-        if qpath.exists() or qpath.is_symlink():
-            sys.exit('capture not fresh')
+        for qname in ('rescue-qualification.txt', 'rescue-qualification.txt.tmp'):
+            qpath = root / qname
+            if qpath.exists() or qpath.is_symlink():
+                sys.exit('capture not fresh')
     else:
         qual = load_qualification(root)
         if qual is not None:
@@ -560,28 +664,37 @@ def run(root, baseline, replay=False):
             if not log.startswith('# phase9 single Linux session\n'):
                 if not replay:
                     sys.exit('missing phase9 logger')
-                state.errors.add('missing phase9 logger')
+                state.fail('missing phase9 logger')
             if not log.startswith(previous):
                 sys.exit('capture changed')
             now = time.monotonic()
+            if (not replay and state.ready is not None and state.shell_ready is None and
+                    state.probe_at is not None and
+                    now - state.probe_at > SHELL_RESPONSE_TIMEOUT):
+                stop_queries()
+                print('OWNER POWER REQUIRED: no verified shell console', flush=True)
+                sys.exit('no verified shell console, owner power key required')
             for line in log[len(previous):].splitlines():
                 if line.startswith('# device disappeared') and state.console:
-                    queries.stop()
+                    stop_queries()
                     if not state.confirm or not (returning or replay):
-                        state.errors.add('unconfirmed return')
+                        state.fail('unconfirmed return')
                     if raw != log or not log.endswith(line+'\n') or log.count(line+'\n') != 1:
-                        state.errors.add('trailing capture')
+                        state.fail('trailing capture')
                     disconnected = datetime.fromisoformat(line.split()[-1]).timestamp()
-                    if (disconnected-state.start > 60 or state.last is None or
-                            disconnected < state.last or (returning and now >= until)):
-                        state.errors.add('deadline')
+                    if (state.start is None or disconnected-state.start > 60 or
+                            state.last is None or disconnected < state.last or
+                            (returning and now >= until)):
+                        state.fail('deadline')
+                    if state.return_line_stamp is None:
+                        state.fail('return timing missing')
+                    elif (disconnected < state.return_line_stamp or
+                            disconnected > state.return_line_stamp + RETURN_CONFIRM_LIMIT + TIME_TOLERANCE):
+                        state.fail('deadline')
                     if state.stamp is None or not 0 <= disconnected-state.stamp <= 3:
-                        state.errors.add('thermal gap')
-                    if not replay and returning and not state.errors:
-                        if not check_owner(root, state, expected_mtime=state.owner_mtime):
-                            pass
-                        if lstat_regular(root / 'rescue-qualification.txt') is None:
-                            state.errors.add('qualification missing')
+                        state.fail('thermal gap')
+                    if not state.errors and (returning or replay):
+                        validate_evidence(root, state)
                     if state.errors or not state.complete():
                         sys.exit(', '.join(sorted(state.errors)) or 'incomplete qualification')
                     print('console return, replay required' if not replay else 'capture verified')
@@ -589,6 +702,8 @@ def run(root, baseline, replay=False):
                 if not replay and state.handoff is None and now >= limit:
                     sys.exit('handoff timeout')
                 state.feed(line, now)
+                if state.errors:
+                    break
             previous = log
             if replay:
                 sys.exit(', '.join(sorted(state.errors)) or 'incomplete return')
@@ -596,37 +711,28 @@ def run(root, baseline, replay=False):
                 elapsed = max(0, time.time()-state.start)
                 limit = min(state.handoff+55, now+55-elapsed)
                 if state.stamp is not None and time.time()-state.stamp > 3:
-                    state.errors.add('thermal gap')
+                    state.fail('thermal gap')
             if state.temp is not None and now-state.temp > 3:
-                state.errors.add('thermal gap')
+                state.fail('thermal gap')
             if returning:
                 if now >= until:
                     sys.exit('return unconfirmed, owner power key required')
                 time.sleep(.04)
                 continue
             if state.errors:
-                queries.stop()
-                if state.shell_ready is not None:
-                    print('RETURN', sorted(state.errors), flush=True)
-                    send(root/'acm.cmd', RETURN)
-                    returning = True
-                    state.returning = True
-                    until = min(now+5, limit+5)
-                else:
-                    print('OWNER POWER REQUIRED: abort before verified shell', flush=True)
-                    sys.exit('abort before verified shell, owner power key required')
+                request_return(now)
                 time.sleep(.04)
                 continue
             within = state.shell_ready is None or now <= state.shell_ready + OBSERVATION_SECONDS
             if state.console and state.handoff is not None and not state.queries_ok and within:
                 queries.tick(now)
-                if queries.errors:
-                    state.errors.update(queries.errors)
+                for error in sorted(queries.errors):
+                    state.fail(error)
                 if queries.done and not queries.errors:
                     state.queries_complete_at = time.time()
                     if (state.observation_deadline is not None and
                             state.queries_complete_at > state.observation_deadline + 0.001):
-                        state.errors.add('late query')
+                        state.fail('late query')
                     else:
                         state.queries_ok = True
                         state.qual_values = dict(queries.values)
@@ -639,20 +745,11 @@ def run(root, baseline, replay=False):
                         state.owner_mtime = owner_path.lstat().st_mtime
                         if (state.observation_deadline is not None and
                                 state.owner_mtime > state.observation_deadline + 0.001):
-                            state.errors.add('owner confirmation after deadline')
+                            state.fail('owner confirmation after deadline')
             if state.queries_ok and state.owner_ok and state.handoff_iso is not None:
                 state.qual_session = state.handoff_iso
             if state.errors:
-                queries.stop()
-                if state.shell_ready is not None:
-                    print('RETURN', sorted(state.errors), flush=True)
-                    send(root/'acm.cmd', RETURN)
-                    returning = True
-                    state.returning = True
-                    until = min(now+5, limit+5)
-                else:
-                    print('OWNER POWER REQUIRED: abort before verified shell', flush=True)
-                    sys.exit('abort before verified shell, owner power key required')
+                request_return(now)
                 time.sleep(.04)
                 continue
             if state.ready is not None and state.shell_ready is None:
@@ -660,49 +757,39 @@ def run(root, baseline, replay=False):
                     send(root/'acm.cmd', PROBE)
                     probed = True
                     probe_at = now
+                    state.probe_at = now
                 if probed and now - probe_at > SHELL_RESPONSE_TIMEOUT:
-                    queries.stop()
+                    stop_queries()
                     print('OWNER POWER REQUIRED: no verified shell console', flush=True)
                     sys.exit('no verified shell console, owner power key required')
             if state.shell_ready is not None:
                 if now - state.shell_ready > OBSERVATION_SECONDS and not state.complete():
-                    state.errors.add('missing evidence')
+                    state.fail('missing evidence')
                 if state.errors:
-                    queries.stop()
-                    print('RETURN', sorted(state.errors), flush=True)
-                    send(root/'acm.cmd', RETURN)
-                    returning = True
-                    state.returning = True
-                    until = min(now+5, limit+5)
+                    request_return(now)
                     time.sleep(.04)
                     continue
                 if state.complete() and now - state.shell_ready >= OBSERVATION_SECONDS:
-                    if not check_owner(root, state, expected_mtime=state.owner_mtime):
-                        pass
+                    if check_owner(root, state, expected_mtime=state.owner_mtime) and not state.errors:
+                        try:
+                            if not state.qual_written:
+                                write_qualification(root, state)
+                                state.qual_written = True
+                        except OSError:
+                            state.fail('qualification write failed')
+                        if not state.errors:
+                            validate_evidence(root, state)
+                    stop_queries()
+                    if not state.errors:
+                        if not check_owner(root, state, expected_mtime=state.owner_mtime):
+                            pass
+                        if not state.errors:
+                            validate_evidence(root, state)
                     if state.errors:
-                        queries.stop()
-                        print('RETURN', sorted(state.errors), flush=True)
-                        send(root/'acm.cmd', RETURN)
-                        returning = True
-                        state.returning = True
-                        until = min(now+5, limit+5)
+                        request_return(now)
                         time.sleep(.04)
                         continue
-                    try:
-                        write_qualification(root, state)
-                    except OSError:
-                        state.errors.add('qualification write failed')
-                    queries.stop()
-                    if queries.errors:
-                        state.errors.update(queries.errors)
-                    if state.errors:
-                        print('RETURN', sorted(state.errors), flush=True)
-                    else:
-                        print('RETURN rescue result', flush=True)
-                    send(root/'acm.cmd', RETURN)
-                    returning = True
-                    state.returning = True
-                    until = min(now+5, limit+5)
+                    request_return(now)
                     time.sleep(.04)
                     continue
             if not returning and now >= limit:
