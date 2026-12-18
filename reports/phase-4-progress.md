@@ -2164,3 +2164,44 @@ checks both handoff clocks at every serial write. Blocked and partial write
 tests and the full `python3 -I -B tests/test-phonewave-monitor.py` suite
 passed. Both manifests verified with `sha256sum -c` (package `be4521d7…`,
 monitor `623659ef…`). No CI or physical operation by this session.
+
+**Verified, boot #25 review gate.** Independent GPT-6 Codex CLI read-only
+review of `35ded9a93cd73aa0c137aa643e6233a34e253f69` against `41e34d4`
+returned **READY TO REQUEST OWNER APPROVAL**. The reviewer matched all
+10 plan pins, 20 package entries and three monitor entries, reproduced
+the bundle byte-for-byte and passed 10 in-memory operation-mode tests
+including blocked and partial writes at cutoff. Prior unchanged reviews
+were reused. Owner approval requested for the exact image in the
+[operation record](phonewave-berlna-readiness-review.md). No authorization
+or device access is implied.
+
+**Verified, physical boot #25 on 2026-12-18 — qualification failed,
+Android return verified.** The owner approved one conditional RAM-only
+operation on XT2141-2 RETUS berlna at `35ded9a`, image SHA-256
+`ac1ec9148eee055df44f40961d4783551ec0159065082be1bb430b37e48ad577`.
+Approval is spent. Private evidence in `milestone-boot25` passed
+`sha256sum -c SHA256SUMS`. At 15:02:58 UTC read-only ADB checks matched
+identity, Android build, boot completion, unlocked/orange, HAB, slot A
+and vbmeta. Battery healthy 94% at 21 °C, charger 30.377 °C, XO 27.805 °C.
+Host exclusivity, private logger, manifests and single matching fastboot
+target passed. At 15:05:16 UTC one transfer began. Fastboot reported
+OKAY for sending and booting. The host observed disconnect at 15:05:28.
+The monitor armed and expired at the 20 s handoff limit. ACM log contained
+only its two headers. The owner reported a stuck black screen with a
+stripe at the bottom. No shell, rescue queries or automated return.
+Owner Power recovery was requested. Initial ADB polling hit an empty-list
+parsing error, corrected host-side. At 15:08:20 UTC read-only Android
+postchecks passed on the same device, boot complete, build
+`T1RM33.1-110-17-8-2`, slot A, matching vbmeta digest and size, healthy
+battery 95% at 25 °C. No retry or persistent write command was issued.
+
+**Inaccessible:** execution stage at failure, cause of the stripe and
+Phonewave rescue readiness. No further device operation is authorized.
+
+**Verified, host-only [boot #26 candidate](phonewave-boot26.md).** At
+baseline `35ded9a`, #19 and #24 logs matched. #25's larger FIT models a
+143,360-byte ramoops overlap under that layout. The cause remains unknown.
+`scripts/host/phonewave-boot26.sh` restored the exact #24 wrapper geometry,
+omitted the EROFS tail and retained the #25 CPIO, DTB and monitor.
+Reproducible image `f28741ac…`, guarded contract, manifest checks and
+diskless QEMU rescue passed. No new device access or CI run.

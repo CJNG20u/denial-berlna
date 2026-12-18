@@ -1,12 +1,8 @@
 # Phonewave RAM-only boot · focused readiness review and approval request
 
-**Status: revised after the independent Codex CLI reviews of 15fcba6,
-d06dcfc, 03eda10, 5042e9f, 6130871, faefbff, fbd8f9f and 41e34d4; await fresh delta re-review before requesting
-fresh written owner approval of one exact RAM-only boot. Not approved; no
-device access, boot, flash, mount or write has been performed or is authorized
-by this file.** This is the lead operation plan, not the
-independent reviewer approval required by `AGENTS.md` and not an owner
-signature.
+**Historical operation record.** Boot #25 was approved and attempted once
+at `35ded9a`. Handoff timed out. Android return was verified. Approval is
+spent. See the [progress checkpoint](phase-4-progress.md) for evidence.
 
 The previous candidate package is preserved as
 `../denial-berlna-out/phonewave-berlna/UNSAFE-adapted-boot-3203059/`.
@@ -382,9 +378,7 @@ retry or unrelated command.
    confirmation of the rescue screen observation. Full restoration and recovery
    after ABL loss remain **NO-GO**.
 
-## 6. Remaining limits
+## 6. Disposition
 
-Remaining items are the physical checks above, required independent review of
-the changed host monitor and operation plan, fresh owner approval, and the
-separate writable-userdata/persistent-operation gates; no physical boot,
-flash, erase, format, mount or storage write occurred.
+Phonewave recovery remains unverified. No retry or persistent operation
+is authorized.
