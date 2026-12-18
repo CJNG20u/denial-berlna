@@ -3,8 +3,9 @@
 # signing, flash or boot authorization. Reuses the reviewed r6 kernel Image,
 # payload DTB and U-Boot chainloader; packs the official Phonewave early
 # userspace extracted from the published init_boot.img with the private
-# firmware our unchanged built-in drivers need, and the official image/boot-tail
-# erofs filesystem after the v3 wrapper's ramdisk.
+# firmware our unchanged built-in drivers need and the reviewed boot-watch /
+# poweroff monitoring hook, and the official image/boot-tail erofs filesystem
+# after the v3 wrapper's ramdisk.
 #
 # Usage: phonewave-berlna-boot.sh [OUTPUT_DIR]
 # Requires a clean official Phonewave checkout at 3567e4b (PHONEWAVE_CHECKOUT),
@@ -196,20 +197,66 @@ EOF
 )
 mkdir -p "$work/ramroot/lib"
 cp -a "$work/fwsrc/lib/firmware" "$work/ramroot/lib/"
+# Minimal monitoring hook: reuse the reviewed boot-watch and poweroff helper;
+# start the bridge from the otherwise unchanged published init. The bridge
+# and boot-watch only read procfs/sysfs and write RAM, /dev/kmsg and ttyGS0.
+echo 'cc583d808fd352a8826372ef8298fb564d83920e90348e6ac0dd6fea4b2e74c0  '"$REPO_ROOT/tools/phonewave/phonewave-watch" |
+	sha256sum -c --quiet -
+echo 'fa7cd68d3d9f233546d583722ea83ed1f23a42d8cd186747ff17ac3c617064c1  '"$REPO_ROOT/tools/boot-watch/boot-watch" |
+	sha256sum -c --quiet -
+echo '33cbfe3aae46cad5f946fa91720e44397694593548cdfd29b81f6be45fb3d24e  '"$REPO_ROOT/tools/boot-watch/poweroff" |
+	sha256sum -c --quiet -
+cp "$work/ramroot/init" "$work/official-init"
+install -d -m 0755 "$work/ramroot/usr/lib/berlna" "$work/ramroot/sbin"
+install -m 0755 "$REPO_ROOT/tools/phonewave/phonewave-watch" \
+	"$work/ramroot/usr/lib/berlna/phonewave-watch"
+install -m 0644 "$REPO_ROOT/tools/boot-watch/boot-watch" \
+	"$work/ramroot/usr/lib/berlna/boot-watch"
+install -m 0755 "$REPO_ROOT/tools/boot-watch/poweroff" "$work/ramroot/sbin/poweroff"
+python3 -I -B - "$work/ramroot/init" <<'PATCH'
+import sys
+from pathlib import Path
+path = Path(sys.argv[1])
+body = path.read_text()
+old = "exec </dev/null >>/dev/kmsg 2>&1\n"
+new = old + "/usr/lib/berlna/phonewave-watch >/dev/null 2>&1 &\n"
+if body.count(old) != 1:
+    raise SystemExit("unexpected published init layout")
+path.write_text(body.replace(old, new))
+PATCH
 find "$work/ramroot" -exec touch -h -d "@$SOURCE_DATE_EPOCH" {} +
 (cd "$work/ramroot" && find . | LC_ALL=C sort |
 	cpio -o -H newc -R 0:0 --reproducible --quiet) >"$work/ramdisk.cpio"
 mkdir -p "$work/verify_ramdisk"
 (cd "$work/verify_ramdisk" && cpio -id --quiet <"$work/ramdisk.cpio")
 (cd "$work/verify_ramdisk" && sha256sum -c --quiet <<'EOF'
-d7770b7d566519c2b40de2ea3fd33c41e8b05ae85d0e077927eb96f5f57acbbe  init
 b2cc0531f9ac891b3d53d2f574764ae04a3143cd7b7f58a1e918d369938ae516  bin/busybox
 059e4eb0f34dfb27f198e6baca49b7511433fb5900e09dbd8a083ccedeb0c1b9  bin/dropbearmulti
 cda2f1ca236fba5a777ea4aed8f4166b16de894342582ce9f7765fe40a5e460d  bin/fastboot
 ab6b23166e58a08175028c535ff0da5e2463143e0f1153ae39c883da50948855  bin/key-held
 61a768c294ea5062147ce0333d8fbf7ed408895644f8e04a99f9b3a6f525e78e  etc/shadow
+fa7cd68d3d9f233546d583722ea83ed1f23a42d8cd186747ff17ac3c617064c1  usr/lib/berlna/boot-watch
+cc583d808fd352a8826372ef8298fb564d83920e90348e6ac0dd6fea4b2e74c0  usr/lib/berlna/phonewave-watch
+33cbfe3aae46cad5f946fa91720e44397694593548cdfd29b81f6be45fb3d24e  sbin/poweroff
 EOF
 )
+cmp "$work/verify_ramdisk/usr/lib/berlna/boot-watch" "$REPO_ROOT/tools/boot-watch/boot-watch"
+cmp "$work/verify_ramdisk/sbin/poweroff" "$REPO_ROOT/tools/boot-watch/poweroff"
+[[ -f $work/verify_ramdisk/sbin/poweroff && ! -L $work/verify_ramdisk/sbin/poweroff ]]
+diff -u "$work/official-init" "$work/verify_ramdisk/init" >"$work/init.diff" || true
+[[ $(grep -c '^+[^+]' "$work/init.diff") == 1 &&
+	"$(grep '^+[^+]' "$work/init.diff")" == '+/usr/lib/berlna/phonewave-watch >/dev/null 2>&1 &' &&
+	$(grep -c '^-[^-]' "$work/init.diff") == 0 ]] || { cat "$work/init.diff"; die "init delta"; }
+for script in usr/lib/berlna/phonewave-watch; do
+	code=$(grep -vE '^\s*#' "$work/verify_ramdisk/$script")
+	if grep -nE '/dev/(block|sd[a-z]|mmcblk|ufs|nvme|mtd)|\bmkfs|\bmke2fs|\bfdisk|\bdd\b|\bflash|\bfastboot|\breboot\b|\bpoweroff\b|\bmount\b' <<<"$code"; then
+		die "$script contains a storage, flash, reboot, poweroff or mount operation"
+	fi
+	if grep -nE '>>? *"?/(sys|proc)' <<<"$code"; then
+		die "$script writes to sysfs or procfs"
+	fi
+done
+sh -n "$work/verify_ramdisk/usr/lib/berlna/phonewave-watch"
 diff -qr "$work/fwsrc/lib/firmware" "$work/verify_ramdisk/lib/firmware" >/dev/null
 lz4 -q -l -12 --favor-decSpeed "$work/ramdisk.cpio" "$work/ramdisk.cpio.lz4"
 lz4 -dc "$work/ramdisk.cpio.lz4" | cmp - "$work/ramdisk.cpio"
@@ -359,12 +406,18 @@ python3 -I -S "$REPO_ROOT/tests/check-phonewave-bootimg.py" \
 	"$work/phonewave-berlna-boot-UNSAFE.img" "${part[uboot]}" \
 	"$work/payload.itb" "$work/tail.erofs"
 
-mkdir -p "$work/out"
+mkdir -p "$work/out/hook"
 cp "$work/phonewave-berlna-boot-UNSAFE.img" "$work/payload.itb" "$work/payload.dtb" \
 	"$work/cmdline" "$work/kernel.gz" "$work/ramdisk.cpio.lz4" "$work/ramdisk.cpio" \
 	"$work/tail.erofs" "$work/contract.log" "$work/official-userdata.txt" \
 	"$off/SHA256SUMS" "$off/flash.sh" "$work/out/"
 [[ ! -f $work/fsck.log ]] || cp "$work/fsck.log" "$work/out/"
+cp "$work/verify_ramdisk/init" "$work/out/hook/phonewave-init"
+cp "$work/verify_ramdisk/usr/lib/berlna/phonewave-watch" \
+	"$work/verify_ramdisk/usr/lib/berlna/boot-watch" \
+	"$work/verify_ramdisk/sbin/poweroff" "$work/out/hook/"
+python3 -I -B "$REPO_ROOT/scripts/host/phonewave_monitor.py" "$work/out/monitor"
+(cd "$work/out/monitor" && sha256sum -c --quiet SHA256SUMS)
 printf '%s\n' \
 	'UNREVIEWED host candidate for Phonewave early-userspace RAM-only qualification.' \
 	'Never flash. Do not pass to fastboot boot without independent review, fresh' \
@@ -372,7 +425,7 @@ printf '%s\n' \
 	'recovery/monitor controls.' \
 	'This package authorizes no device access, boot, flash, slot change or write.' \
 	>"$work/out/DO-NOT-FLASH.txt"
-(cd "$work/out" && find . -maxdepth 1 -type f ! -name SHA256SUMS -printf '%f\n' | sort |
+(cd "$work/out" && find . -type f ! -name SHA256SUMS -printf '%P\n' | LC_ALL=C sort |
 	xargs sha256sum >SHA256SUMS && sha256sum -c --quiet SHA256SUMS)
 mv -Tn "$work/out" "$out"
 [[ ! -e $work/out && -d $out ]] || die "package destination appeared concurrently"

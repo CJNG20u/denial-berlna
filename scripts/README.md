@@ -18,9 +18,11 @@ device operations.
 | `host/phase9-review-pins.py` | Require exact committed source, review-report and owner-record pins before Phase 9 packaging. |
 | `host/phase9-inputs-r6.sh`, `host/phase9-repack-r6.sh` | Host-only r6 inspector/initramfs and FIT candidate preparation; reuse the pinned r5 DTBs/cmdline and r2 kernel, with no Android wrapper or device access. |
 | `host/phonewave-berlna-boot.sh` | Host-only adapted Phonewave early-userspace/boot-tail candidate on the reviewed r6 chainloader; no device operation or boot authorization. |
+| `host/phonewave_monitor.py` | Stage the pinned #24 monitor adapted for Phonewave rescue markers, expected ext4 probe and monitored return. |
 
 Tests live in `tests/`; `tests/check-phonewave-bootimg.py` checks the version 3
-wrapper and appended erofs tail, `tests/test-memory-contract.py` covers the placement
+wrapper and appended erofs tail, `tests/test-phonewave-monitor.py` exercises the
+Phonewave monitor PTY/replay refusals, `tests/test-memory-contract.py` covers the placement
 contract, `tests/test-recovery-audit.py` the package audit parsers,
 `tests/test-stock-image.py` the stock-image matcher,
 `tests/test-berlna-diag.py` the Phase 5F beacon state/band geometry and

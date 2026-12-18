@@ -106,6 +106,12 @@ approval). No physical activation or write is authorized by this note.
 
 ## Host adaptation package (2026-12-17, host-only)
 
+> **Superseded 2026-12-18:** this section records the initial candidate
+> (`25aa91a5…`); the current candidate adds the minimal ramdisk monitor hook
+> and is documented with current artifact hashes and the proposed RAM-only
+> operation in [`phonewave-berlna-readiness-review.md`](phonewave-berlna-readiness-review.md).
+> The initial package is preserved under `UNSAFE-adapted-boot-3203059/`.
+
 **Verified (host only; no device access, boot, flash or write).** Added the
 device tail config (`denial/phonewave/devices/berlna/boot/tail/phone.conf`,
 `denial/outputs.conf`), `scripts/host/phonewave-berlna-boot.sh`, and

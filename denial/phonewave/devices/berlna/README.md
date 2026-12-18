@@ -30,6 +30,11 @@ that ramdisk (for the unchanged kernel's probe-time requests) and to the officia
 3 wrapper's ramdisk. The packaged tail deliberately omits `stock-firmware.conf`:
 its modem `image/` bind would hide the private ADSP files in the same target
 directory. `stock-firmware.conf` remains here for the stock-partition layout.
+The adapted ramdisk also carries `tools/phonewave/phonewave-watch` and the
+reviewed `tools/boot-watch` helpers behind one added init hook line, keeping
+the Phase 9 thermal markers, kernel watch and `/sbin/poweroff` emergency wrapper
+functional with the official Phonewave early userspace; see
+[`reports/phonewave-berlna-readiness-review.md`](../../../../reports/phonewave-berlna-readiness-review.md).
 
 The script performs no device operation, signing, flashing or boot authorization.
 A physical RAM-only boot still requires independent review and fresh written

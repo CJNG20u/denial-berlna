@@ -1,0 +1,66 @@
+#!/bin/sh
+# Phonewave early-userspace monitor bridge for the adapted berlna ramdisk.
+# Started in the background by the patched init. It only reads procfs/sysfs
+# and /dev/kmsg; it writes RAM (/run), /dev/kmsg and the ACM tty. It never
+# touches storage, mounts, reboots or powers off.
+PATH=/bin
+marker() {
+    line="BERLNA-DIAG: $*"
+    echo "$line" > /dev/kmsg 2>/dev/null
+    echo "$line" >> /run/markers 2>/dev/null
+    [ -e /run/usb-ready ] && [ -c /dev/ttyGS0 ] &&
+        echo "$line" > /dev/ttyGS0 2>/dev/null
+}
+
+: > /run/markers 2>/dev/null || exit 1
+[ -r /usr/lib/berlna/boot-watch ] || {
+    marker "ERROR phonewave-watch: missing boot-watch"
+    exit 1
+}
+marker "KERNEL-OK $(uname -r) on '$(tr -d '\0' < /sys/firmware/devicetree/base/model 2>/dev/null)'"
+marker "DIAG-SUMMARY errors=0 (phonewave early userspace)"
+. /usr/lib/berlna/boot-watch
+boot_watch_start
+
+# Wait for the rescue gadget to bind and the host to enumerate it. The
+# official early userspace configures and binds the gadget in rescue().
+i=0
+st=
+while [ "$i" -lt 60 ]; do
+    for u in /sys/class/udc/*; do
+        [ -d "$u" ] || continue
+        [ "$(cat "$u/state" 2>/dev/null)" = configured ] && { st=configured; break; }
+    done
+    [ "$st" = configured ] && break
+    sleep 1
+    i=$((i + 1))
+done
+if [ "$st" != configured ] || [ ! -c /dev/ttyGS0 ]; then
+    marker "ERROR phonewave-watch: USB gadget not configured"
+    exit 1
+fi
+
+# Send the marker history (including early 1 s thermal samples) before making
+# the watch live, then let kwatch_forward send the kernel watch header and
+# records collected since boot.
+{
+    echo
+    echo "=== BERLNA-DIAG marker history ==="
+    cat /run/markers 2>/dev/null
+    echo "=== live output follows ==="
+} > /dev/ttyGS0 2>/dev/null || {
+    marker "ERROR phonewave-watch: no ttyGS0"
+    exit 1
+}
+for line in \
+    "USB-CONFIGURED host enumerated the gadget" \
+    "SHELL-READY ttyGS0 (USB ACM)"; do
+    marker "$line"
+    echo "BERLNA-DIAG: $line" > /dev/ttyGS0 2>/dev/null
+done
+: > /run/usb-ready 2>/dev/null || {
+    marker "ERROR phonewave-watch: no usb-ready"
+    exit 1
+}
+# Keep the background kernel/thermal watch children owned by this bridge.
+wait

@@ -2036,3 +2036,20 @@ QEMU reached Phonewave rescue and FunctionFS fastboot descriptors. Official
 sparse `userdata.img` verified offline (7.63 GB logical <= 237.37 GB
 partition). No physical operation, independent review or approval exists;
 see [assessment](phonewave-berlna-assessment.md).
+
+**Phonewave focused readiness review (2026-12-18, host-only).** Added
+`reports/phonewave-berlna-readiness-review.md`, the minimal adapted-ramdisk
+monitor hook (`tools/phonewave/phonewave-watch` plus the reviewed
+`tools/boot-watch` helpers behind one added init line), the Phonewave monitor
+bundle (`scripts/host/phonewave_monitor.py`) and its PTY/replay test.
+Current private candidate
+`../denial-berlna-out/phonewave-berlna/UNSAFE-adapted-boot/` has
+`phonewave-berlna-boot-UNSAFE.img` 46,313,472 bytes SHA-256
+`ac1ec9148eee055df44f40961d4783551ec0159065082be1bb430b37e48ad577`
+(previous candidate preserved as `UNSAFE-adapted-boot-3203059/`). Memory
+contract remains `GUARDED`; QEMU reached Phonewave rescue, watch markers and
+FunctionFS fastboot descriptors; monitor PTY/replay/refusal tests passed.
+Review confirms r6 forced read-only storage, identifies the minimum normal
+writable-userdata kernel delta, and prepares the exact one-attempt RAM-only
+`fastboot boot` request. Independent review, fresh owner approval and all
+physical checks remain pending; no device operation occurred.
