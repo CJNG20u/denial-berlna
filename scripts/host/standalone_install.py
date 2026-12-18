@@ -12,6 +12,7 @@ from pathlib import Path
 import socket
 import stat
 import sys
+import threading
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import standalone_index as idx
@@ -58,7 +59,8 @@ class Store:
 
 
 def server(store_dir: Path, bind: str, port: int, check_only: bool,
-           freebind: bool = False, ready=None, store=None):
+           freebind: bool = False, ready=None, store=None,
+           allowed_client=None, single_shot=False, error=None):
     if store is None:
         store_file, = store_dir.glob('userdata.ext4')
         check(not store_dir.is_symlink())
@@ -68,6 +70,12 @@ def server(store_dir: Path, bind: str, port: int, check_only: bool,
         store.close()
         return
     table = store.table
+    lock = threading.Lock()
+    served = {'/table': False, '/stream': False}
+
+    def report_error(message):
+        if error is not None:
+            error(ValueError(message))
 
     class Handler(BaseHTTPRequestHandler):
         protocol_version = 'HTTP/1.0'
@@ -75,17 +83,35 @@ def server(store_dir: Path, bind: str, port: int, check_only: bool,
         def log_message(self, fmt, *args):
             sys.stderr.write('serve: ' + fmt % args + '\n')
 
+        def reject(self, message, code=403):
+            report_error(message)
+            self.send_error(code, message)
+            self.close_connection = True
+
         def do_GET(self):
+            client = self.client_address[0] if self.client_address else ''
+            if allowed_client is not None and client != allowed_client:
+                self.reject(f'unexpected stream client {client}')
+                return
+            if self.path not in ('/table', '/stream'):
+                self.send_error(404)
+                return
+            with lock:
+                if single_shot and served[self.path]:
+                    self.reject(f'duplicate stream request {self.path}', 409)
+                    return
+                served[self.path] = True
             if self.path == '/table':
                 self.send_response(200)
                 self.send_header('Content-Type', 'application/octet-stream')
                 self.send_header('Content-Length', str(len(table)))
                 self.end_headers()
-                self.wfile.write(table)
-                self.wfile.flush()
-                return
-            if self.path != '/stream':
-                self.send_error(404)
+                try:
+                    self.wfile.write(table)
+                    self.wfile.flush()
+                except BaseException as exc:
+                    report_error(f'table transfer failed: {exc}')
+                    raise
                 return
             self.send_response(200)
             self.send_header('Content-Type', 'application/octet-stream')
@@ -106,6 +132,9 @@ def server(store_dir: Path, bind: str, port: int, check_only: bool,
                 sys.stderr.write(f'serve: complete bytes={sent} wire_bytes={WIRE_BYTES}\n')
             except (BrokenPipeError, ConnectionResetError):
                 sys.stderr.write(f'serve: client closed bytes={sent}\n')
+            except BaseException as exc:
+                report_error(f'stream transfer failed: {exc}')
+                raise
 
     if freebind:
         class Server(ThreadingHTTPServer):

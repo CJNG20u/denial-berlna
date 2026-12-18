@@ -48,6 +48,7 @@ rtc1b = b' SUBSYSTEM=platform\r\n'
 rtc2 = rtc(37, b'ufshcd-qcom 1d84000.ufshc: ufshcd_update_rtc: Failed to update rtc -1')
 wrong1 = rtc(36, b'ufshcd-qcom 1d84000.ufshc: ufshcd_query_attr: opcode 0x04 for idn 14 failed, index 0, err = -1')
 wrong2 = rtc(37, b'ufshcd-qcom 1d84000.ufshc: ufshcd_update_rtc: Failed to update rtc -2')
+second = first.replace(b'0000000000000001', b'0000000000000002')
 for rows in ([first], boot[:-1]+[first], [boot[0].replace(b'failed', b'skipped')],
              boot+[final], boot+[first, first], boot+[first, end],
              boot+[first.replace(b'25000', b'40000')], [start, b'K 6,2,21000,-;gap\n'],
@@ -60,7 +61,12 @@ for rows in ([first], boot[:-1]+[first], [boot[0].replace(b'failed', b'skipped')
              boot+[first.replace(b'28000', b'45001')],
              boot+[first.replace(b'26000', b'45001')],
              boot+[first.replace(b'29000', b'45001')],
-             boot+[first.replace(b'29500', b'10239')]):
+             boot+[first.replace(b'29500', b'10239')],
+             boot+[rtc1, first],
+             boot+[rtc1, rtc1b, first],
+             boot+[first, rtc1, second],
+             boot+[rtc1, rtc1, rtc1b, rtc2, first],
+             boot+[rtc1, rtc2, rtc1, rtc1b, first]):
     state = Capture()
     try:
         for line in rows:

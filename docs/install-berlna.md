@@ -2,13 +2,13 @@
 
 This is the manual, AI-free installation procedure for the XT2141-2 RETUS
 `berlna` with an unlocked bootloader and healthy slot A. Run host commands
-from the repository root unless noted. The host scripts use only Python 3,
-standard Linux `ip` and the package itself; no OpenCode/Codex/Claude agent is
-needed.
+from the repository root unless noted. The host script uses only Python 3,
+standard Linux `ip` (with `sudo`/root when needed) and this package; no
+OpenCode, Codex, Claude or other AI agent is needed.
 
 The phone operations are deliberately manual. The host script never runs
-`adb` or `fastboot` and never writes the phone. You run the `fastboot boot`
-and `fastboot flash` commands yourself.
+`adb` or `fastboot` and never writes the phone. You run the manual boot
+command and the later `fastboot flash` command yourself.
 
 ## Package
 
@@ -25,8 +25,9 @@ PKG="$PWD/../denial-berlna-out/phonewave-berlna/release/berlna-standalone"
 | `userdata.ext4` (official Denial Mobile 2026.12.06 image, full logical userdata) | 237,371,371,520 | `fe8caf88f7357e25ce88a4688ca7cd5da0dd22b8c9cba0ef67f2d4d102286166` |
 | host helpers | — | `install-berlna.py`, `phonewave_install_monitor.py`, `phase9_events.py`, `standalone_install.py`, `standalone_index.py`, `standalone_stream.py`, `SHA256SUMS`, `README.md` |
 
-Optional host integrity check (hashes every byte, including the large sparse
-userdata image, so it takes a few minutes):
+**Mandatory before first use.** Verify the entire release manifest, including
+all host code and all three images. This hashes every logical byte of the
+sparse userdata image, so allow a few minutes and do not skip it:
 
 ```sh
 cd /path/to/denial-berlna
@@ -34,7 +35,9 @@ PKG="$PWD/../denial-berlna-out/phonewave-berlna/release/berlna-standalone"
 (cd "$PKG" && sha256sum -c SHA256SUMS)
 ```
 
-A quicker preflight is built into the installer script:
+The script's `--check-only` mode rechecks the manifest, image pins and
+authenticated store pins, but it is an extra check and is **not** a substitute
+for the manifest verification above:
 
 ```sh
 cd /path/to/denial-berlna
@@ -44,23 +47,34 @@ python3 -I -B "$PKG/install-berlna.py" --check-only "$PKG"
 
 ## Before you start
 
-- Keep the phone cool, on a ventilated surface, with a known-good USB data
-  cable and battery above 60 % (below 40 °C). Close Android apps, leave the
-  display off, and do not use another USB serial/fastboot/network tool during
-  the installation.
-- Installation will erase Android and all userdata on `userdata`. It writes
-  only `userdata`; the bootloader, both GPTs, `boot_a`, `boot_b`,
-  `vbmeta*`, `super`, metadata, modem/DSP/Bluetooth firmware and calibration
-  are not in any write window.
-- The installer refuses to write if the target binding, GPTs, exclusive
-  descriptor, FUA, thermal witness or stream authentication fails. Stop at the
-  first error, do not retry blindly, and keep the private capture directory.
+Confirm all of these for the actual attempt and keep your separate written
+approval for the exact operation and artifact:
+
+- Target is the privately identified XT2141-2 RETUS `berlna`, unlocked/orange
+  state, healthy slot A, matching verified-boot (`vbmeta`) baseline, and the
+  intended installed build. Recheck these read-only in Android as required by
+  the operation record before entering bootloader.
+- Phone is cool on a hard ventilated surface, battery is healthy above 60 %
+  and below 40 °C, charger is at most 30.5 °C and XO is at most 30.0 °C, with
+  a known-good USB data cable.
+- Host USB is exclusive: close other serial/fastboot/network tools and do not
+  unplug, suspend or sleep the host during installation.
+- The owner is present with the physically demonstrated Power-key forced
+  reset and manual Power + Volume Down bootloader entry.
+- Read the detailed scope in `reports/phonewave-permanent-operation.md`: stage
+  1 writes `userdata` only and destroys Android/Magisk/userdata; stage 2 is a
+  separate approval and may update installed `userdata`; stage 3 writes only
+  `boot_a` under its own approval.
+
+The installer refuses to write if the target binding, both GPTs, exclusive
+descriptor, FUA, thermal witness or stream authentication fails. Stop at the
+first error, do not retry blindly, and keep the private capture directory.
 
 ## 1. Install userdata (one supervised attempt)
 
 Open two terminals in the repository root.
 
-### Terminal A — start the host server and thermal monitor
+### Terminal A — start the host server and thermal monitor (before booting the phone)
 
 ```sh
 cd /path/to/denial-berlna
@@ -68,58 +82,89 @@ PKG="$PWD/../denial-berlna-out/phonewave-berlna/release/berlna-standalone"
 python3 -I -B "$PKG/install-berlna.py" "$PKG"
 ```
 
-The script validates the package and starts the authenticated stream server.
-Wait until it prints:
+If you are not root, the script asks for `sudo` authorization once now, before
+the phone boots, so it can configure the isolated host NCM interface later
+without an interactive prompt. Wait until it prints:
 
 ```text
+STREAM SERVER READY ...
 HOST READY - now enter bootloader manually and run in another terminal:
 ...
-Waiting for installer USB NCM and ACM ...
+Waiting for the same new installer USB NCM and ACM device ...
 ```
 
-Keep Terminal A open. It prints progress percentages, write/readback frame
-counts, live thermal temperatures, and the final verification result. If it
-asks for permission to configure the new USB NCM interface, it prints the
-exact `sudo ip ...` command to run in another terminal; run that command and
-the script will continue automatically.
+Terminal A is the **supervision authority**: every ACK it sends renews the
+device's 3-second thermal lease and permits the device-side write window to
+continue. Keep Terminal A running and the host awake. It prints progress
+percentages, write/readback frame counts, live thermal temperatures and the
+final verification result. If Terminal A stops or fails, no further lease is
+renewed and the guest stops writing and powers off.
 
-### Terminal B — put the phone in bootloader manually and boot the RAM installer
+### Terminal B — read-only bootloader verification
 
 With the phone powered off, hold **Power + Volume Down** until the bootloader
-screen appears. Connect the USB cable, then run:
+screen appears. Connect the USB cable, then run only these read-only checks:
 
 ```sh
 cd /path/to/denial-berlna
 PKG="$PWD/../denial-berlna-out/phonewave-berlna/release/berlna-standalone"
 fastboot devices
+fastboot getvar product
+fastboot getvar current-slot
+```
+
+Stop and do not continue unless `fastboot devices` shows exactly one device,
+`product` is `berlna` and `current-slot` is `a`. Do not run the boot command
+if any check fails. Keep this block separate from the next one.
+
+### Consequence — boot the RAM installer (writes userdata)
+
+Only after Terminal A shows `HOST READY`, the read-only checks above match
+exactly, and you have confirmed your separate written approval covers this
+exact release `installer.img` hash, run this one command:
+
+```sh
+cd /path/to/denial-berlna
+PKG="$PWD/../denial-berlna-out/phonewave-berlna/release/berlna-standalone"
 fastboot boot "$PKG/installer.img"
 ```
 
-`fastboot devices` must show exactly one device. Do not run the `fastboot boot`
-command more than once.
-
-Watch Terminal A. A successful installation ends with:
+Do not run it more than once. Watch Terminal A. A successful installation ends
+with:
 
 ```text
-INSTALLATION VERIFIED: write accepted and full readback verified; write_frames=56594/56594 readback_frames=56594/56594
+INSTALLATION VERIFIED: ordered binding, write and readback evidence complete; write_frames=56594/56594 readback_frames=56594/56594
 ```
 
 and the phone powers off. The script also prints the private capture directory
-containing `acm.log` and `run.log`; keep that directory. On any `FAILED:` line
-or early stop, do not retry: press/hold Power until the phone restarts or
-powers off, then use the emergency instructions below.
+containing `acm.log` and `run.log`; preserve that directory. On any `FAILED:`
+line or early stop, do not retry: use the emergency instructions below.
 
 ## 2. Verify standalone startup without flashing `boot_a`
 
-This boots the permanent image once from RAM. It does **not** modify `boot_a`
-or any partition. Wait until the phone has powered off after stage 1.
+**Important:** this is a temporary RAM boot of the permanent image. It leaves
+`boot_a` unchanged, but the installed userspace can modify installed
+`userdata` (for example by replaying the ext4 journal or growing the
+filesystem). Treat it as a separately approved operation with its own
+recovery requirements; do not confuse it with a read-only probe.
 
-Enter bootloader manually with **Power + Volume Down**, connect USB, then run:
+Wait until the phone has powered off after stage 1. Enter bootloader manually
+with **Power + Volume Down**, connect USB, and run the read-only checks:
 
 ```sh
 cd /path/to/denial-berlna
 PKG="$PWD/../denial-berlna-out/phonewave-berlna/release/berlna-standalone"
 fastboot devices
+fastboot getvar product
+fastboot getvar current-slot
+```
+
+Confirm one device, product `berlna` and current slot `a`. Then, only with
+separate approval for this stage, run the temporary boot:
+
+```sh
+cd /path/to/denial-berlna
+PKG="$PWD/../denial-berlna-out/phonewave-berlna/release/berlna-standalone"
 fastboot boot "$PKG/boot_a.img"
 ```
 
@@ -132,8 +177,10 @@ power-cycles, then hold **Power + Volume Down** to enter the bootloader again.
 
 ## 3. Flash `boot_a` (only after stage 2 succeeds)
 
-In the bootloader with exactly one device visible, verify the target and write
-only `boot_a`:
+### Read-only checks — run and inspect before any write
+
+In the bootloader with exactly one device visible, verify the target and hash
+using read-only commands:
 
 ```sh
 cd /path/to/denial-berlna
@@ -144,21 +191,42 @@ fastboot getvar current-slot
 fastboot getvar has-slot:boot
 fastboot getvar partition-size:boot_a
 sha256sum "$PKG/boot_a.img"
+```
+
+Before going further, confirm: exactly one device, product `berlna`, current
+slot `a`, `has-slot:boot` is `yes`, `partition-size:boot_a` is `100663296`
+bytes (`0x6000000`), and `boot_a.img` SHA-256 is
+`f64135050b21bb1eae8311195be1320e79d4554a02b08f2bf6fd328968574882`.
+Stop if any value differs.
+
+### Consequence — write only `boot_a`
+
+Only after every read-only check above matches, stage 2 succeeded, and your
+separate written approval covers this exact `boot_a.img` hash, run:
+
+```sh
+cd /path/to/denial-berlna
+PKG="$PWD/../denial-berlna-out/phonewave-berlna/release/berlna-standalone"
 fastboot flash boot_a "$PKG/boot_a.img"
+```
+
+Never flash `boot_b`, `init_boot`, `vendor_boot`, `vbmeta`, `super`, GPT,
+modem or firmware, and never change slots. Do not reboot as part of this
+block; reboot only in the next separate step after the flash command reports
+success.
+
+### Consequence — reboot after a successful flash
+
+After the separate `fastboot flash boot_a` command has completed
+successfully, run:
+
+```sh
 fastboot reboot
 ```
 
-Before flashing, confirm: product is `berlna`, current slot is `a`,
-`has-slot:boot` is `yes`, `partition-size:boot_a` is `100663296` bytes
-(`0x6000000`), and `boot_a.img` SHA-256 is
-`f64135050b21bb1eae8311195be1320e79d4554a02b08f2bf6fd328968574882`.
-Never flash `boot_b`, `init_boot`, `vendor_boot`, `vbmeta`, `super`, GPT,
-modem or firmware, and never change slots.
-
-After `fastboot reboot`, verify the disconnected cold start: disconnect USB,
-power the phone off, and start it normally. The Denial Mobile home screen
-should appear from internal storage; a new home marker should persist across
-another disconnected boot.
+For the cold-start verification, disconnect USB, power the phone off, and
+start it normally. The Denial Mobile home screen should appear from internal
+storage; a new home marker should persist across another disconnected boot.
 
 ## Emergency recovery
 
@@ -169,8 +237,11 @@ another disconnected boot.
   powers off. If the phone does not power off, hold **Power** until it
   restarts.
 - Do not retry the installation. Keep the capture directory from Terminal A.
-- No partition other than `userdata` is in the write window. Manual
-  bootloader entry remains `Power + Volume Down`; check it with:
+- **Assumption, conditional on the failure mode:** because only `userdata` is
+  in the write window, the bootloader, GPTs and `boot_a` remain untouched.
+  A failed write does not guarantee that the loader or USB transport will
+  remain reachable; verify before relying on it.
+- Manual bootloader entry is **Power + Volume Down**. Read-only checks:
 
 ```sh
 cd /path/to/denial-berlna
@@ -183,32 +254,39 @@ fastboot getvar partition-size:boot_a
 
 - After the first write, old Android userdata is gone and Android is not
   expected to boot. Do not switch to slot B and do not flash bootloader,
-  GPT, `vbmeta*`, modem or firmware images. Preparing another install
-  attempt requires a fresh reviewed package and explicit approval.
+  GPT, `vbmeta*`, modem or firmware images. Any recovery write requires a
+  separately reviewed and authorized artifact; do not improvise one.
 
 ### If stage 2 standalone startup fails
 
-- `boot_a` was not written. Hold **Power** until restart, enter bootloader
-  with **Power + Volume Down**, and verify `fastboot devices` still lists the
-  phone.
-- Do not run the stage 3 flash. Preserve the phone in bootloader/fastboot,
-  record whether it reached Denial, and recover with a corrected `boot_a.img`
-  or a new approved package; do not flash other partitions.
+- `boot_a` was not written by stage 2. Hold **Power** until restart, enter
+  bootloader with **Power + Volume Down**, and run the read-only checks above
+  to verify `fastboot devices` still lists the phone. A failed startup does
+  not itself authorize any recovery write.
+- Do not run the stage 3 flash. Preserve the phone in bootloader/fastboot if
+  reachable, record whether it reached Denial, and recover only with a
+  corrected, separately reviewed and approved `boot_a.img` or a new package;
+  do not flash other partitions.
 - The preserved #17 RAM image
   `../denial-berlna-out/milestone-boot17/package/chainload-phase8-p8-g2-UNSAFE.img`
-  can provide a read-only diagnostic console with UFS disabled, but it
-  cannot repair the store. It is not a substitute for a verified repair path.
+  can provide a read-only diagnostic console with UFS disabled. Its existence
+  does not establish a repair capability and it cannot repair the store.
 
 ### If a `boot_a` write fails or the permanent image does not cold-boot
 
-- A failed `boot_a` write leaves the loader and fastboot intact because only
-  `boot_a` is targeted. Enter bootloader with **Power + Volume Down** and
-  check `fastboot devices` and the variables above. Reflashing that same
-  `boot_a` partition with a verified `boot_a.img` is the recovery path; do
-  not write any other partition and do not switch slots.
-- If `boot_a` was replaced and the image is bad, fastboot remains the
-  recovery interface. Restore a corrected `boot_a.img` only after review, or
-  use a separately approved restore path.
+- **Assumption, conditional on the failure mode:** targeting only `boot_a`
+  supports the expectation that the loader and fastboot remain intact, but it
+  does not guarantee transport availability, bootloader operation or
+  recovery after every failure. Enter bootloader with **Power + Volume Down**
+  and run the read-only checks above if reachable.
+- Reflashing `boot_a` is another persistent write and requires its own
+  separate review and authorization; when fastboot is reachable, a verified
+  `boot_a.img` is the only partition to target. Do not write any other
+  partition and do not switch slots.
+- If `boot_a` was replaced and the image is bad, fastboot remains the expected
+  recovery interface; restore a corrected, separately approved
+  `boot_a.img`, or use a separately approved restore path. Do not improvise a
+  recovery write.
 
 ### Bootloader/transport loss or emergency Android restore
 
@@ -220,5 +298,5 @@ fastboot getvar partition-size:boot_a
   optional one-way emergency Android restore only, not part of this release.
   It flashes `gpt.bin` and `bootloader.img` (interruption risk, no verified
   blankflash), may erase `userdata`/`carrier`/`ddr`, and cannot restore the
-  previous 17-8-2 build. Use it only as a separately approved recovery
-  decision, not as a routine retry.
+  previous 17-8-2 build. Use it only as a separately reviewed, authorized
+  recovery decision, not as a routine retry or automatic fallback.

@@ -106,7 +106,7 @@ class Capture:
             return
         match = re.fullmatch(rb'LEASE ([0-9a-f]{16}) (sample|finish)((?: [0-9]{1,5}){8})\n', line)
         require(self.started and self.denials == len(DENIALS) and match and match[1] not in self.challenges)
-        require(not self.wb_pending)
+        require(not self.wb_pending and self.rtc in (0, len(RTC_PAIR)))
         self.challenges.add(match[1])
         values = list(map(int, match[3].split()))
         require(values[4] == 37000 and
@@ -121,7 +121,7 @@ class Capture:
         return b'ACK ' + match[1] + b'\n'
 
 
-def supervise(fd, log, state=None):
+def supervise(fd, log, state=None, before_ack=None):
     """Caller supplies exclusive raw duplex transport and a new private file."""
     st = os.fstat(log)
     require(stat.S_ISREG(st.st_mode) and st.st_mode & 0o077 == 0 and
@@ -143,6 +143,9 @@ def supervise(fd, log, state=None):
             del pending[:end]
             if ack:
                 os.fsync(log)
+                require(time.monotonic() < min(stop, deadline))
+                if before_ack is not None:
+                    before_ack()
                 require(time.monotonic() < min(stop, deadline) and os.write(fd, ack) == len(ack))
                 deadline = time.monotonic() + 3
         require(len(pending) <= 8194)
