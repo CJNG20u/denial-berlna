@@ -297,8 +297,8 @@ fastboot getvar partition-size:boot_a
 - **Assumption, conditional on the failure mode:** targeting only `boot_a`
   supports the expectation that the loader and fastboot remain intact, but it
   does not guarantee transport availability, bootloader operation or
-  recovery after every failure. Enter bootloader with **Power + Volume Down**
-  and run the read-only checks above if reachable.
+  recovery after every failure. Enter bootloader by holding the Power and
+  Volume Down keys together and run the read-only checks above if reachable.
 - Reflashing `boot_a` is another persistent write and requires its own
   separate review and authorization; when fastboot is reachable, a verified
   `boot_a.img` is the only partition to target. Do not write any other

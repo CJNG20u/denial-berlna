@@ -70,6 +70,9 @@ def full_capture(missing=None, binding='valid', write=True, readback=True,
     elif binding == 'suffix':
         lines.append(kline(seq, run.BINDING_TEXT + b' JUNK'))
         seq += 1
+    elif binding == 'bare':
+        lines.append(kline(seq, run.BINDING_TEXT))
+        seq += 1
     if write and not finish_early:
         if bad_progress:
             lines.append(kline(seq, b'JUNK P10 INSTALL progress bytes=4194304 frames=1'))
@@ -77,6 +80,9 @@ def full_capture(missing=None, binding='valid', write=True, readback=True,
         else:
             lines.append(kline(seq, b'P10 INSTALL progress bytes=4194304 frames=1'))
             seq += 1
+            if coarse == 'duplicate_write':
+                lines.append(kline(seq, b'P10 INSTALL progress bytes=4194304 frames=1'))
+                seq += 1
             if coarse == 'valid':
                 lines.append(kline(seq, b'P10 INSTALL progress bytes=268435456 requests=256'))
                 seq += 1
@@ -106,6 +112,11 @@ def full_capture(missing=None, binding='valid', write=True, readback=True,
                 seq += 1
                 lines.append(kline(seq, b'P10 INSTALL progress bytes=536875008 requests=65792'))
                 seq += 1
+            elif coarse == 'skipped_boundary':
+                lines.append(kline(seq, b'P10 INSTALL progress bytes=268435456 requests=256'))
+                seq += 1
+                lines.append(kline(seq, b'P10 INSTALL progress bytes=805306368 requests=384'))
+                seq += 1
             lines.append(kline(seq, b'P10 INSTALL progress bytes=%d frames=%d' %
                                     (run.SIZE, run.FRAMES)))
             seq += 1
@@ -116,6 +127,9 @@ def full_capture(missing=None, binding='valid', write=True, readback=True,
         if readback:
             lines.append(kline(seq, b'P10 INSTALL readback bytes=4194304 frames=1'))
             seq += 1
+            if coarse == 'duplicate_readback':
+                lines.append(kline(seq, b'P10 INSTALL readback bytes=4194304 frames=1'))
+                seq += 1
             lines.append(kline(seq, b'P10 INSTALL readback bytes=%d frames=%d' %
                                     (run.SIZE, run.FRAMES)))
             seq += 1
@@ -150,6 +164,7 @@ assert 'KERNEL: P10 INSTALL COMPLETE readback=verified' in text
 
 # Malformed/missing evidence cases must never verify.
 for kwargs in (dict(binding='prefix'), dict(binding='suffix'),
+               dict(binding='bare'),
                dict(write=False), dict(readback=False), dict(bad_progress=True),
                dict(finish_early=True)):
     state, lines = full_capture(**kwargs)
@@ -158,7 +173,8 @@ state, lines = full_capture(missing='trailer')
 feed(state, lines)
 assert run.completion_error(state) is not None
 for variant in ('overshoot', 'duplicate', 'delta',
-                'already_reached_first', 'already_reached_second'):
+                'already_reached_first', 'already_reached_second',
+                'skipped_boundary', 'duplicate_write', 'duplicate_readback'):
     state, lines = full_capture(coarse=variant)
     must_reject(lambda: feed(state, lines))
 state, lines = full_capture(coarse='neighbor_feasible')

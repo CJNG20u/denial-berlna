@@ -48,8 +48,8 @@ USB_IDS = ('1d6b', '0104')
 USB_NET_DRIVERS = {'cdc_ncm', 'cdc_ether', 'rndis_host', 'usbnet'}
 BINDING_TEXT = b'P10 BINDING six LUNs GPT and userdata handle verified under lock'
 BINDING_RECORD = re.compile(
-    rb'(?:6 LUNs 77 partitions installer-binding dual-GPT match '
-    rb'userdata_offset=15989735424\\x0a)?' + re.escape(BINDING_TEXT))
+    rb'6 LUNs 77 partitions installer-binding dual-GPT match '
+    rb'userdata_offset=15989735424\\x0a' + re.escape(BINDING_TEXT))
 PROGRESS_FRAMES = re.compile(rb'P10 INSTALL progress bytes=([0-9]+) frames=([0-9]+)')
 PROGRESS_REQUESTS = re.compile(rb'P10 INSTALL progress bytes=([0-9]+) requests=([0-9]+)')
 READBACK_FRAMES = re.compile(rb'P10 INSTALL readback bytes=([0-9]+) frames=([0-9]+)')
@@ -254,8 +254,8 @@ class ReportingCapture(monitor.Capture):
                           f'invalid write frame count: {frames}')
                     check(nbytes == expected_bytes(frames),
                           f'invalid write byte count for frame {frames}: {nbytes}')
-                    check(frames >= self.write_frames and nbytes >= self.write_bytes,
-                          'non-monotonic write progress')
+                    check(frames > self.write_frames and nbytes > self.write_bytes,
+                          'non-increasing write progress')
                     self.write_frames, self.write_bytes = frames, nbytes
                     self._progress('WRITE', nbytes, frames, now)
                 else:
@@ -278,8 +278,8 @@ class ReportingCapture(monitor.Capture):
                               'first coarse kernel progress did not cross the first boundary')
                     else:
                         prev_boundary = previous_bytes // boundary
-                        check(boundary_index > prev_boundary,
-                              'coarse kernel progress did not cross a new boundary')
+                        check(boundary_index == prev_boundary + 1,
+                              'coarse kernel progress skipped a boundary')
                     delta_bytes = nbytes - previous_bytes
                     delta_requests = requests - previous_requests
                     check(delta_requests > 0 and
@@ -305,9 +305,9 @@ class ReportingCapture(monitor.Capture):
                       f'invalid readback frame count: {frames}')
                 check(nbytes == expected_bytes(frames),
                       f'invalid readback byte count for frame {frames}: {nbytes}')
-                check(frames >= self.readback_frames and
-                      nbytes >= self.readback_bytes,
-                      'non-monotonic readback progress')
+                check(frames > self.readback_frames and
+                      nbytes > self.readback_bytes,
+                      'non-increasing readback progress')
                 self.readback_frames, self.readback_bytes = frames, nbytes
                 self._progress('READBACK', nbytes, frames, now)
             elif present == (b'P10 INSTALL verified',):
