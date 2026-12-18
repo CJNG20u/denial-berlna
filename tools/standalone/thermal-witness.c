@@ -11,6 +11,8 @@
 #include <string.h>
 #include <sys/ioctl.h>
 #include <time.h>
+#include <termios.h>
+#include <sys/random.h>
 #include <unistd.h>
 
 struct sample {
@@ -76,6 +78,43 @@ static int scan(int values[8])
 	return 0;
 }
 
+/* One ACM writer. Host must drain and preserve the kernel records, then
+ * acknowledge this sample's unpredictable challenge before renewing the
+ * 3-second kernel lease. A stuck tty cannot keep storage armed. */
+static int acknowledge(int logfd, int final, const int *v)
+{
+	char line[8192], expected[64], reply[64];
+	uint64_t challenge;
+	struct timespec before, after;
+
+	alarm(2);
+	if (clock_gettime(CLOCK_BOOTTIME, &before))
+		return -1;
+	for (;;) {
+		ssize_t n = read(logfd, line, sizeof(line));
+		if (n < 0 && errno == EAGAIN)
+			break;
+		if (n <= 0 || line[n-1] != '\n' ||
+		    fwrite("K ", 1, 2, stdout) != 2 ||
+		    fwrite(line, 1, n, stdout) != (size_t)n)
+			return -1;
+	}
+	if (getrandom(&challenge, sizeof(challenge), 0) != sizeof(challenge))
+		return -1;
+	printf("LEASE %016llx %s", (unsigned long long)challenge, final ? "finish" : "sample");
+	for (int i = 0; i < 8; i++)
+		printf(" %d", v[i]);
+	printf("\n");
+	snprintf(expected, sizeof(expected), "ACK %016llx\n", (unsigned long long)challenge);
+	if (fflush(stdout) || ferror(stdout) || !fgets(reply, sizeof(reply), stdin) ||
+	    strcmp(reply, expected) || clock_gettime(CLOCK_BOOTTIME, &after) ||
+	    (after.tv_sec - before.tv_sec) * 1000000000LL +
+		after.tv_nsec - before.tv_nsec >= 1500000000LL)
+		return -1;
+	alarm(0);
+	return 0;
+}
+
 int main(void)
 {
 	int fd = open("/dev/berlna_physical", O_RDWR | O_CLOEXEC);
@@ -83,10 +122,18 @@ int main(void)
 		fprintf(stderr, "P10 GUARD refused device\n");
 		return 1;
 	}
+	struct termios tty;
+	int logfd = open("/dev/kmsg", O_RDONLY | O_NONBLOCK | O_CLOEXEC);
+	if (logfd < 0 || tcgetattr(0, &tty))
+		return 1;
+	cfmakeraw(&tty);
+	if (tcsetattr(0, TCSAFLUSH, &tty))
+		return 1;
 	int first = 1;
 	for (;;) {
 		int v[8];
-		if (scan(v)) {
+		int final = !access("/run/readback-done", F_OK);
+		if (scan(v) || acknowledge(logfd, final, v)) {
 			fprintf(stderr, "P10 GUARD refused zones\n");
 			close(fd);
 			return 1;
@@ -104,19 +151,14 @@ int main(void)
 			close(fd);
 			return 1;
 		}
-		FILE *upf = fopen("/proc/uptime", "r");
-		double up = 0;
-		if (upf) {
-			fscanf(upf, "%lf", &up);
-			fclose(upf);
+		if (first || final) {
+			int signal = open(final ? "/run/finish-ack" : "/run/guard-ready",
+					  O_CREAT | O_EXCL | O_WRONLY | O_CLOEXEC, 0600);
+			if (signal < 0 || close(signal))
+				return 1;
 		}
-		printf("P10 GUARD %s %.2f xo-thermal=%d quiet-thermal=%d "
-		       "sdm-skin-thermal=%d chg-skin-thermal=%d "
-		       "pm7325-thermal=%d qcom-battmgr-bat=%d "
-		       "gpuss0-thermal=%d gpuss1-thermal=%d\n",
-		       first ? "entry" : "running", up, v[0], v[1], v[2], v[3],
-		       v[4], v[5], v[6], v[7]);
-		fflush(stdout);
+		if (final)
+			return 0;
 		first = 0;
 		sleep(1);
 	}

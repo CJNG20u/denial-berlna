@@ -362,6 +362,23 @@ static int arm_physical(struct target *t, int misc_fd, uint64_t epoch)
 	return ioctl(misc_fd, BERLNA_PHYSICAL_IOC_ARM, &arm) ? -1 : 0;
 }
 
+static int finish_physical(int fd, uint64_t epoch)
+{
+	struct berlna_physical_epoch proof = {
+		.version = BERLNA_PHYSICAL_ABI_VERSION, .epoch = epoch,
+	};
+	int flag = open("/run/readback-done", O_CREAT | O_EXCL | O_WRONLY | O_CLOEXEC, 0600);
+	if (flag < 0 || close(flag))
+		return -1;
+	arm_token(proof.gate_token);
+	for (int i = 0; i < 300; i++) {
+		if (!access("/run/finish-ack", F_OK))
+			return ioctl(fd, BERLNA_PHYSICAL_IOC_FINISH, &proof);
+		usleep(10000);
+	}
+	return -1;
+}
+
 static void disarm_physical(int fd)
 {
 	if (fd >= 0) {
@@ -434,7 +451,7 @@ int main(int argc, char **argv)
 		.progress = progress,
 	};
 	rc = install_run(&pins, &ctx, &ops, table, TABLE_BYTES, 1);
-	if (rc) {
+	if (rc || finish_physical(misc_fd, reset_epoch)) {
 		fprintf(stderr, "P10 INSTALL refused failed\n");
 		rc = 7;
 	} else {

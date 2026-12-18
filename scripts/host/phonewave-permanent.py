@@ -17,7 +17,7 @@ out = repo.parent/'denial-berlna-out'
 pw = out/'phonewave-berlna'
 base = pw/'UNSAFE-boot27'
 old = out/'UNSAFE-standalone-installer'
-tail = pw/'UNSAFE-adapted-boot-d3d0361f/tail.erofs'
+config = repo/'denial/phonewave/devices/berlna/boot/tail'
 src = repo/'tools/standalone'
 
 
@@ -65,12 +65,13 @@ def archive(raw, changes):
             if edit is None:
                 continue
             body = edit(body) if callable(edit) else edit
-            if name == 'bin/fastboot':
-                name = 'bin/bindroot'
+            name = {'bin/fastboot': 'bin/bindroot',
+                    'bin/key-held': 'usr/lib/berlna/phone.conf',
+                    'usr/lib/berlna/phonewave-watch': 'usr/lib/berlna/outputs.conf'}.get(name, name)
             if name == 'init':
                 run('sh', '-n', data=body)
         h[54:62] = f'{len(body):08x}'.encode()
-        t.require(len(name)+1 == size, 'name size')
+        h[94:102] = f'{len(name)+1:08x}'.encode()
         buf.extend(h + name.encode() + bytes(1))
         buf.extend(bytes(-len(buf)%4))
         buf.extend(body)
@@ -97,12 +98,14 @@ def package(folder, kernel, installer, parts):
     if installer:
         Path('physical-gate.h').write_bytes((old/'physical-gate.h').read_bytes())
         run(*cc, '-DPHONEWAVE_INSTALL', src/'install.c', src/'install-core.c', src/'sha256.c', '-o', 'install')
+        run(*cc, src/'thermal-witness.c', '-o', 'guard')
         raw = archive((old/'archive.cpio').read_bytes(), {'usr/bin/install': Path('install').read_bytes(),
-                      'init': (src/'installer-init').read_bytes()})
+                      'init': (src/'installer-init').read_bytes(), 'usr/bin/thermal-witness': Path('guard').read_bytes()})
     else:
-        run(*cc, '-DPHONEWAVE_ROOT', src/'target.c', src/'sha256.c', '-o', 'bindroot')
+        run(*cc, '-DPHONEWAVE_ROOT', src/'target.c', '-o', 'bindroot')
         raw = archive(run('zstd', '-qdc', base/'frame.zst'), {'init': installed_init,
-                      'bin/fastboot': Path('bindroot').read_bytes(), 'usr/lib/berlna/phonewave-watch': None})
+                      'bin/fastboot': Path('bindroot').read_bytes(), 'bin/key-held': (config/'phone.conf').read_bytes(),
+                      'usr/lib/berlna/phonewave-watch': (config/'denial/outputs.conf').read_bytes()})
     frame = run('zstd', '-q', '-19', '-T1', '--zstd=wlog=21', '-c', data=raw)
     t.require(run('zstd', '-qdc', data=frame) == raw, 'frame')
     Path('kernel.gz').write_bytes(run('gzip', '-9nc', kernel))
@@ -128,9 +131,6 @@ def package(folder, kernel, installer, parts):
     image = Path(folder.name+'.img')
     image.write_bytes(payload)
     run(sys.executable, '-IB', repo/'tests/check-bootimg-v3.py', 'boot', image, parts['uboot'], 'payload.itb')
-    if not installer:
-        image.write_bytes(payload+tail.read_bytes())
-        run(sys.executable, '-IB', repo/'tests/check-phonewave-bootimg.py', image, parts['uboot'], 'payload.itb', tail)
     log = run(sys.executable, '-IB', repo/'scripts/firmware/memory_contract.py',
               '--abl-fdt', parts['ablfdt'], '--control-dtb', parts['control'], '--payload-dtb', 'payload.dtb',
               '--uboot', parts['uboot'], '--kernel', kernel, '--fit', 'payload.itb', '--initramfs', rd,
@@ -145,14 +145,12 @@ if __name__ == '__main__':
     os.umask(0o077)
     os.environ['SOURCE_DATE_EPOCH'] = '1765584000'
     installed, physical = [Path(x).resolve()/'UNREVIEWED-Image' for x in sys.argv[1:]]
-    pin(installed, 'a823a53f59c5b6b509f4013c716ad92bd90ec8baa5e17892b3b1e715f031a559')
-    pin(physical, '05edc4b36680ae5482a860891addda283fe7a04adbae179c4727fca530098845')
+    pin(installed, '2456f643f5d0bffda6ca90b0b61699603591884e6cfdb81cf9bcdb1779a03c7d')
+    pin(physical, '0ab885736ac18aec5f1c8511af6eee9e7692e867d0f54e5cc3f0b7f7c6a89984')
     pin(base/'SHA256SUMS', '87b3878bcceefbf45ad78f0cb3a1a7967f9e0fd474127acb264da96dbbd6970c')
     pin(old/'SHA256SUMS', 'a1f1079993004c9caf9eed033c24166fa7a12f6074b4df3ff28786af9ca6d8f4')
     for source in (base, old):
         sp.run(['sha256sum', '--quiet', '-c', 'SHA256SUMS'], cwd=source, check=True)
-    pin(tail, '46ddf69bd13f74e2ba023717ca6540358bcada0e2db449c0a13fca9d2aa5c194')
-    run(pw/'tools/fsck.erofs', tail)
     pin(pw/'UNSAFE-boot26/payload.its', '76f829d0d91e267999c6ac0065480d873e74c82ba63948e370081a5f030c7b8b')
     parts = {}
     for line in (repo/'kernel/phase8/p8-g2.inputs').read_text().splitlines():

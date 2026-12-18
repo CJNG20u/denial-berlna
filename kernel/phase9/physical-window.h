@@ -207,11 +207,12 @@ static bool berlna_physical_shutdown_flush(struct ufs_hba *hba,
 	if ((berlna_physical_accepted ||
 	     READ_ONCE(berlna_physical_boot_done)) &&
 	    hba == berlna_physical_window.controller &&
-	    system_state == SYSTEM_POWER_OFF && hba->shutting_down &&
+	    system_state == SYSTEM_POWER_OFF &&
 	    cmd->device->lun == 4 && !cmd->device->channel && !cmd->device->id &&
 	    req_op(rq) == REQ_OP_DRV_IN && (rq->rq_flags & RQF_PM) &&
-	    cmd->cmd_len == 10 && cmd->cmnd[0] == SYNCHRONIZE_CACHE &&
-	    !memchr_inv(cmd->cmnd + 1, 0, 9) &&
+	    ((cmd->cmd_len == 10 && cmd->cmnd[0] == SYNCHRONIZE_CACHE) ||
+	     (cmd->cmd_len == 16 && cmd->cmnd[0] == SYNCHRONIZE_CACHE_16)) &&
+	    !memchr_inv(cmd->cmnd + 1, 0, cmd->cmd_len - 1) &&
 	    cmd->sc_data_direction == DMA_NONE && !scsi_bufflen(cmd))
 		ok = true;
 	spin_unlock_irqrestore(&berlna_physical_lock, flags);
@@ -417,6 +418,30 @@ static long berlna_physical_ioctl(struct file *file, unsigned int cmd,
 		if (copy_to_user((void __user *)arg, &proof, sizeof(proof)))
 			return -EFAULT;
 		return 0;
+	case BERLNA_PHYSICAL_IOC_FINISH:
+		if (copy_from_user(&proof, (void __user *)arg, sizeof(proof)) ||
+		    proof.version != BERLNA_PHYSICAL_ABI_VERSION || proof.reserved ||
+		    !gate_token_ok(proof.gate_token))
+			return -EINVAL;
+		mutex_lock(&berlna_physical_mutex);
+		spin_lock_irqsave(&berlna_physical_lock, flags);
+		now = ktime_get_boottime_ns() / 1000000;
+		result = -EPERM;
+		if (berlna_physical_owner == file && berlna_physical_target &&
+		    proof.epoch == berlna_physical_epoch && !berlna_physical_faulted &&
+		    berlna_physical_accepted && berlna_physical_boot_done &&
+		    !berlna_physical_window.armed && berlna_physical_window.completed &&
+		    berlna_physical_window.accepted_bytes == install_span_bytes(&berlna_physical_window) &&
+		    berlna_physical_thermal_ms && now - berlna_physical_thermal_ms < BERLNA_PHYSICAL_THERMAL_MS &&
+		    READ_ONCE(file_bdev(berlna_physical_target)->bd_disk->diskseq) ==
+			berlna_physical_window.diskseq) {
+			berlna_physical_window.completed = 0;
+			berlna_physical_accepted = false;
+			result = 0;
+		}
+		spin_unlock_irqrestore(&berlna_physical_lock, flags);
+		mutex_unlock(&berlna_physical_mutex);
+		return result;
 	case BERLNA_PHYSICAL_IOC_DISARM:
 		mutex_lock(&berlna_physical_mutex);
 		if (berlna_physical_owner != file) {

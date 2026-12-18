@@ -66,30 +66,25 @@ ifname=$(cat "$G/functions/ncm.usb0/ifname") &&
     ip link set "$ifname" up && ip addr add 172.16.42.1/24 dev "$ifname" || stop link
 timeout -s KILL 20 sh -c 'until [ "$(cat /sys/class/udc/*/state)" = configured ]; do sleep 1; done' ||
     stop host
-touch /run/usb-ready
-timeout -s KILL 5 sh -c 'cat /run/markers >/dev/ttyGS0' || stop monitor
-/usr/bin/thermal-witness >/dev/ttyGS0 2>&1 &
+# Keep ttyGS0 exclusively with the guard through its last heartbeat.
+/usr/bin/thermal-witness </dev/ttyGS0 >/dev/ttyGS0 2>/dev/kmsg &
 w=$!
-sleep 1
+timeout -s KILL 5 sh -c 'until [ -e /run/guard-ready ]; do sleep 1; done' || stop monitor
 kill -0 "$w" 2>/dev/null || stop witness
 marker "INSTALL READY bounded-userdata"
-/usr/bin/install "$node" 172.16.42.2 8080 >/dev/ttyGS0 2>&1 &
+/usr/bin/install "$node" 172.16.42.2 8080 >/dev/kmsg 2>&1 &
 ipid=$!
 while kill -0 "$ipid" 2>/dev/null; do
-    if ! kill -0 "$w" 2>/dev/null; then
-        kill "$ipid" 2>/dev/null
-        wait "$ipid" 2>/dev/null
+    if ! kill -0 "$w" 2>/dev/null && [ ! -e /run/finish-ack ]; then
+        kill -KILL "$ipid" 2>/dev/null
         stop thermal
     fi
     sleep 1
 done
-wait "$ipid"
-status=$?
-kill "$w" 2>/dev/null
-wait "$w" 2>/dev/null
-echo "P10 INSTALL STATUS $status" >/dev/ttyGS0
-sync
-[ "$status" = 0 ] || stop install-"$status"
+wait "$ipid" || stop install
+wait "$w" || stop guard
+[ -e /run/finish-ack ] || stop unconfirmed
+touch /run/usb-ready
 marker "INSTALL COMPLETE readback=verified"
 poweroff -f
 while :; do sleep 1; done

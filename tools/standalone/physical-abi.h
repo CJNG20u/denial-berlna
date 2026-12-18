@@ -57,6 +57,7 @@ struct berlna_physical_epoch {
 	uint64_t epoch;
 	char gate_token[BERLNA_PHYSICAL_GATE_LEN];
 };
+#define BERLNA_PHYSICAL_IOC_FINISH _IOW(BERLNA_PHYSICAL_IOC_MAGIC, 5, struct berlna_physical_epoch)
 #define BERLNA_PHYSICAL_IOC_EPOCH \
 	_IOWR(BERLNA_PHYSICAL_IOC_MAGIC, 4, struct berlna_physical_epoch)
 #endif

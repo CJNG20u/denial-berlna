@@ -46,6 +46,18 @@ static bool installed_io(struct ufs_hba *hba, struct scsi_cmnd *cmd)
 	res = platform_get_resource(to_platform_device(hba->dev), IORESOURCE_MEM, 0);
 	if (!res || res->start != 0x1d84000)
 		return false;
+	/* sd_shutdown issues a PM passthrough before controller shutdown. */
+	if (req_op(rq) == REQ_OP_DRV_IN) {
+		const u8 *c = cmd->cmnd;
+
+		return (system_state == SYSTEM_POWER_OFF || system_state == SYSTEM_RESTART ||
+			system_state == SYSTEM_HALT) && (rq->rq_flags & RQF_PM) &&
+			cmd->device->lun == 4 && !cmd->device->channel && !cmd->device->id &&
+			!scsi_bufflen(cmd) && cmd->sc_data_direction == DMA_NONE &&
+			((cmd->cmd_len == 10 && c[0] == SYNCHRONIZE_CACHE) ||
+			 (cmd->cmd_len == 16 && c[0] == SYNCHRONIZE_CACHE_16)) &&
+			!memchr_inv(c + 1, 0, cmd->cmd_len - 1);
+	}
 	if (req_op(rq) == REQ_OP_WRITE) {
 		if (hba->shutting_down || hba->pm_op_in_progress)
 			return false;

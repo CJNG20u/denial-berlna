@@ -2347,3 +2347,14 @@ flush failure, readback and neighboring regions. Diskless negative boots
 of both packed kernel/ramdisk pairs powered down on missing binding or
 missing installer mode. No positive physical write or installed boot test.
 CI not run. [Candidate and remaining gates](phonewave-install.md).
+
+**Verified, 33761e9 independent Codex CLI review NO-GO** —
+[findings and revised artifacts](phonewave-install.md). Host-only follow-up
+added a final monitored kernel check, guarded shutdown sync and an
+independent tail-free bootstrap. Same r6 config and #27 geometry.
+The extended check-phonewave-permanent.sh ARM64 read-only fixture passed
+official ext4 mount and FIT firmware publication without boot_a. It calls
+the mount function on virtio, bypassing the physical GPT path. Local
+test-phonewave-install-monitor.py passed. No CI or device operation.
+Host AVB descriptor comparison of three available Android boot candidates
+found zero exact matches for the signed 54415360-byte slot-A extent.

@@ -14,18 +14,20 @@ done
 [ -f /newroot/usr/lib/phonewave-system/root ] &&
     [ -x /newroot/usr/lib/systemd/systemd ] || stop root
 release=$(uname -r)
-modules=/newroot/usr/lib/modules/$release
-[ -d "$modules/firmware" ] || stop firmware
+# Keep #27's exact early firmware available after switch_root frees initramfs.
+# The same FIT can start before boot_a is replaced. No boot partition mount.
+modules=/run/berlna-modules/$release
+mkdir -p "$modules/denial" &&
+    cp -a /lib/firmware "$modules/" &&
+    cp /usr/lib/berlna/phone.conf "$modules/" &&
+    cp /usr/lib/berlna/outputs.conf "$modules/denial/" &&
+    mount -o bind /run/berlna-modules /newroot/usr/lib/modules &&
+    mount -o remount,bind,ro /newroot/usr/lib/modules || stop firmware
 echo -n /usr/lib/modules/$release/firmware >/sys/module/firmware_class/parameters/path || stop path
-if [ -d "$modules/systemd/system" ]; then
-    mkdir -p /run/systemd/system &&
-        cp -a "$modules/systemd/system/." /run/systemd/system/ || stop units
-fi
-[ ! -x "$modules/libexec/stock-firmware" ] || stop unexpected-helper
 for udc in /sys/class/udc/*; do
     [ -d "$udc" ] && echo "${udc##*/}" >"$g/UDC" && break
 done
-mark "verified userdata and boot_a tail, starting systemd"
+mark "verified userdata and FIT firmware, starting systemd"
 for m in /dev /proc /sys /run; do
     mount --move "$m" "/newroot$m" || stop move
 done
