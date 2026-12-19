@@ -1,0 +1,138 @@
+From e3ee0a42788470931d97cf535c66ea6df813a90f Mon Sep 17 00:00:00 2001
+From: Ulises Sierra <noreply@denial-berlna.invalid>
+Date: Sat, 19 Dec 2026 07:37:04 -0500
+Subject: [PATCH 19/20] misc: tee-fp: add the Egis ET516
+
+Motorola's ets_fps_mmi holds an Egis ET5xx in reset for 30 ms and waits
+20 ms after release; give the match data a reset time (10 ms when unset,
+as before) and add egistec,et516 with those timings, and its binding.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ .../bindings/misc/egistec,et516.yaml          | 54 +++++++++++++++++++
+ drivers/misc/tee-fp.c                         | 14 ++++-
+ 2 files changed, 66 insertions(+), 2 deletions(-)
+ create mode 100644 Documentation/devicetree/bindings/misc/egistec,et516.yaml
+
+diff --git a/Documentation/devicetree/bindings/misc/egistec,et516.yaml b/Documentation/devicetree/bindings/misc/egistec,et516.yaml
+new file mode 100644
+index 000000000..2c7388916
+--- /dev/null
++++ b/Documentation/devicetree/bindings/misc/egistec,et516.yaml
+@@ -0,0 +1,54 @@
++# SPDX-License-Identifier: (GPL-2.0-only OR BSD-2-Clause)
++%YAML 1.2
++---
++$id: http://devicetree.org/schemas/misc/egistec,et516.yaml#
++$schema: http://devicetree.org/meta-schemas/core.yaml#
++
++title: Egis ET516 capacitive fingerprint platform control
++
++maintainers:
++  - Ulises Sierra <noreply@denial-berlna.invalid>
++
++description: |
++  Power, reset and interrupt wiring for an Egis ET5xx capacitive
++  fingerprint sensor. The secure world owns the SPI bus; biometric
++  commands go to the signed trusted application through the TEE
++  subsystem.
++
++properties:
++  compatible:
++    const: egistec,et516
++
++  reset-gpios:
++    maxItems: 1
++    description: Active-low sensor reset.
++
++  interrupt-gpios:
++    maxItems: 1
++    description: Active-high sensor interrupt, sampled on the rising edge.
++
++  vdd-supply:
++    description: Sensor supply.
++
++  pinctrl-0: true
++  pinctrl-names:
++    const: default
++
++required:
++  - compatible
++  - reset-gpios
++  - interrupt-gpios
++  - vdd-supply
++
++additionalProperties: false
++
++examples:
++  - |
++    #include <dt-bindings/gpio/gpio.h>
++
++    fingerprint {
++        compatible = "egistec,et516";
++        reset-gpios = <&tlmm 35 GPIO_ACTIVE_LOW>;
++        interrupt-gpios = <&tlmm 34 GPIO_ACTIVE_HIGH>;
++        vdd-supply = <&vreg_l9c>;
++    };
+diff --git a/drivers/misc/tee-fp.c b/drivers/misc/tee-fp.c
+index 83c3394d0..9fb787948 100644
+--- a/drivers/misc/tee-fp.c
++++ b/drivers/misc/tee-fp.c
+@@ -33,6 +33,7 @@
+ 
+ struct tee_fp_data {
+ 	unsigned int settle_us;
++	unsigned int reset_us; /* Reset held asserted; 10 ms when zero. */
+ 	bool retain_in_suspend;
+ };
+ 
+@@ -40,6 +41,7 @@ struct tee_fp {
+ 	struct device *dev;
+ 	struct miscdevice misc;
+ 	unsigned int settle_us; /* After reset is released. */
++	unsigned int reset_us; /* While reset is asserted. */
+ 	bool retain_in_suspend;
+ 	struct mutex lock; /* Serializes control, close and removal. */
+ 	struct kref ref;
+@@ -61,9 +63,9 @@ static void tee_fp_free(struct kref *ref)
+ 
+ static void tee_fp_reset(struct tee_fp *fp)
+ {
+-	/* Physical low for 10 ms, then high while the sensor settles. */
++	/* Physical low, then high while the sensor settles. */
+ 	gpiod_set_value_cansleep(fp->reset, 1);
+-	usleep_range(10000, 10100);
++	usleep_range(fp->reset_us, fp->reset_us + 100);
+ 	gpiod_set_value_cansleep(fp->reset, 0);
+ 	usleep_range(fp->settle_us, fp->settle_us + 1000);
+ 	fp->reset_sequence++;
+@@ -266,6 +268,7 @@ static int tee_fp_probe(struct platform_device *pdev)
+ 	init_waitqueue_head(&fp->wait);
+ 	atomic_set(&fp->sequence, 0);
+ 	fp->settle_us = data->settle_us;
++	fp->reset_us = data->reset_us ?: 10000;
+ 	fp->retain_in_suspend = data->retain_in_suspend;
+ 	fp->reset = devm_gpiod_get(dev, "reset", GPIOD_OUT_HIGH);
+ 	if (IS_ERR(fp->reset)) {
+@@ -394,11 +397,18 @@ static const struct tee_fp_data tee_fp_10ms_data = {
+ 	.settle_us = 10000,
+ };
+ 
++/* Motorola's ets_fps_mmi: reset low 30 ms, then 20 ms before use. */
++static const struct tee_fp_data tee_fp_egis_data = {
++	.settle_us = 20000,
++	.reset_us = 30000,
++};
++
+ static const struct of_device_id tee_fp_of_match[] = {
+ 	/*
+ 	 * Stock gf_hw_reset settles 5 ms, anc_reset 10 ms, and goodixfp
+ 	 * 10 ms when the sensor is opened.
+ 	 */
++	{ .compatible = "egistec,et516", .data = &tee_fp_egis_data },
+ 	{ .compatible = "fpc,fpc1542", .data = &tee_fp_5ms_retain_data },
+ 	{ .compatible = "goodix,g3s", .data = &tee_fp_5ms_retain_data },
+ 	{ .compatible = "goodix,gf3626", .data = &tee_fp_5ms_retain_data },
+-- 
+2.56.0
+

@@ -2708,3 +2708,18 @@ Fingerprint: `modem_a` carries both Egis (`egtzappf`) and Goodix
   is left out of the profile.
 - Still open: second microphone, USB-C headset, fingerprint (Egis), camera,
   modem/SIM (deferred by the owner).
+
+## 2026-12-19 · Phase 11d: second microphone, fingerprint kernel side
+
+- Second microphone: the SoundWire master opens each port with the codec
+  port's own channel mask, so ADC2 (WCD937x port 2 mapped to master port 1)
+  arrives on master port 1 channel 1, TX macro input SWR_MIC0, like ADC1.
+  Patch 0018 routes ADC2_OUTPUT to "TX SWR_ADC0"; UCM Mic2 reads "ADC0".
+  Both microphones record (one at a time).
+- Fingerprint: berlna's sensor is an Egis ET5xx (stock `egistec,et516`,
+  Android ran `ets_hal`; trusted app `egtzappf` in `modem_a`). Patches
+  0019-0020 add it to `tee-fp` with Motorola's reset timing (30 ms low,
+  20 ms settle) and the DT node (reset gpio35, interrupt gpio34, L9C 3.0 V).
+  `boot-8.img` (`7.3.7-devices8-berlna`) on `boot_b`: `/dev/tee_fp` present.
+- Next: an Egis worker for Denial's fingerprint stack, speaking the
+  trusted app's command format (read statically from the vendor HAL).

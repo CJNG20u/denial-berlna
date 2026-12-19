@@ -1,0 +1,46 @@
+From 1da6631f79baa099a114ef409955647af977176e Mon Sep 17 00:00:00 2001
+From: Ulises Sierra <noreply@denial-berlna.invalid>
+Date: Sat, 19 Dec 2026 07:34:23 -0500
+Subject: [PATCH 18/20] arm64: dts: qcom: sm7325-motorola-berlna: route the
+ second microphone
+
+The SoundWire master enables, per master port, the channel mask of the
+codec port mapped to it, so ADC2 (WCD937x port 2, mapped to master port
+1) arrives on master port 1 channel 1: TX macro input SWR_MIC0, as ADC1.
+Read through "TX SMIC MUX0" ADC1 the second microphone was silent; route
+ADC2_OUTPUT to "TX SWR_ADC0" as well.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ arch/arm64/boot/dts/qcom/sm7325-motorola-berlna.dts | 8 +++++++-
+ 1 file changed, 7 insertions(+), 1 deletion(-)
+
+diff --git a/arch/arm64/boot/dts/qcom/sm7325-motorola-berlna.dts b/arch/arm64/boot/dts/qcom/sm7325-motorola-berlna.dts
+index 801830688..8ced8f0c4 100644
+--- a/arch/arm64/boot/dts/qcom/sm7325-motorola-berlna.dts
++++ b/arch/arm64/boot/dts/qcom/sm7325-motorola-berlna.dts
+@@ -1402,6 +1402,12 @@ dai@2 {
+ };
+ 
+ &sound {
++	/*
++	 * The SoundWire master gives each WCD937x port its own channel mask,
++	 * so ADC2 (codec port 2, mapped to master port 1) arrives as master
++	 * port 1 channel 1, the same TX macro input as ADC1 (SWR_MIC0): both
++	 * microphones feed "TX SWR_ADC0", one at a time.
++	 */
+ 	audio-routing =
+ 		"AMIC1", "MIC BIAS1",
+ 		"AMIC2", "MIC BIAS2",
+@@ -1410,7 +1416,7 @@ &sound {
+ 		"IN2_HPHR", "HPHR_OUT",
+ 		"IN3_AUX", "AUX_OUT",
+ 		"TX SWR_ADC0", "ADC1_OUTPUT",
+-		"TX SWR_ADC1", "ADC2_OUTPUT";
++		"TX SWR_ADC0", "ADC2_OUTPUT";
+ 
+ 	mm2-dai-link {
+ 		link-name = "MultiMedia2";
+-- 
+2.56.0
+

@@ -1,0 +1,92 @@
+From a7614c4747ca04ba80514acc858179bb5e2fdf8f Mon Sep 17 00:00:00 2001
+From: Ulises Sierra <noreply@denial-berlna.invalid>
+Date: Sat, 19 Dec 2026 07:37:04 -0500
+Subject: [PATCH 20/20] arm64: dts: qcom: sm7325-motorola-berlna: add the
+ fingerprint sensor
+
+The Egis ET5xx on the power key: reset gpio35, interrupt gpio34, supply
+L9C at the 3.0 V Motorola sets, through tee-fp; the secure world owns its
+SPI bus. Enable CONFIG_TEE_FP.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ .../boot/dts/qcom/sm7325-motorola-berlna.dts  | 39 +++++++++++++++++++
+ devices/berlna/kernel.config                  |  1 +
+ 2 files changed, 40 insertions(+)
+
+diff --git a/arch/arm64/boot/dts/qcom/sm7325-motorola-berlna.dts b/arch/arm64/boot/dts/qcom/sm7325-motorola-berlna.dts
+index 8ced8f0c4..a46507265 100644
+--- a/arch/arm64/boot/dts/qcom/sm7325-motorola-berlna.dts
++++ b/arch/arm64/boot/dts/qcom/sm7325-motorola-berlna.dts
+@@ -1313,6 +1313,14 @@ vreg_l17b: ldo17 {
+ 	};
+ 
+ 	regulators-1 {
++		/* yupik pm8350c_l9: 2.7-3.544 V; Motorola sets 3.0 V for the sensor */
++		vreg_l9c: ldo9 {
++			regulator-name = "vreg_l9c";
++			regulator-min-microvolt = <3000000>;
++			regulator-max-microvolt = <3000000>;
++			regulator-initial-mode = <RPMH_REGULATOR_MODE_HPM>;
++		};
++
+ 		/* yupik pm8350c_bob: 3.008-3.960 V */
+ 		vreg_bob: bob {
+ 			regulator-name = "vreg_bob";
+@@ -1324,6 +1332,21 @@ vreg_bob: bob {
+ };
+ 
+ / {
++	/*
++	 * Egis ET5xx side fingerprint sensor (stock "egistec,et516", et528):
++	 * the secure world owns its SPI bus and the egtzappfingerprint trusted
++	 * app drives it; Linux powers it and reports the interrupt.
++	 */
++	fingerprint {
++		compatible = "egistec,et516";
++		reset-gpios = <&tlmm 35 GPIO_ACTIVE_LOW>;
++		interrupt-gpios = <&tlmm 34 GPIO_ACTIVE_HIGH>;
++		vdd-supply = <&vreg_l9c>;
++
++		pinctrl-0 = <&fingerprint_default>;
++		pinctrl-names = "default";
++	};
++
+ 	wcd9370: audio-codec-0 {
+ 		compatible = "qcom,wcd9370-codec";
+ 
+@@ -1493,6 +1516,22 @@ wcd937x_tx: codec@0,3 {
+ 
+ &tlmm {
+ 	/* stock wcd93xx_reset_active */
++	fingerprint_default: fingerprint-default-state {
++		irq-pins {
++			pins = "gpio34";
++			function = "gpio";
++			drive-strength = <2>;
++			bias-pull-down;
++		};
++
++		reset-pins {
++			pins = "gpio35";
++			function = "gpio";
++			drive-strength = <2>;
++			bias-disable;
++		};
++	};
++
+ 	wcd_reset_n: wcd-reset-n-active-state {
+ 		pins = "gpio83";
+ 		function = "gpio";
+diff --git a/devices/berlna/kernel.config b/devices/berlna/kernel.config
+index de95ab58c..c232370cc 100644
+--- a/devices/berlna/kernel.config
++++ b/devices/berlna/kernel.config
+@@ -44,3 +44,4 @@ CONFIG_ANDROID_BINDERFS=y
+ 
+ # Loudspeaker: one AW882xx (product ID 0x1852) on the senary MI2S
+ CONFIG_SND_SOC_AW882XX_1852=m
++CONFIG_TEE_FP=m
+-- 
+2.56.0
+
