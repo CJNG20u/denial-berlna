@@ -1,0 +1,11 @@
+[Trigger]
+Operation = Install
+Operation = Upgrade
+Type = Path
+Target = usr/lib/libfprint-2.so.2.0.0
+Target = usr/lib/phonewave-fingerprint/qseecom-secure-storage
+
+[Action]
+Description = Restoring the berlna Egis fingerprint files...
+When = PostTransaction
+Exec = /usr/local/bin/berlna-fingerprint-restore

@@ -1,0 +1,19 @@
+#!/bin/sh
+# Put the berlna Egis fingerprint files back after a package update replaced
+# them. Copies live in /usr/local/lib/berlna-fingerprint with a SHA256SUMS
+# manifest; a file is restored only when the installed copy differs.
+set -u
+D=/usr/local/lib/berlna-fingerprint
+[ -f "$D/SHA256SUMS" ] || { echo "berlna-fingerprint: no stash, nothing restored"; exit 0; }
+restored=0
+while read -r sum path; do
+	src="$D/$(basename "$path")"
+	[ -f "$src" ] || { echo "berlna-fingerprint: missing $src"; continue; }
+	echo "$sum  $src" | sha256sum -c --status || { echo "berlna-fingerprint: $src corrupt, skipped"; continue; }
+	if ! echo "$sum  $path" | sha256sum -c --status 2>/dev/null; then
+		install -m755 "$src" "$path.berlna-new" && mv -f "$path.berlna-new" "$path" &&
+			{ echo "berlna-fingerprint: restored $path"; restored=1; }
+	fi
+done < "$D/SHA256SUMS"
+[ "$restored" = 1 ] && { ldconfig; echo "berlna-fingerprint: reboot to use the restored fingerprint files"; }
+exit 0

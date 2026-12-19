@@ -53,3 +53,13 @@ and `egis-worker`.
 Build (static, aarch64), against UAPI headers carrying `linux/tee_fp.h` and
 `linux/qcom_qseecom.h`, with `goodix/goodix-authorization.h` on the path:
 `cc -O2 -static -pthread egis.c egis-gpfs.c egis-worker.c -o egis-worker`.
+
+## Surviving package updates
+
+`libfprint-2.so.2.0.0` and `qseecom-secure-storage` are hand-built replacements of files owned by
+`libfprint-phonewave` and `fingerprint-phonewave`; `egis-worker` is owned by no package. Copies of
+all three, with a `SHA256SUMS` manifest, live in `/usr/local/lib/berlna-fingerprint`. The pacman
+hook `pacman/90-berlna-fingerprint.hook` (installed in `/etc/pacman.d/hooks`) runs
+`pacman/berlna-fingerprint-restore` (installed in `/usr/local/bin`) after either package is
+installed or upgraded, putting back each file whose hash differs. It restarts nothing; reboot to
+use the restored files. Refresh the stash whenever a file is rebuilt on purpose.

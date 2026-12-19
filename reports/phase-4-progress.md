@@ -2823,3 +2823,6 @@ Fingerprint: `modem_a` carries both Egis (`egtzappf`) and Goodix
 - Depth OV02B1B deferred: 8-bit paged registers (0xfd), 0x7a (8-bit), id 0x2b at 0x03, 1 lane,
   1600x1200; init/mode/stream lists decode from the module, but exposure and gain registers live
   in com.qti.sensor.mot_ov02b1b.so (not in the module), so a driver needs that library read first.
+- Fingerprint parts survive updates (2026-12-19): stash in /usr/local/lib/berlna-fingerprint +
+  pacman PostTransaction hook restoring libfprint and qseecom-secure-storage after their packages
+  change (restore path tested on a scratch copy). User confirmed the heat-model fix.
