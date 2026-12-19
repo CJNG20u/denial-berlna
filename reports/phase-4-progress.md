@@ -2817,3 +2817,9 @@ Fingerprint: `modem_a` carries both Egis (`egtzappf`) and Goodix
   overheating": libfprint's simulated heat model (3 min hot / 9 min cold) tripped because the Egis
   worker keeps the device active while locked. uff now sets temp_hot_seconds = -1 (patch updated;
   libfprint rebuilt and installed on the phone).
+- Camera independence: patch 0030 links each sensor to its CSIPHY and registers its nodes when it
+  binds, so one sensor that fails to probe no longer hides the others. devices-16 / boot-17
+  (sha256 adeef6f3...9d78) built, not yet flashed.
+- Depth OV02B1B deferred: 8-bit paged registers (0xfd), 0x7a (8-bit), id 0x2b at 0x03, 1 lane,
+  1600x1200; init/mode/stream lists decode from the module, but exposure and gain registers live
+  in com.qti.sensor.mot_ov02b1b.so (not in the module), so a driver needs that library read first.
