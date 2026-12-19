@@ -44,4 +44,7 @@ int egis_call(struct egis *e, struct egis_call *c, int32_t *code);
 int egis_opcode(struct egis *e, uint8_t *block1, int irq_timeout_ms);
 int egis_reset(struct egis *e);
 int egis_wait_irq(struct egis *e, int timeout_ms);
+/* The sensor interrupt's file: readable when one fired; egis_take_irq consumes it. */
+int egis_irq_fd(struct egis *e);
+int egis_take_irq(struct egis *e);
 #endif

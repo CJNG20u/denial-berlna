@@ -1,7 +1,8 @@
 /* SPDX-License-Identifier: LGPL-2.1-or-later */
 #define _GNU_SOURCE
 #include "egis.h"
-#include <linux/qcom_qseecom.h>
+#include "egis-gpfs.h"
+#include "qcom_qseecom.h"
 #include <errno.h>
 #include <fcntl.h>
 #include <limits.h>
@@ -25,8 +26,6 @@
 #define FS_SIZE		(20 * 1024)
 #define GP_ID		0x7000
 #define GP_SIZE		(504 * 1024)
-#define GP_NAME		256
-#define STOCK_DIR	"/data/vendor_de/0/fpdata/"
 
 struct listener {
 	struct egis *e;
@@ -52,90 +51,6 @@ static void wake(int sig) { (void)sig; }
 static void put32(uint8_t *p, uint32_t v) { memcpy(p, &v, 4); }
 static uint32_t get32(const uint8_t *p) { uint32_t v; memcpy(&v, p, 4); return v; }
 
-/* Stock keeps its files in STOCK_DIR; keep them, by base name, in store. */
-static int store_name(const char *path, char *name, size_t cap)
-{
-	if (!memchr(path, 0, GP_NAME) || strncmp(path, STOCK_DIR, strlen(STOCK_DIR)))
-		return -EACCES;
-	const char *base = path + strlen(STOCK_DIR);
-	if (!*base || strlen(base) >= cap || strchr(base, '/') || base[0] == '.')
-		return -EACCES;
-	strcpy(name, base);
-	return 0;
-}
-
-static int gp_serve(struct egis *e, uint8_t *m)
-{
-	uint32_t cmd = get32(m);
-	char name[NAME_MAX + 1], to[NAME_MAX + 1];
-	int32_t err = 0;
-	uint32_t done = 0;
-	uint8_t *data = NULL;
-	int r = store_name((char *)m + 4, name, sizeof(name));
-
-	if (cmd == 0xc) {			/* GPFS version */
-		memset(m, 0, 12); put32(m, cmd); put32(m + 4, 2);
-		return 0;
-	}
-	if (r) {
-		err = EACCES;
-		goto reply;
-	}
-	switch (cmd) {
-	case 0: {				/* read */
-		int32_t off = (int32_t)get32(m + 4 + GP_NAME);
-		uint32_t count = get32(m + 8 + GP_NAME);
-		if (off < 0 || count > GP_SIZE - 12) { err = EINVAL; break; }
-		int fd = openat(e->store, name, O_RDONLY | O_CLOEXEC | O_NOFOLLOW);
-		if (fd < 0) { err = errno; break; }
-		data = malloc(count ? count : 1);
-		ssize_t n = data ? pread(fd, data, count, off) : -1;
-		if (n < 0) err = data ? errno : ENOMEM; else done = n;
-		close(fd);
-		break;
-	}
-	case 1: {				/* write */
-		int32_t off = (int32_t)get32(m + 4 + GP_NAME);
-		uint32_t count = get32(m + 8 + GP_NAME);
-		if (off < 0 || count > GP_SIZE - (16 + GP_NAME)) { err = EINVAL; break; }
-		char tmp[NAME_MAX + 8];
-		snprintf(tmp, sizeof(tmp), ".%s.new", name);
-		/* Whole-file writes at offset 0 replace the file atomically. */
-		int fd = off ? openat(e->store, name, O_WRONLY | O_CREAT | O_CLOEXEC | O_NOFOLLOW, 0600)
-			     : openat(e->store, tmp, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC | O_NOFOLLOW, 0600);
-		if (fd < 0) { err = errno; break; }
-		ssize_t n = pwrite(fd, m + 16 + GP_NAME, count, off);
-		if (n < 0 || fsync(fd)) err = errno; else done = n;
-		close(fd);
-		if (!err && !off && renameat(e->store, tmp, e->store, name)) err = errno;
-		if (!err) fsync(e->store);
-		break;
-	}
-	case 2:					/* remove */
-		if (unlinkat(e->store, name, 0) && errno != ENOENT) err = errno;
-		fsync(e->store);
-		break;
-	case 3:					/* rename */
-		if (store_name((char *)m + 4 + GP_NAME, to, sizeof(to))) { err = EACCES; break; }
-		if (renameat(e->store, name, e->store, to)) err = errno;
-		fsync(e->store);
-		break;
-	default:
-		err = ENOSYS;
-	}
-reply:
-	if (e->verbose)
-		fprintf(stderr, "egis: gp cmd %u %s -> err %d bytes %u\n", cmd,
-			r ? "(refused path)" : name, err, done);
-	memset(m, 0, 12);
-	put32(m, cmd); put32(m + 4, err); put32(m + 8, done);
-	if (data) {
-		memcpy(m + 12, data, done);
-		free(data);
-	}
-	return 0;
-}
-
 static int fs_serve(struct egis *e, uint8_t *m)
 {
 	uint32_t cmd = get32(m);
@@ -158,7 +73,7 @@ static void *listener_thread(void *arg)
 			if (errno == EINTR || errno == EAGAIN) continue;
 			break;
 		}
-		io.status = l->id == GP_ID ? gp_serve(l->e, l->buf) : fs_serve(l->e, l->buf);
+		io.status = l->id == GP_ID ? egis_gpfs(l->e->store, l->buf, l->size, l->e->verbose) : fs_serve(l->e, l->buf);
 		if (ioctl(l->fd, QCOM_QSEECOM_IOC_LISTENER_REPLY, &io))
 			fprintf(stderr, "egis: listener %#x reply: %m\n", l->id);
 	}
@@ -195,6 +110,16 @@ int egis_wait_irq(struct egis *e, int timeout_ms)
 	return 0;
 }
 
+int egis_irq_fd(struct egis *e) { return e->fp; }
+
+int egis_take_irq(struct egis *e)
+{
+	uint32_t seq;
+	if (read(e->fp, &seq, sizeof(seq)) != sizeof(seq)) return -EIO;
+	e->irq_seq = seq;
+	return 0;
+}
+
 struct egis *egis_open(const char *app_path, const char *store_dir, bool verbose)
 {
 	struct egis *e = calloc(1, sizeof(*e));
@@ -220,9 +145,17 @@ struct egis *egis_open(const char *app_path, const char *store_dir, bool verbose
 		l->buf = calloc(1, l->size);
 		l->fd = open("/dev/qseecom_app", O_RDWR | O_CLOEXEC);
 		struct qcom_qseecom_listener_reg reg = { .listener_id = l->id, .buf_size = l->size };
-		if (!l->buf || l->fd < 0 || ioctl(l->fd, QCOM_QSEECOM_IOC_REGISTER_LISTENER, &reg) ||
-		    pthread_create(&l->thread, NULL, listener_thread, l))
+		if (!l->buf || l->fd < 0) goto fail;
+		if (ioctl(l->fd, QCOM_QSEECOM_IOC_REGISTER_LISTENER, &reg)) {
+			/* qseecom-secure-storage owns 0x7000 and serves our files. */
+			if (l->id == GP_ID && errno == EEXIST) {
+				if (verbose) fprintf(stderr, "egis: GP listener served by secure storage\n");
+				close(l->fd); l->fd = -1; free(l->buf); l->buf = NULL;
+				continue;
+			}
 			goto fail;
+		}
+		if (pthread_create(&l->thread, NULL, listener_thread, l)) goto fail;
 	}
 	e->app = open("/dev/qseecom_app", O_RDWR | O_CLOEXEC);
 	if (e->app < 0 || read_file(app_path, &img, &img_len)) goto fail;

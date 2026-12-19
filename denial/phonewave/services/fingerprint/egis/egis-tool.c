@@ -5,7 +5,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-#define APP "/run/egis/egtzappf.elf"
+#define APP "/run/egis-probe/egtzappf.elf"
 #define STORE "/var/lib/phonewave-fingerprint/egis"
 
 static uint32_t g32(const uint8_t *p, int o) { uint32_t v; memcpy(&v, p + o, 4); return v; }
@@ -76,6 +76,14 @@ int main(int argc, char **argv)
 		printf("list: r=%d code=%d count=%u:", r, code, count);
 		for (uint32_t i = 0; i < count && i < 5; i++) printf(" %u", g32(b2, 0x110 + 4 * i));
 		printf("\n");
+	} else if (!strcmp(op, "challenge")) {
+		/* EXCMD 22 (stock pre_enroll): subcmd 0xe, output at 0x128, length at 0x328. */
+		memset(b2, 0, sizeof(b2));
+		b2[0x124] = 0xe;
+		struct egis_call c = { .cmd = EGIS_EXTRA_COMMAND, .block2 = b2 };
+		r = egis_call(e, &c, &code);
+		uint32_t n = g32(b2, 0x328);
+		printf("challenge: r=%d code=%d len=%u nonzero=%d\n", r, code, n, n == 8 && g32(b2, 0x128) | g32(b2, 0x12c) ? 1 : 0);
 	} else if (!strcmp(op, "remove") && argc > 2) {
 		memset(b2, 0, sizeof(b2));
 		b2[0x124] = 0xb;

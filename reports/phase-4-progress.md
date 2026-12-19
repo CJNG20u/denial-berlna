@@ -2770,3 +2770,19 @@ Fingerprint: `modem_a` carries both Egis (`egtzappf`) and Goodix
 - Recovery: `systemctl disable --now qseecom-gatekeeper.socket qseecom-secure-storage.service`
   returns PIN checks to the software provider; restore the backed-up lock-pin record or unlock
   with the account password and set a new PIN.
+
+## Phase 11h: fingerprint enroll and unlock (2026-12-19)
+- Enrollment and verification work on Motorola's egtzappf through Denial's stack
+  (Settings -> fprintd -> uff driver -> helper -> egis-worker). The owner's PIN is
+  verified by keymaster64; its signed token authorizes enrollment; keymaster64's
+  auth-token key reaches the app only as keymaster returns it (stock HAL flow).
+- Verified: two prints enrolled; enrolled finger unlocks; a different finger is rejected.
+- On the phone (rootfs, until packaged): libfprint with the egistec entry, egis-worker,
+  qseecom-secure-storage with the Egis file commands; build tools (gcc, meson, glib2-devel)
+  installed. Test tail at /var/lib/berlna-fp-tail via a fprintd drop-in until a boot image
+  carries fingerprint/sensor.conf and firmware/egis/egtzappf.elf.
+- Recovery: remove /etc/systemd/system/fprintd.service.d/60-berlna-egis-test.conf and
+  restore the backed-up libfprint and qseecom-secure-storage (root's berlna-fp-backup);
+  prints live in /var/lib/qseecom-secure-storage/egis; the PIN falls back to the software
+  provider with `systemctl disable --now qseecom-gatekeeper.socket qseecom-secure-storage.service`
+  (then set a new PIN, or unlock with the account password).
