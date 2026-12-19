@@ -2889,3 +2889,10 @@ Fingerprint: `modem_a` carries both Egis (`egtzappf`) and Goodix
 - scripts/host/chromatix_lsc.py writes braun [[shading]]; tail braun/{s5khm2,s5k4h7,ov32b40}.toml
   carry it (also /etc/braun on the phone until the next boot image). braunctl: 3 shading maps
   each. Front corners rose from 0.56 to 0.72 of the centre on the same scene.
+- White balance calibrated on the phone: scripts/host/braun_raw.py (runs on the phone, keeps a
+  shot's raw + notes through braun's socket) and braun_raw_ratio.py (R/G, B/G of the middle,
+  unclipped cells). Warm-white lamp on paper (2700 K) / laptop screen white (6500 K):
+  main 0.9817/0.3587 and 0.5391/0.7231; ultrawide 0.8591/0.3946 and 0.4930/0.7791;
+  front 0.9405/0.3284 and 0.5161/0.6795. Stock matrices (scripts/host/chromatix_ccm.py): main 5,
+  front 4; none found in the ultrawide's file (neutral matrix). braunctl: main 2 locus/5 ccm/3
+  shading, ultrawide 2/1/3, front 2/4/3; under the room lamp braun estimates ~3000 K.

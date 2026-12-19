@@ -2,6 +2,19 @@
 role = "ultrawide"
 zoom = 0.5
 
+# White point measured on this phone (2026-12-19), raw R/G and B/G over
+# black in the middle of the frame: a warm-white lamp on white paper
+# (taken as 2700 K) and a laptop screen showing white (6500 K).
+[[locus]]
+ct = 2700.0
+rg = 0.8591
+bg = 0.3946
+
+[[locus]]
+ct = 6500.0
+rg = 0.4930
+bg = 0.7791
+
 # Lens shading from the stock Chromatix tuning (com.qti.tuned.mot_berlna_s5k4h7.bin): its three
 # trigger sets, R, the mean of Gr and Gb, and B, 17 x 13 in sensor order.
 

@@ -1,6 +1,41 @@
 # Main camera: Samsung S5KHM2, 108 MP (12 MP binned), with focus.
 role = "main"
 
+# White point measured on this phone (2026-12-19), raw R/G and B/G over
+# black in the middle of the frame: a warm-white lamp on white paper
+# (taken as 2700 K) and a laptop screen showing white (6500 K).
+[[locus]]
+ct = 2700.0
+rg = 0.9817
+bg = 0.3587
+
+[[locus]]
+ct = 6500.0
+rg = 0.5391
+bg = 0.7231
+
+# Colour matrices from the stock Chromatix tuning (com.qti.tuned.mot_berlna_s5khm2.bin).
+
+[[ccm]]  # stock 2000-2400 K
+ct = 2200.0
+m = [1.8188, -0.3103, -0.5086, -0.6004, 1.7525, -0.1521, -0.7763, -0.4268, 2.2031]
+
+[[ccm]]  # stock 2600-3100 K
+ct = 2800.0
+m = [2.0187, -0.5936, -0.4251, -0.5485, 1.7240, -0.1756, -0.4792, -0.7251, 2.2043]
+
+[[ccm]]  # stock 3700-4100 K
+ct = 3900.0
+m = [1.6620, -0.6761, 0.0141, -0.3908, 1.6434, -0.2526, -0.0913, -0.6594, 1.7507]
+
+[[ccm]]  # stock 4600-5300 K
+ct = 4900.0
+m = [1.8105, -0.7010, -0.1095, -0.3084, 1.5590, -0.2506, -0.0017, -0.8505, 1.8522]
+
+[[ccm]]  # stock 6300-10000 K
+ct = 7000.0
+m = [1.8538, -0.8000, -0.0539, -0.2546, 1.5032, -0.2486, 0.0206, -0.6837, 1.6630]
+
 # Lens shading from the stock Chromatix tuning (com.qti.tuned.mot_berlna_s5khm2.bin): its three
 # trigger sets, R, the mean of Gr and Gb, and B, 17 x 13 in sensor order.
 
