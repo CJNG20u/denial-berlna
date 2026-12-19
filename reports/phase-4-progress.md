@@ -2611,3 +2611,34 @@ always-on (a Linux apps vote replaces the bootloader's), so `berlna-bt.dtsi`
 now describes no rails. The later UART-only and rail-free results came after
 the board had warmed (the known-good image failed too), so they are not
 trustworthy; Bluetooth is left out of the flashed DT until re-tested cool.
+
+## 2026-12-18 · Phase 10: Bluetooth works; boot_a with Wi-Fi and Bluetooth flashed
+
+**Thermal holdoff observed on hardware.** `BERLNA-THERMAL chg-skin-thermal:
+critical trip at 62763 ignored 547 ms after boot (holdoff 10000 ms)`; the
+board then booted normally. The earlier "UART resets the phone" bisection
+results were the warm-board power-off: the same rail-free Bluetooth DT
+booted once the holdoff was in.
+
+**Two Bluetooth defects found and fixed (owner observed devices listed).**
+- `qcom_geni_serial 99c000.serial: Invalid line -19`: with no `serial` alias
+  the driver computes a negative port line. `berlna-bt.dtsi` adds
+  `serial1 = &uart7` (as sm7325-motorola-dubai).
+- The controller then came up (`QCA setup on UART is completed`, firmware
+  `BTFW.MOSELLE.1.1.0-00477` from the phone's own bluetooth_a) but
+  unconfigured: ABL, which passes the factory address on Android, is not in
+  this boot chain, so there was no mgmt index and bluetoothd could not power
+  it. `tools/phonewave/bt-address/` sets a stable, locally administered
+  address derived from the phone's machine-id at each boot (udev on hci0 →
+  `berlna-bt-address@hci0.service`); nothing about the address is stored.
+  Installed on the phone's root over SSH. Powered on and found 13 devices.
+
+**SSH for diagnostics.** The owner approved root SSH over the USB link with
+a dedicated key. A test-only boot image wrote the public key to
+`/root/.ssh/authorized_keys` (root's password field is `*`, key-only;
+`PasswordAuthentication no` unchanged). The kernel-cmdline credential route
+did not work because an empty file already existed.
+
+**boot_a** `82c237798a386c16737437d1f9210ba07fb0fd55f7218bfd1c3511d828ff5d64`
+(Wi-Fi, Bluetooth, chg-skin holdoff; no diagnostic or test-only content) was
+flashed after the same read-only checks (owner-approved, 20:42 local).

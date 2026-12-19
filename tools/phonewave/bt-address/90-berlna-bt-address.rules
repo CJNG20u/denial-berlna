@@ -1,0 +1,2 @@
+# Unconfigured WCN6750 controllers get an address (berlna-bt-address).
+SUBSYSTEM=="bluetooth", KERNEL=="hci0", ACTION=="add", TAG+="systemd", ENV{SYSTEMD_WANTS}+="berlna-bt-address@%k.service"

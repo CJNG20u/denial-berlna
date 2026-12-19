@@ -1,0 +1,23 @@
+#!/bin/sh
+# Gives the WCN6750 Bluetooth controller an address. The bootloader that
+# would pass the factory address (Android's ABL) is not in this boot chain,
+# so hci_qca registers the controller unconfigured, with no mgmt index, and
+# bluetoothd cannot power it. The address is locally administered and
+# stable: derived from this phone's machine-id, never stored anywhere.
+set -eu
+index=${1:-0}
+h=$(printf 'berlna-bt:%s' "$(cat /etc/machine-id)" | sha256sum | cut -c1-12)
+first=$(printf '%02x' $(( (0x$(printf %s "$h" | cut -c1-2) & 0xfc) | 0x02 )))
+addr=$(printf '%s%s' "$first" "$(printf %s "$h" | cut -c3-12)" | sed 's/../&:/g; s/:$//' | tr a-f A-F)
+# The controller is set up (firmware loaded) on first use; retry until the
+# kernel accepts the address, then let bluetoothd see the new index.
+for i in $(seq 30); do
+    if btmgmt --index "$index" public-addr "$addr" >/dev/null 2>&1 &&
+        btmgmt info 2>/dev/null | grep -q "^hci$index:"; then
+        systemctl try-restart bluetooth.service
+        exit 0
+    fi
+    sleep 1
+done
+echo "berlna-bt-address: hci$index did not accept an address" >&2
+exit 1

@@ -11,6 +11,17 @@
  * downstream's bt_power does once the rails are up.
  */
 
+/*
+ * qcom_geni_serial numbers a non-console port from the highest "serial"
+ * alias; with none it computes a negative line and refuses the port
+ * ("Invalid line -19"). As sm7325-motorola-dubai.
+ */
+/ {
+	aliases {
+		serial1 = &uart7;
+	};
+};
+
 &qupv3_id_0 {
 	status = "okay";
 };

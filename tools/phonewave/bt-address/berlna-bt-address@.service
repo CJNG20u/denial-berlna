@@ -1,0 +1,9 @@
+[Unit]
+Description=Bluetooth address for %i (berlna WCN6750)
+BindsTo=sys-subsystem-bluetooth-devices-%i.device
+After=sys-subsystem-bluetooth-devices-%i.device bluetooth.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/bin/berlna-bt-address 0
+RemainAfterExit=yes
