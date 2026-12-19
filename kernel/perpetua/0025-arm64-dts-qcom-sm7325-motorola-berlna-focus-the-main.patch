@@ -1,0 +1,90 @@
+From 9a10c1328375650632820571848f73efe25d2847 Mon Sep 17 00:00:00 2001
+From: Ulises Sierra <noreply@denial-berlna.invalid>
+Date: Sat, 19 Dec 2026 12:55:24 -0500
+Subject: [PATCH 25/25] arm64: dts: qcom: sm7325-motorola-berlna: focus the
+ main camera
+
+The DW9800 focus motor of the stock actuator@0 at 0x18 (8-bit), on the
+camera PMIC's LDO5, programmed as the stock module does. The sensor is
+turned 270, not the 90 stock's roll suggests: braun showed the picture
+upside down.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ .../boot/dts/qcom/sm7325-motorola-berlna.dts  | 28 +++++++++++++++++--
+ devices/berlna/kernel.config                  |  1 +
+ 2 files changed, 26 insertions(+), 3 deletions(-)
+
+diff --git a/arch/arm64/boot/dts/qcom/sm7325-motorola-berlna.dts b/arch/arm64/boot/dts/qcom/sm7325-motorola-berlna.dts
+index 01abb5a47..7e2024452 100644
+--- a/arch/arm64/boot/dts/qcom/sm7325-motorola-berlna.dts
++++ b/arch/arm64/boot/dts/qcom/sm7325-motorola-berlna.dts
+@@ -1577,7 +1577,10 @@ wcd_reset_n: wcd-reset-n-active-state {
+  * while in use. VIN2 is BOB. VIN1 (LDO1 and LDO2) and the 1.05 V switch run
+  * from S8B, which is not described: it stays as the bootloader set it.
+  *
+- * The focus motor (DW9800, stock actuator@0) and the EEPROM come later.
++ * Stock's roll of 90 leaves the picture upside down in braun: the sensor
++ * is turned 270. The focus motor is the DW9800 of the stock actuator@0 at
++ * 0x18 (8-bit), on LDO5, programmed as the stock module does (mode 0x40,
++ * resonance 0x7a). The module EEPROM comes later.
+  */
+ 
+ #include <dt-bindings/media/video-interfaces.h>
+@@ -1612,6 +1615,12 @@ vreg_cam_ldo3: ldo3 {
+ 				regulator-max-microvolt = <2800000>;
+ 			};
+ 
++			vreg_cam_ldo5: ldo5 {
++				regulator-name = "cam_ldo5";
++				regulator-min-microvolt = <2800000>;
++				regulator-max-microvolt = <2800000>;
++			};
++
+ 			vreg_cam_ldo7: ldo7 {
+ 				regulator-name = "cam_ldo7";
+ 				regulator-min-microvolt = <1800000>;
+@@ -1644,6 +1653,18 @@ &cci0 {
+ };
+ 
+ &cci0_i2c1 {
++	vcm_main: actuator@c {
++		compatible = "dongwoon,dw9800k";
++		reg = <0x0c>;
++
++		vdd-supply = <&vreg_cam_ldo5>;
++		/* The CCI pull-ups are on every sensor's vio */
++		vio-supply = <&vreg_cam_ldo7>;
++
++		dongwoon,sac-mode = <1>;
++		dongwoon,vcm-prescale = <0x7a>;
++	};
++
+ 	camera@56 {
+ 		compatible = "samsung,s5khm2";
+ 		reg = <0x56>;
+@@ -1660,9 +1681,10 @@ camera@56 {
+ 		dvdd-supply = <&cam_dvdd_main>;
+ 		dovdd-supply = <&vreg_cam_ldo7>;
+ 
+-		/* Stock sensor-position: roll 90, yaw 180 */
++		lens-focus = <&vcm_main>;
++
+ 		orientation = <1>;
+-		rotation = <90>;
++		rotation = <270>;
+ 
+ 		port {
+ 			cam_main_ep: endpoint {
+diff --git a/devices/berlna/kernel.config b/devices/berlna/kernel.config
+index 94f60c969..a32549b0f 100644
+--- a/devices/berlna/kernel.config
++++ b/devices/berlna/kernel.config
+@@ -51,3 +51,4 @@ CONFIG_QCOM_QSEECOM_APP=m
+ # Main camera: the S5KHM2 through CAMSS, powered by the WL2864C camera PMIC.
+ CONFIG_VIDEO_S5KHM2=m
+ CONFIG_REGULATOR_WL2866D=m
++CONFIG_VIDEO_DW9719=m
+-- 
+2.56.0
+

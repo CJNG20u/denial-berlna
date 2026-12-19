@@ -2791,3 +2791,15 @@ Fingerprint: `modem_a` carries both Egis (`egtzappf`) and Goodix
 - The session starts locked: /etc/systemd/system/denial.service.d/50-start-locked.conf runs
   `denial-session --start-locked` (deniald's option; the environment variable is overwritten).
 - Not yet tested: deleting a print from Settings.
+
+## Phase 12a: main camera (2026-12-19)
+- Stock cameras (dtbo "Berlna", vendor sensor modules): main S5KHM2 108 MP (CCI0 master 1 at 0xac,
+  3-trio C-PHY on CSIPHY2, MCLK2, reset GPIO 21), ultrawide S5K4H7 (CSIPHY1, 4-lane D-PHY),
+  front OV32B40 (CSIPHY0), depth OV02B1B (CSIPHY3, 1 lane); rails from a WL2864C camera PMIC on
+  QUP SE1 at 0x29 (enable GPIO 62) plus GPIO switches (main vdig GPIO 63, front vana GPIO 79).
+- Kernel patches 0023-0025: CAMSS C-PHY lane settings for the SM7325's CSIPHY 1.2.1 (from Motorola's
+  camera driver, tag MMI-S1RMS32.68-43-16-3), the main camera and its DW9800 focus motor.
+  The sensor runs at 19.2 MHz MCLK with the existing s5khm2 driver (11T Pro settings).
+- devices-12 / boot-13 (sha256 09c2560d...d466) on boot_b: the sensor answers (id 0x1ad2), braun streams
+  4000x3000 at about 20 fps, upright (rotation 270), focus sweeps; the Camera app works (user).
+- Not done: tuning, module EEPROM, flash LED; ultrawide, front and depth need new sensor drivers.
