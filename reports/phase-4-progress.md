@@ -2876,4 +2876,5 @@ Fingerprint: `modem_a` carries both Egis (`egtzappf`) and Goodix
   exit 16:59:15, woken over USB); display, touch, Wi-Fi, 7 sensors, haptics, ADSP/WPSS fine after.
   st-nci wrote over i2c-9 while suspended (WARN in __i2c_transfer), NCI timeouts after resume.
 - Patch 0038 disables the NFC node; tail systemd/sleep.conf.d/70-phone-sleep.conf AllowSuspend=yes.
-  devices-22 / boot-24 built, not yet flashed.
+  devices-22 / boot-24 (sha256 7a8871db...a0e5) on boot_b: AllowSuspend=yes from the tail, NFC off,
+  no failed units or warnings; deniald idle_sleep=Suspend after DPMS (30 s), inhibitors in place.
