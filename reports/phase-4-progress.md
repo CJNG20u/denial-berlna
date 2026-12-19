@@ -2872,3 +2872,8 @@ Fingerprint: `modem_a` carries both Egis (`egtzappf`) and Goodix
   powered and its data refused suspend); everything else froze and came back (Wi-Fi, sensors,
   haptics, ADSP/WPSS). A touch firmware load cancelled by display-off at 187 s recovered at 191 s.
 - Patch 0037: Egis retained through suspend, interrupt a wakeup source. devices-21 / boot-23 built.
+- boot-23 (sha256 808e6ec9...8e24) on boot_b: first real deep suspend (success=1; entry 16:59:10,
+  exit 16:59:15, woken over USB); display, touch, Wi-Fi, 7 sensors, haptics, ADSP/WPSS fine after.
+  st-nci wrote over i2c-9 while suspended (WARN in __i2c_transfer), NCI timeouts after resume.
+- Patch 0038 disables the NFC node; tail systemd/sleep.conf.d/70-phone-sleep.conf AllowSuspend=yes.
+  devices-22 / boot-24 built, not yet flashed.

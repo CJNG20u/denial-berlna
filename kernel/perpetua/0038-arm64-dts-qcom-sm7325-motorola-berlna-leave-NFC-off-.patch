@@ -1,0 +1,36 @@
+From febc719422637a9acfe47361e53fbd8589bdbaea Mon Sep 17 00:00:00 2001
+From: Ulises Sierra <noreply@denial-berlna.invalid>
+Date: Sat, 19 Dec 2026 17:00:14 -0500
+Subject: [PATCH] arm64: dts: qcom: sm7325-motorola-berlna: leave NFC off for
+ now
+
+st-nci's link state machine writes over I2C while the bus is suspended,
+which warns in __i2c_transfer and leaves NCI timing out after resume.
+Nothing in Denial uses NFC yet; keep the node, disabled.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ arch/arm64/boot/dts/qcom/sm7325-motorola-berlna.dts | 7 +++++++
+ 1 file changed, 7 insertions(+)
+
+diff --git a/arch/arm64/boot/dts/qcom/sm7325-motorola-berlna.dts b/arch/arm64/boot/dts/qcom/sm7325-motorola-berlna.dts
+index 7725e6210..78992e3ca 100644
+--- a/arch/arm64/boot/dts/qcom/sm7325-motorola-berlna.dts
++++ b/arch/arm64/boot/dts/qcom/sm7325-motorola-berlna.dts
+@@ -567,6 +567,13 @@ nfc@8 {
+ 		reset-gpios = <&tlmm 38 GPIO_ACTIVE_HIGH>;
+ 		pinctrl-0 = <&nfc_int_default>, <&nfc_enable_default>;
+ 		pinctrl-names = "default";
++
++		/*
++		 * Off until Denial has NFC userspace: st-nci's link state
++		 * machine writes over I2C while the bus is suspended (WARN in
++		 * __i2c_transfer, then NCI timeouts after resume).
++		 */
++		status = "disabled";
+ 	};
+ };
+ 
+-- 
+2.56.0
+
