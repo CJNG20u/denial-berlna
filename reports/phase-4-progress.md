@@ -2896,3 +2896,16 @@ Fingerprint: `modem_a` carries both Egis (`egtzappf`) and Goodix
   front 0.9405/0.3284 and 0.5161/0.6795. Stock matrices (scripts/host/chromatix_ccm.py): main 5,
   front 4; none found in the ultrawide's file (neutral matrix). braunctl: main 2 locus/5 ccm/3
   shading, ultrawide 2/1/3, front 2/4/3; under the room lamp braun estimates ~3000 K.
+
+## Diagnostics (boot-24, 2026-12-19, phone flat on a table, on charge)
+- Wi-Fi 5 GHz ch44 80 MHz, -63 dBm, HE-MCS 3 x2 streams (tx 288 Mbit/s), power save off;
+  router 7.5 ms avg, internet 20.6 ms avg, 0% loss; DNS 6 ms cached; download 187 Mbit/s,
+  upload 69 Mbit/s (Cloudflare).
+- Bluetooth 5.2 (BR/EDR + LE), powers on; a 15 s scan saw 5 devices (one at -64 dBm).
+- Sensors: accel |g| 9.846 m/s2 (0.4% high), noise 0.007; gyro raw bias 0.017 rad/s, noise
+  0.0005; mag raw 184 uT, hard-iron offset from mag_cal (-6.4, 10.3, -148.3) leaves ~37 uT (Earth
+  25-65); pressure 1008.5 hPa, noise 0.006; gravity 9.80; light 166 lux (lamp); proximity far.
+- Battery Full 100%, 4.459 V (max 4.48), 30 C, health Good, SoH 100%, 5178 mAh design = full.
+  Thermal zones 30-37 C. CPU 4x 300-1804, 3x 691-2400, 1x 806-2400 MHz (cpufreq-hw LUT),
+  schedutil; GPU devfreq 315-450 MHz; RAM 7.1 GiB + 3.5 GiB zram. UFS direct I/O: write
+  447 MB/s, read 819 MB/s. Panel 1080x2460.
