@@ -2833,3 +2833,12 @@ Fingerprint: `modem_a` carries both Egis (`egtzappf`) and Goodix
   DT: cci1_i2c0 @0x3d, CSIPHY3, MCLK0 24 MHz, reset GPIO 77, avdd LDO4, dovdd LDO7.
   devices-17 / boot-18 (sha256 0c25bd6c...a339) on boot_b: depth probes and streams real image
   (800x600 preview, mean 68 / stdev 38); main, ultrawide and front still stream.
+
+## Phase 13: vibration, NFC, sensors, GPS (2026-12-19)
+- Survey on boot-18: hapticd 0 actuators, steinerd up but every sensor "none", no NFC device,
+  GPS absent (modem not started; deferred with SIM/modem).
+- Vibration: stock AW8695 on i2c1 @0x5a (reset GPIO 46). Denial's aw8697 driver uses only
+  registers the AW8695 shares (checked against Awinic's aw8695_reg.h); patch 0033 accepts id 0x95
+  and reads the LRA tuning from DT (stock: f0 235.0 Hz, drv 0x6e/0x78, TD 0x6c, ZC 0xff1, brk 3).
+- NFC: stock ST21NFC on i2c9 @0x08 (irq GPIO 41, reset GPIO 38): mainline st-nci I2C (patch 0034).
+- devices-18 / boot-19 (sha256 60e9e53d...169f) built, not yet flashed.

@@ -1,0 +1,106 @@
+From 27d8829a01ab1991b0929f4241ec1a7df452ba6e Mon Sep 17 00:00:00 2001
+From: Ulises Sierra <noreply@denial-berlna.invalid>
+Date: Sat, 19 Dec 2026 16:33:22 -0500
+Subject: [PATCH 34/34] arm64: dts: qcom: sm7325-motorola-berlna: add vibration
+ and NFC
+
+The AW8695 vibration driver on i2c1 at 0x5a with Motorola's tuning for
+its 235 Hz motor, and the ST21NFC on i2c9 at 0x08 (interrupt GPIO 41,
+reset GPIO 38), as in the stock device tree. Enable INPUT_AW8697 and
+NFC_ST_NCI_I2C.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ .../boot/dts/qcom/sm7325-motorola-berlna.dts  | 51 +++++++++++++++++++
+ devices/berlna/kernel.config                  |  2 +
+ 2 files changed, 53 insertions(+)
+
+diff --git a/arch/arm64/boot/dts/qcom/sm7325-motorola-berlna.dts b/arch/arm64/boot/dts/qcom/sm7325-motorola-berlna.dts
+index 271a5c10a..979f5c7b7 100644
+--- a/arch/arm64/boot/dts/qcom/sm7325-motorola-berlna.dts
++++ b/arch/arm64/boot/dts/qcom/sm7325-motorola-berlna.dts
+@@ -549,6 +549,24 @@ &qupv3_id_1 {
+ 	status = "okay";
+ };
+ 
++&i2c9 {
++	clock-frequency = <400000>;
++	status = "okay";
++
++	/*
++	 * NFC: an ST21NFC (stock fragment@48) at 0x08, interrupt on GPIO 41,
++	 * reset on GPIO 38 (low holds it in reset).
++	 */
++	nfc@8 {
++		compatible = "st,st21nfcc-i2c";
++		reg = <0x08>;
++		interrupts-extended = <&tlmm 41 IRQ_TYPE_EDGE_RISING>;
++		reset-gpios = <&tlmm 38 GPIO_ACTIVE_HIGH>;
++		pinctrl-0 = <&nfc_int_default>, <&nfc_enable_default>;
++		pinctrl-names = "default";
++	};
++};
++
+ &gpi_dma1 {
+ 	status = "okay";
+ };
+@@ -1235,6 +1253,25 @@ &i2c1 {
+ 	clock-frequency = <400000>;
+ 	status = "okay";
+ 
++	/*
++	 * Vibration: an Awinic AW8695 LRA driver (stock fragment@39), reset
++	 * through GPIO 46; Motorola's tuning: a 235 Hz motor, drive level
++	 * 0x6e (overdrive 0x78), TD 0x6c, zero-cross threshold 0xff1, three
++	 * brake periods.
++	 */
++	haptics@5a {
++		compatible = "awinic,aw8695";
++		reg = <0x5a>;
++		reset-gpios = <&tlmm 46 GPIO_ACTIVE_LOW>;
++
++		awinic,f0-preset-decihertz = <2350>;
++		awinic,cont-drive-level = <0x6e>;
++		awinic,cont-drive-level-overdrive = <0x78>;
++		awinic,cont-td = <0x6c>;
++		awinic,cont-zc-threshold = <0xff1>;
++		awinic,cont-brake-periods = <3>;
++	};
++
+ 	speaker_amp: audio-codec@34 {
+ 		compatible = "awinic,aw882xx-1852";
+ 		reg = <0x34>;
+@@ -1809,6 +1846,20 @@ cam_avdd_front_en: cam-avdd-front-en-state {
+ 		bias-pull-down;
+ 	};
+ 
++	nfc_int_default: nfc-int-default-state {
++		pins = "gpio41";
++		function = "gpio";
++		drive-strength = <2>;
++		bias-pull-down;
++	};
++
++	nfc_enable_default: nfc-enable-default-state {
++		pins = "gpio38", "gpio39";
++		function = "gpio";
++		drive-strength = <2>;
++		bias-disable;
++	};
++
+ 	cam_mclk0_default: cam-mclk0-default-state {
+ 		pins = "gpio64";
+ 		function = "cam_mclk";
+diff --git a/devices/berlna/kernel.config b/devices/berlna/kernel.config
+index 4d610d49c..ad61636bf 100644
+--- a/devices/berlna/kernel.config
++++ b/devices/berlna/kernel.config
+@@ -55,3 +55,5 @@ CONFIG_VIDEO_DW9719=m
+ CONFIG_VIDEO_S5K4H7=m
+ CONFIG_VIDEO_OV32B40=m
+ CONFIG_VIDEO_OV02B1B=m
++CONFIG_INPUT_AW8697=m
++CONFIG_NFC_ST_NCI_I2C=m
+-- 
+2.56.0
+
