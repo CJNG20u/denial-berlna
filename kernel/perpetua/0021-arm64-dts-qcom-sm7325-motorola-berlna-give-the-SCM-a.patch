@@ -1,0 +1,59 @@
+From d24fe0c3eeba529ddc32a1c4f4e443bff37bd645 Mon Sep 17 00:00:00 2001
+From: Ulises Sierra <noreply@denial-berlna.invalid>
+Date: Sat, 19 Dec 2026 11:06:59 -0500
+Subject: [PATCH] arm64: dts: qcom: sm7325-motorola-berlna: give the SCM a
+ QSEECOM heap
+
+Loading a trusted application through the legacy QSEECOM interface needs
+the SCM's memory pool to be a region QSEE accepts images from, at a 4 MiB
+aligned address below 4 GiB. Stock berlna describes this as a 32 MiB
+reusable pool (qseecom_region); use a fixed 20 MiB no-map region at
+0xe4000000, which lies in plain RAM below the splash and CMA areas.
+
+The fingerprint application (egtzappf) needs this path: its request and
+response buffers do not fit the QTEE object interface's inline limit.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ .../boot/dts/qcom/sm7325-motorola-berlna.dts   | 18 ++++++++++++++++++
+ 1 file changed, 18 insertions(+)
+
+diff --git a/arch/arm64/boot/dts/qcom/sm7325-motorola-berlna.dts b/arch/arm64/boot/dts/qcom/sm7325-motorola-berlna.dts
+index a46507265..844aff4c6 100644
+--- a/arch/arm64/boot/dts/qcom/sm7325-motorola-berlna.dts
++++ b/arch/arm64/boot/dts/qcom/sm7325-motorola-berlna.dts
+@@ -214,6 +214,18 @@ removed_mem: removed@c0000000 {
+ 			no-map;
+ 		};
+ 
++		/*
++		 * QSEECOM heap for trusted-application images. Stock describes it
++		 * as a 32 MiB reusable pool below 4 GiB with 4 MiB alignment
++		 * (qseecom_region); a fixed no-map region at a 4 MiB aligned
++		 * address gives the SCM loader the same guarantees.
++		 */
++		qseecom_mem: qseecom@e4000000 {
++			compatible = "shared-dma-pool";
++			reg = <0x0 0xe4000000 0x0 0x1400000>;
++			no-map;
++		};
++
+ 		/*
+ 		 * cont_splash_region (0x2300000) + dfps_data_memory (0x100000);
+ 		 * also matches chan1_shbuf (0xe1000000, 0x2400000) in yupik.dtsi.
+@@ -332,6 +344,12 @@ &rmtfs_mem {
+ 	status = "disabled";
+ };
+ 
++/* The SCM's shared buffers, trusted-application images included. */
++&scm {
++	memory-region = <&qseecom_mem>;
++	memory-region-names = "qseecom";
++};
++
+ /*
+  * Downstream berlna disables the USB3/DP QMP PHY and runs DWC3 high-speed
+  * only (yupik-berlin-common-overlay.dtsi:30-47). Type-C role detection
+-- 
+2.56.0
+

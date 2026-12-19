@@ -2723,3 +2723,21 @@ Fingerprint: `modem_a` carries both Egis (`egtzappf`) and Goodix
   `boot-8.img` (`7.3.7-devices8-berlna`) on `boot_b`: `/dev/tee_fp` present.
 - Next: an Egis worker for Denial's fingerprint stack, speaking the
   trusted app's command format (read statically from the vendor HAL).
+
+## 2026-12-19 · Phase 11e: the fingerprint app answers
+
+- The QTEE object path (`/dev/tee0`, IQSEEComCompatApp) cannot drive
+  `egtzappf`: the app requires a request of at least 0x85c bytes and a
+  response of at least 0x814, and QTEE refuses inbound messages over about
+  4 KiB (the compat call also needs full-size echo copies of both).
+- Patch 0021 gives the SCM a QSEECOM heap (20 MiB no-map at 0xe4000000,
+  in plain RAM below 4 GiB, 4 MiB aligned, like stock's 32 MiB
+  `qseecom_region`), so the legacy QSEECOM interface can load the app.
+  `boot-9.img` (`7.3.7-devices9-berlna`, sha256 `5bc16f2c…ac88`) on `boot_b`.
+- A one-shot test module (private, not in the repo) loaded the stock app
+  over the legacy interface with the sensor powered through `/dev/tee_fp`:
+  `data_init` returns 0 with two bytes of sensor information. The app asks
+  the GP file listener for its state files under
+  `/data/vendor_de/0/fpdata/`; the test answered "not found" and nothing
+  was written.
+- Next: an `egis-qsee` driver (after `fpc-qsee`) and a phonewave worker.
