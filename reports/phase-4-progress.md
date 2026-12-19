@@ -2813,3 +2813,7 @@ Fingerprint: `modem_a` carries both Egis (`egtzappf`) and Goodix
   DT (0029): CCI0 master 0 at 0x10, CSIPHY0 4-lane, MCLK3 24 MHz, vana GPIO 79 switch.
   devices-15 / boot-16 (sha256 5358d450...5f14) on boot_b: all three cameras probe; the front
   streams 3264x2448 upright, mirrored as a front camera. Depth OV02B1B still has no driver.
+- Fingerprint "sometimes no prompt" (2026-12-19): fprintd logged "Device disabled to prevent
+  overheating": libfprint's simulated heat model (3 min hot / 9 min cold) tripped because the Egis
+  worker keeps the device active while locked. uff now sets temp_hot_seconds = -1 (patch updated;
+  libfprint rebuilt and installed on the phone).
