@@ -2642,3 +2642,29 @@ did not work because an empty file already existed.
 **boot_a** `82c237798a386c16737437d1f9210ba07fb0fd55f7218bfd1c3511d828ff5d64`
 (Wi-Fi, Bluetooth, chg-skin holdoff; no diagnostic or test-only content) was
 flashed after the same read-only checks (owner-approved, 20:42 local).
+
+## 2026-12-19 · Phase 11: berlna as a Denial device (linux-perpetua + phonewave)
+
+The owner asked for the port to follow Denial's own instructions. The U-Boot
+chain and the fixed 28.7 MB FIT existed because ABL takes the device tree
+from `vendor_boot`; upstream linux-perpetua now has `ARM64_FDT_HANDOFF` and
+a version 3 `android-gki` writer (6f05db892), which remove that reason.
+
+- linux-perpetua `perpetua/v7.3` at `538e1ecdc` + 8 commits
+  (`kernel/perpetua/`): the display reset deferral, Tianma panel, NT36675
+  touch, ADC7 timeout fix and chg-skin holdoff carried over; UFS write
+  confinement and diagnostics dropped. berlna registered as a device;
+  `devices/check berlna` passes. Release `7.3.7-devices1-berlna`, drivers as
+  modules (touch too: it loads its firmware into the controller).
+- Host handoff test against the captured ABL tree: built-in tree boots,
+  slot suffix and initrd kept, memory map carried, factory Wi-Fi and
+  Bluetooth addresses taken from ABL's bootargs.
+- phonewave `devices/berlna`: `build-boot.sh` (as vili), tail
+  `stock-firmware.conf` binding ADSP, WPSS, GPU and Bluetooth firmware from
+  the slot's own `modem`/`bluetooth` partitions (hashes from this phone),
+  touch firmware in the private vault. Denial's published 2026.12.06
+  init_boot ramdisk is used unmodified.
+- `boot-1.img` (96 MiB, for `boot_b`) packed; not yet on the phone.
+
+Fingerprint: `modem_a` carries both Egis (`egtzappf`) and Goodix
+(`goodixfp`) trusted apps; which sensor berlna has is still to be read.

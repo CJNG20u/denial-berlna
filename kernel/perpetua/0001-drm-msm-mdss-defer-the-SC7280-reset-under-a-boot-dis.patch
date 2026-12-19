@@ -1,0 +1,35 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: denial-berlna <noreply@denial-berlna.invalid>
+Date: Sat, 19 Dec 2026 06:07:18 -0500
+Subject: [PATCH 1/8] drm/msm/mdss: defer the SC7280 reset under a boot display
+
+Carried over from the denial-berlna port, where it runs on the Motorola edge 2021 (berlna).
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ drivers/gpu/drm/msm/msm_mdss.c | 7 ++++++-
+ 1 file changed, 6 insertions(+), 1 deletion(-)
+
+diff --git a/drivers/gpu/drm/msm/msm_mdss.c b/drivers/gpu/drm/msm/msm_mdss.c
+index 01f41b9ab..6051fb42f 100644
+--- a/drivers/gpu/drm/msm/msm_mdss.c
++++ b/drivers/gpu/drm/msm/msm_mdss.c
+@@ -407,9 +407,14 @@ static struct msm_mdss *msm_mdss_init(struct platform_device *pdev, bool is_mdp5
+ 	 * starts msm. The reset waits for msm to take the display over.
+ 	 * SM8750's reset here stopped the bootloader's video stream and its
+ 	 * PLLs before the DSI hosts could take it over.
++	 * SC7280 boards describing a boot display (only the Motorola Edge 2021
++	 * so far) reset here under the boot framebuffer that still owns the
++	 * scanout, so their reset also waits for msm.
+ 	 */
+ 	bool late_reset = of_device_is_compatible(pdev->dev.of_node, "qcom,kaanapali-mdss") ||
+-			  of_device_is_compatible(pdev->dev.of_node, "qcom,sm8750-mdss");
++			  of_device_is_compatible(pdev->dev.of_node, "qcom,sm8750-mdss") ||
++			  (of_device_is_compatible(pdev->dev.of_node, "qcom,sc7280-mdss") &&
++			   of_property_present(pdev->dev.of_node, "memory-region"));
+ 	int ret;
+ 	int irq;
+ 
+-- 
+2.56.0
+

@@ -1,0 +1,91 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: denial-berlna <noreply@denial-berlna.invalid>
+Date: Sat, 19 Dec 2026 06:07:18 -0500
+Subject: [PATCH 4/8] iio: adc: qcom-spmi-adc5: fail ADC7 conversions that time
+ out
+
+Carried over from the denial-berlna port, where it runs on the Motorola edge 2021 (berlna).
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ drivers/iio/adc/qcom-spmi-adc5.c | 29 ++++++++++++++++++++++++++---
+ 1 file changed, 26 insertions(+), 3 deletions(-)
+
+diff --git a/drivers/iio/adc/qcom-spmi-adc5.c b/drivers/iio/adc/qcom-spmi-adc5.c
+index eed3ade25..26c7ae478 100644
+--- a/drivers/iio/adc/qcom-spmi-adc5.c
++++ b/drivers/iio/adc/qcom-spmi-adc5.c
+@@ -14,6 +14,8 @@
+ #include <linux/log2.h>
+ #include <linux/math64.h>
+ #include <linux/module.h>
++#include <linux/of.h>
++#include <linux/spmi.h>
+ #include <linux/platform_device.h>
+ #include <linux/property.h>
+ #include <linux/regmap.h>
+@@ -86,7 +88,12 @@
+ /* For PMIC7 */
+ #define ADC_APP_SID				0x40
+ #define ADC_APP_SID_MASK			GENMASK(3, 0)
+-#define ADC7_CONV_TIMEOUT			msecs_to_jiffies(10)
++/*
++ * PMIC7 conversions go through the PMIC arbiter and can wait behind other
++ * requesters: 15 ms is typical and 500 ms the worst case (Qualcomm's
++ * downstream driver for this SoC waits 501 ms).
++ */
++#define ADC7_CONV_TIMEOUT			msecs_to_jiffies(501)
+ 
+ enum adc5_cal_method {
+ 	ADC5_NO_CAL = 0,
+@@ -159,6 +166,7 @@ static int adc5_read(struct adc5_chip *adc, u16 offset, u8 *data, int len)
+ 	return regmap_bulk_read(adc->regmap, adc->base + offset, data, len);
+ }
+ 
++
+ static int adc5_write(struct adc5_chip *adc, u16 offset, u8 *data, int len)
+ {
+ 	return regmap_bulk_write(adc->regmap, adc->base + offset, data, len);
+@@ -357,7 +365,7 @@ static int adc7_do_conversion(struct adc5_chip *adc,
+ 			u16 *data_volt, u16 *data_cur)
+ {
+ 	int ret;
+-	u8 status;
++	u8 status = 0;
+ 
+ 	mutex_lock(&adc->lock);
+ 
+@@ -368,7 +376,16 @@ static int adc7_do_conversion(struct adc5_chip *adc,
+ 	}
+ 
+ 	/* No support for polling mode at present */
+-	wait_for_completion_timeout(&adc->complete, ADC7_CONV_TIMEOUT);
++	if (!wait_for_completion_timeout(&adc->complete, ADC7_CONV_TIMEOUT)) {
++		/*
++		 * Without an end of conversion the result registers hold a
++		 * stale or reset value. For a thermistor, code 0 reads as the
++		 * hottest table entry and can trip a critical thermal zone.
++		 */
++		dev_err(adc->dev, "channel %#x conversion timed out\n", prop->channel);
++		ret = -ETIMEDOUT;
++		goto unlock;
++	}
+ 
+ 	ret = adc5_read(adc, ADC5_USR_STATUS1, &status, 1);
+ 	if (ret)
+@@ -380,6 +397,12 @@ static int adc7_do_conversion(struct adc5_chip *adc,
+ 		goto unlock;
+ 	}
+ 
++	if (!(status & ADC5_USR_STATUS1_EOC)) {
++		dev_err(adc->dev, "channel %#x EOC not set, status %#x\n", prop->channel, status);
++		ret = -EIO;
++		goto unlock;
++	}
++
+ 	ret = adc5_read_voltage_data(adc, data_volt);
+ 
+ unlock:
+-- 
+2.56.0
+

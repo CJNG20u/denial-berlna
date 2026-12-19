@@ -1,0 +1,25 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: denial-berlna <noreply@denial-berlna.invalid>
+Date: Sat, 19 Dec 2026 06:22:27 -0500
+Subject: [PATCH 6/8] dt-bindings: arm: qcom: add the Motorola edge 2021
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ Documentation/devicetree/bindings/arm/qcom.yaml | 1 +
+ 1 file changed, 1 insertion(+)
+
+diff --git a/Documentation/devicetree/bindings/arm/qcom.yaml b/Documentation/devicetree/bindings/arm/qcom.yaml
+index 36a0d461a..b749a8c90 100644
+--- a/Documentation/devicetree/bindings/arm/qcom.yaml
++++ b/Documentation/devicetree/bindings/arm/qcom.yaml
+@@ -1107,6 +1107,7 @@ properties:
+ 
+       - items:
+           - enum:
++              - motorola,berlna
+               - motorola,dubai
+               - nothing,spacewar
+               - xiaomi,taoyao
+-- 
+2.56.0
+

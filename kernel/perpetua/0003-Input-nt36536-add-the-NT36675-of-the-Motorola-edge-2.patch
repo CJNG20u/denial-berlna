@@ -1,0 +1,2738 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: denial-berlna <noreply@denial-berlna.invalid>
+Date: Sat, 19 Dec 2026 06:07:18 -0500
+Subject: [PATCH 3/8] Input: nt36536: add the NT36675 of the Motorola edge 2021
+
+Carried over from the denial-berlna port, where it runs on the Motorola edge 2021 (berlna).
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ .../input/touchscreen/novatek,nvt-ts-spi.yaml |   41 +-
+ drivers/input/touchscreen/nt36536/Kconfig     |    8 +-
+ drivers/input/touchscreen/nt36536/nt36xxx.c   | 1138 +++++++++--------
+ drivers/input/touchscreen/nt36536/nt36xxx.h   |  106 +-
+ .../touchscreen/nt36536/nt36xxx_fw_update.c   |  452 +++++--
+ .../touchscreen/nt36536/nt36xxx_mem_map.h     |   15 +
+ .../touchscreen/nt36536/nt36xxx_report.h      |  131 ++
+ 7 files changed, 1183 insertions(+), 708 deletions(-)
+ create mode 100644 drivers/input/touchscreen/nt36536/nt36xxx_report.h
+
+diff --git a/Documentation/devicetree/bindings/input/touchscreen/novatek,nvt-ts-spi.yaml b/Documentation/devicetree/bindings/input/touchscreen/novatek,nvt-ts-spi.yaml
+index 7f5f43cf9..e9a3b4b50 100644
+--- a/Documentation/devicetree/bindings/input/touchscreen/novatek,nvt-ts-spi.yaml
++++ b/Documentation/devicetree/bindings/input/touchscreen/novatek,nvt-ts-spi.yaml
+@@ -15,13 +15,20 @@ description:
+   host each time the panel powers it up, so it runs while the panel does. It
+   can also sense an active stylus.
+ 
++  The NT36675 is the touch side of the display and touch IC in the Motorola
++  edge 2021 (berlna). Its firmware reports 12-bit packed coordinates with a
++  checksum, its reset line follows the panel's reset, and the driver loads
++  only the firmware image it was built to trust.
++
+ allOf:
+   - $ref: touchscreen.yaml#
+   - $ref: /schemas/spi/spi-peripheral-props.yaml#
+ 
+ properties:
+   compatible:
+-    const: novatek,NVT-ts-spi
++    enum:
++      - novatek,NVT-ts-spi
++      - novatek,nt36675-spi
+ 
+   reg:
+     maxItems: 1
+@@ -97,6 +104,20 @@ required:
+   - reg
+   - irq-gpios
+ 
++if:
++  properties:
++    compatible:
++      const: novatek,nt36675-spi
++then:
++  properties:
++    novatek,pen-support: false
++    spi-max-frequency:
++      maximum: 9600000
++  required:
++    - panel
++    - touchscreen-size-x
++    - touchscreen-size-y
++
+ unevaluatedProperties: false
+ 
+ examples:
+@@ -123,4 +144,22 @@ examples:
+             wakeup-source;
+         };
+     };
++  - |
++    #include <dt-bindings/gpio/gpio.h>
++    spi {
++        #address-cells = <1>;
++        #size-cells = <0>;
++
++        touchscreen@0 {
++            compatible = "novatek,nt36675-spi";
++            reg = <0>;
++            spi-max-frequency = <9600000>;
++            irq-gpios = <&tlmm 81 GPIO_ACTIVE_HIGH>;
++            reset-gpios = <&tlmm 105 GPIO_ACTIVE_LOW>;
++            panel = <&panel>;
++            novatek,spi-rd-fast-addr = <0x3f310>;
++            touchscreen-size-x = <1080>;
++            touchscreen-size-y = <2460>;
++        };
++    };
+ ...
+diff --git a/drivers/input/touchscreen/nt36536/Kconfig b/drivers/input/touchscreen/nt36536/Kconfig
+index d3d9dcc4f..bb49782c5 100644
+--- a/drivers/input/touchscreen/nt36536/Kconfig
++++ b/drivers/input/touchscreen/nt36536/Kconfig
+@@ -2,10 +2,12 @@
+ # Novatek NT36536 touchscreen driver configuration
+ #
+ config TOUCHSCREEN_NT36536_SPI
+-	tristate "Novatek NT36536 host download SPI driver"
++	tristate "Novatek NT36536/NT36675 host download SPI driver"
++	depends on SPI
++	select CRYPTO_LIB_SHA256
+ 	default n
+ 	help
+-	  Say Y here if you have a Novatek NT36536 no flash touchscreen connected
+-	  to your system by SPI bus.
++	  Say Y here if you have a Novatek NT36536 or NT36675 no flash
++	  touchscreen connected to your system by SPI bus.
+ 
+ 	  If unsure, say N.
+\ No newline at end of file
+diff --git a/drivers/input/touchscreen/nt36536/nt36xxx.c b/drivers/input/touchscreen/nt36536/nt36xxx.c
+index 078a7effb..01e6b1395 100644
+--- a/drivers/input/touchscreen/nt36536/nt36xxx.c
++++ b/drivers/input/touchscreen/nt36536/nt36xxx.c
+@@ -32,13 +32,10 @@
+ #include <drm/drm_panel.h>
+ #endif
+ 
+-static int32_t nvt_ts_suspend(struct device *dev);
+-static int32_t nvt_ts_resume(struct device *dev);
+ struct nvt_ts_data *ts;
+ 
+-#if BOOT_UPDATE_FIRMWARE
+-static struct workqueue_struct *nvt_fwu_wq;
+-extern void Boot_Update_Firmware(struct work_struct *work);
++#if IS_ENABLED(CONFIG_TOUCHSCREEN_NT36536_KUNIT_TEST)
++const u8 *nvt_kunit_fw_sha256;
+ #endif
+ 
+ #if defined(CONFIG_DRM_PANEL)
+@@ -50,7 +47,55 @@ static void release_pen_event(void);
+ uint32_t ENG_RST_ADDR  = 0x7FFF80;
+ uint32_t SPI_RD_FAST_ADDR = 0;	//read from dtsi
+ 
+-static uint8_t bTouchIsAwake = 0;
++static const struct nvt_ts_hw_reg_addr_info *const nt36536_hw_regs[] = {
++	&hw_reg_addr_info,
++	&hw_reg_addr_info_old_w_isp,
++	&hw_reg_addr_info_legacy_w_isp,
++};
++
++static const struct nvt_ts_variant nt36536_variant = {
++	.name = "NT36536",
++	.fw_name = BOOT_UPDATE_FIRMWARE_NAME,
++	.report = { .len = POINT_DATA_LEN },
++	.hw_regs = nt36536_hw_regs,
++	.num_hw_regs = ARRAY_SIZE(nt36536_hw_regs),
++};
++
++/*
++ * Only the stock reset register: the trim address the Motorola build reads
++ * (CONFIG_INPUT_NOVA_CHIP_VER_1 unset), then the one the NT36675 entries of
++ * the trim table name.
++ */
++static const struct nvt_ts_hw_reg_addr_info *const nt36675_hw_regs[] = {
++	&hw_reg_addr_info_nt36675_v0,
++	&hw_reg_addr_info_old_w_isp,
++};
++
++/* novatek_ts-NT36675-21061805-603a-berlna.bin, the Tianma production image. */
++static const uint8_t nt36675_berlna_tm_sha256[32] = {
++	0xd7, 0xff, 0x2f, 0xcb, 0x35, 0xed, 0xa5, 0x1e,
++	0xa8, 0x2f, 0x17, 0x57, 0x04, 0x65, 0x93, 0x45,
++	0x5b, 0xc3, 0x8f, 0xd7, 0x33, 0xa3, 0x3a, 0xcc,
++	0x6a, 0x2f, 0x98, 0x75, 0x22, 0x39, 0xc5, 0x38,
++};
++
++static const struct nvt_ts_variant nt36675_variant = {
++	.name = "NT36675",
++	.fw_name = "novatek/novatek_ts-NT36675-21061805-603a-berlna.bin",
++	.report = {
++		.len = NVT_PACKED_REPORT_LEN,
++		.packed = true,
++		.checksum = true,
++		.pressure_max = 1000,
++	},
++	.hw_regs = nt36675_hw_regs,
++	.num_hw_regs = ARRAY_SIZE(nt36675_hw_regs),
++	.mmap = &NT36675_memory_map,
++	.trim_read_only = true,
++	.reset_asis = true,
++	.fw_sha256 = nt36675_berlna_tm_sha256,
++	.hdr_crc = true,
++};
+ 
+ /* Host commands and gesture ids as the stock driver uses them. */
+ #define NVT_CMD_GESTURE		0x13
+@@ -74,26 +119,25 @@ static uint8_t bTouchIsAwake = 0;
+ #define NVT_EXT_OPP		0x40
+ #define NVT_PEN_OUT_HOLD_MS	80	/* see nvt_pen_out_work() */
+ 
+-/*******************************************************
+-Description:
+-	Novatek touchscreen irq enable/disable function.
+-
+-return:
+-	n.a.
+-*******************************************************/
+-static void nvt_irq_enable(bool enable)
++/* Called with lock held, including from the threaded IRQ itself. */
++static void nvt_irq_disable_nosync(void)
+ {
+-	if (enable) {
+-		if (!ts->irq_enabled) {
+-			enable_irq(ts->client->irq);
+-			ts->irq_enabled = true;
+-		}
+-	} else {
+-		if (ts->irq_enabled) {
+-			disable_irq(ts->client->irq);
+-			ts->irq_enabled = false;
+-		}
+-	}
++	if (test_and_clear_bit(NVT_IRQ_ON, &ts->irq_state))
++		disable_irq_nosync(ts->client->irq);
++}
++
++/* state_lock held. Publish cancellation before draining outstanding I/O. */
++static bool nvt_bus_available(struct nvt_ts_data *data)
++{
++	lockdep_assert_held(&data->state_lock);
++	return data->ready && !data->dying && !data->dev_pm_suspend;
++}
++
++static void nvt_irq_enable(void)
++{
++	lockdep_assert_held(&ts->state_lock);
++	if (nvt_bus_available(ts) && !test_and_set_bit(NVT_IRQ_ON, &ts->irq_state))
++		enable_irq(ts->client->irq);
+ }
+ 
+ /*******************************************************
+@@ -111,7 +155,7 @@ static inline int32_t spi_read_write(struct spi_device *client, uint8_t *buf, si
+ 	};
+ 
+ 	memset(ts->xbuf, 0, len + DUMMY_BYTES);
+-	memcpy(ts->xbuf, buf, len);
++	memcpy(ts->xbuf, buf, rw == NVTREAD ? 1 : len);
+ 
+ 	switch (rw) {
+ 		case NVTREAD:
+@@ -142,6 +186,9 @@ int32_t CTP_SPI_READ(struct spi_device *client, uint8_t *buf, uint16_t len)
+ 	int32_t ret = -1;
+ 	int32_t retries = 0;
+ 
++	if (!len || len + DUMMY_BYTES > NVT_READ_LEN)
++		return -EMSGSIZE;
++
+ 	mutex_lock(&ts->xbuf_lock);
+ 
+ 	buf[0] = SPI_READ_MASK(buf[0]);
+@@ -154,6 +201,7 @@ int32_t CTP_SPI_READ(struct spi_device *client, uint8_t *buf, uint16_t len)
+ 
+ 	if (unlikely(retries == 5)) {
+ 		NVT_ERR("read error, ret=%d\n", ret);
++		ts->spi_errors++;
+ 		ret = -EIO;
+ 	} else {
+ 		memcpy((buf+1), (ts->rbuf+2), (len-1));
+@@ -176,6 +224,9 @@ int32_t CTP_SPI_WRITE(struct spi_device *client, uint8_t *buf, uint16_t len)
+ 	int32_t ret = -1;
+ 	int32_t retries = 0;
+ 
++	if (!len || len + DUMMY_BYTES > NVT_XBUF_LEN)
++		return -EMSGSIZE;
++
+ 	mutex_lock(&ts->xbuf_lock);
+ 
+ 	buf[0] = SPI_WRITE_MASK(buf[0]);
+@@ -188,6 +239,7 @@ int32_t CTP_SPI_WRITE(struct spi_device *client, uint8_t *buf, uint16_t len)
+ 
+ 	if (unlikely(retries == 5)) {
+ 		NVT_ERR("error, ret=%d\n", ret);
++		ts->spi_errors++;
+ 		ret = -EIO;
+ 	}
+ 
+@@ -871,8 +923,12 @@ static int32_t nvt_parse_dt(struct device *dev)
+ 	ts->irq_gpio = desc_to_gpio(gpiod);
+ 	NVT_LOG("novatek,irq-gpio=%d\n", ts->irq_gpio);
+ 
+-	/* A controller with its own reset line is held in reset until probe. */
+-	ts->reset_gpio = devm_gpiod_get_optional(dev, "reset", GPIOD_OUT_HIGH);
++	/*
++	 * A controller with its own reset line is held in reset until probe,
++	 * unless the variant leaves the line to the panel's sequence.
++	 */
++	ts->reset_gpio = devm_gpiod_get_optional(dev, "reset",
++			ts->variant->reset_asis ? GPIOD_ASIS : GPIOD_OUT_HIGH);
+ 	if (IS_ERR(ts->reset_gpio)) {
+ 		NVT_ERR("devm_gpiod_get reset failed %ld\n", PTR_ERR(ts->reset_gpio));
+ 		return PTR_ERR(ts->reset_gpio);
+@@ -921,11 +977,12 @@ static int32_t nvt_parse_dt(struct device *dev)
+ 
+ 	ret = of_property_read_string(np, "firmware-name", &ts->fw_name);
+ 	if (ret) {
++		/* Optional: the variant's own image (this used to fail probe). */
+ 		NVT_LOG("Unable to get touchscreen firmware name\n");
+-		ts->fw_name = BOOT_UPDATE_FIRMWARE_NAME;
++		ts->fw_name = ts->variant->fw_name;
+ 	}
+ 
+-	return ret;
++	return 0;
+ }
+ #else
+ static int32_t nvt_parse_dt(struct device *dev)
+@@ -962,26 +1019,25 @@ static uint8_t nvt_fw_recovery(uint8_t *point_data)
+ #define PEN_DATA_LEN 14
+ 
+ #if NVT_TOUCH_WDT_RECOVERY
+-static uint8_t recovery_cnt = 0;
+ static uint8_t nvt_wdt_fw_recovery(uint8_t *point_data)
+ {
+    uint32_t recovery_cnt_max = 10;
+    uint8_t recovery_enable = false;
+    uint8_t i = 0;
+ 
+-   recovery_cnt++;
++   ts->wdt_recovery_cnt++;
+ 
+    /* check pattern */
+    for (i=1 ; i<7 ; i++) {
+        if ((point_data[i] != 0xFD) && (point_data[i] != 0xFE)) {
+-           recovery_cnt = 0;
++           ts->wdt_recovery_cnt = 0;
+            break;
+        }
+    }
+ 
+-   if (recovery_cnt > recovery_cnt_max){
++   if (ts->wdt_recovery_cnt > recovery_cnt_max){
+        recovery_enable = true;
+-       recovery_cnt = 0;
++       ts->wdt_recovery_cnt = 0;
+    }
+ 
+    return recovery_enable;
+@@ -1098,18 +1154,13 @@ static void nvt_pen_uplink_frame(const uint8_t *d)
+ return:
+ 	n.a.
+ *******************************************************/
+-static irqreturn_t nvt_ts_work_func(int irq, void *data)
++static void nvt_handle_frame(void)
+ {
+ 	int32_t ret = -1;
+-	uint8_t point_data[POINT_DATA_LEN + 1 + DUMMY_BYTES];
+-	uint8_t fw_state[7];
+-	uint32_t position = 0;
+-	uint32_t input_x = 0;
+-	uint32_t input_y = 0;
+-	uint32_t input_w = 0;
+-	uint32_t input_p = 0;
+-	uint8_t input_id = 0;
++	uint8_t point_data[POINT_DATA_LEN + 1 + DUMMY_BYTES] = { 0 };
+ 	uint8_t press_id[TOUCH_MAX_FINGER_NUM] = {0};
++	struct nvt_contact contacts[TOUCH_MAX_FINGER_NUM];
++	const struct nvt_report_fmt *fmt = &ts->variant->report;
+ 	int32_t i = 0;
+ 	int32_t finger_cnt = 0;
+ 	uint8_t pen_format_id = 0;
+@@ -1121,57 +1172,65 @@ static irqreturn_t nvt_ts_work_func(int irq, void *data)
+ 	int8_t pen_tilt_y = 0;
+ 	uint32_t pen_btn1 = 0;
+ 	uint32_t pen_btn2 = 0;
+-	uint32_t pen_battery = 0;
+ 
+-	mutex_lock(&ts->lock);
++	lockdep_assert_held(&ts->lock);
++	/* Nothing runs to report: a stray edge, or one already in flight. */
++	if (!ts->awake && !ts->gesture)
++		goto XFER_ERROR;
+ 
+ 	/*
+-	 * A double tap that wakes the system arrives before the SPI bus is
+-	 * back: about 660 ms on the Pad 4 from s2idle.
++	 * One read of the frame. The recovery patterns below are judged on
++	 * these bytes, the same ones the checksum then covers, as Lineage
++	 * does: a second read could see a later frame (audit L2).
+ 	 */
+-	if (ts->dev_pm_suspend) {
+-		ret = wait_for_completion_timeout(&ts->dev_pm_suspend_completion, msecs_to_jiffies(2000));
+-		if (!ret) {
+-			NVT_ERR("system(spi) can't finished resuming procedure, skip it\n");
+-			goto XFER_ERROR;
+-		}
+-	}
+-
+ 	point_data[0] = 0x00;
+-	ret = CTP_SPI_READ(ts->client, point_data, POINT_DATA_LEN + 1);
++	ret = CTP_SPI_READ(ts->client, point_data, fmt->len + 1);
+ 	if (ret < 0) {
+ 		NVT_ERR("CTP_SPI_READ failed.(%d)\n", ret);
+ 		goto XFER_ERROR;
+ 	}
+ 
+-	fw_state[0] = 0x00;
+-	ret = CTP_SPI_READ(ts->client, fw_state, 7);
+-	if (ret < 0) {
+-		NVT_ERR("CTP_SPI_READ failed.(%d)\n", ret);
+-		goto XFER_ERROR;
+-	}
+ #if NVT_TOUCH_WDT_RECOVERY
+ 	/* ESD protect by WDT */
+-	if (nvt_wdt_fw_recovery(fw_state)) {
+-		NVT_ERR("Recover for fw reset, %02X\n", fw_state[1]);
+-		if (fw_state[1] == 0xFE) {
++	if (nvt_wdt_fw_recovery(point_data)) {
++		NVT_ERR("Recover for fw reset, %02X\n", point_data[1]);
++		if (point_data[1] == 0xFE) {
+ 			nvt_sw_reset_idle();
+ 		}
+ 		nvt_read_fw_history(ts->mmap->MMAP_HISTORY_EVENT0);
+ 		nvt_read_fw_history(ts->mmap->MMAP_HISTORY_EVENT1);
+ 		release_touch_event();
+ 		release_pen_event();
+-		nvt_update_firmware(ts->fw_name);
++		if (nvt_update_firmware(ts->fw_name) ||
++		    nvt_check_fw_reset_state(RESET_STATE_REK)) {
++			/*
++			 * No firmware runs: the interrupt stays off until the
++			 * next bring-up loads one (audit L5).
++			 */
++			NVT_ERR("recovery download failed: interrupt off\n");
++			ts->awake = false;
++			ts->gesture = false;
++			nvt_irq_disable_nosync();
++			goto XFER_ERROR;
++		}
+ 		/* The new firmware starts in touch mode. */
+ 		nvt_set_pen_type(!ts->gesture);
+-		if (ts->gesture && nvt_cmd_store(NVT_CMD_GESTURE))
++		if (ts->gesture && nvt_cmd_store(NVT_CMD_GESTURE)) {
+ 			ts->gesture = false;
++			nvt_irq_disable_nosync();
++		}
+ 		goto XFER_ERROR;
+ 	}
+ #endif /* #if NVT_TOUCH_WDT_RECOVERY */
+ 
+ 	/* ESD protect by FW handshake */
+-	if (nvt_fw_recovery(fw_state)) {
++	if (nvt_fw_recovery(point_data)) {
++		goto XFER_ERROR;
++	}
++
++	/* A frame that fails its checksum changes no contact. */
++	if (fmt->checksum && !nvt_report_checksum_ok(point_data, fmt->len)) {
++		dev_err_ratelimited(&ts->client->dev, "report checksum mismatch\n");
+ 		goto XFER_ERROR;
+ 	}
+ 
+@@ -1193,34 +1252,16 @@ static irqreturn_t nvt_ts_work_func(int irq, void *data)
+ 		goto XFER_ERROR;
+ 	}
+ 
+-	for (i = 0; i < ts->max_touch_num; i++) {
+-		position = 1 + 6 * i;
+-		input_id = (uint8_t)(point_data[position + 0] >> 3);
+-		if (!input_id || input_id > ts->max_touch_num)
+-			continue;
+-
+-		if (((point_data[position] & 0x07) == 0x01) ||
+-		    ((point_data[position] & 0x07) == 0x02)) {
+-			input_x = (uint32_t)(point_data[position + 1] << 8) + (uint32_t) (point_data[position + 2]);
+-			input_y = (uint32_t)(point_data[position + 3] << 8) + (uint32_t) (point_data[position + 4]);
+-			if ((input_x > ts->prop.max_x) || (input_y > ts->prop.max_y))
+-				continue;
+-			input_w = (uint32_t)(point_data[position + 5]);
+-			if (input_w == 0)
+-				input_w = 1;
+-			input_p = 1;
+-
+-			press_id[input_id - 1] = 1;
+-			input_mt_slot(ts->input_dev, input_id - 1);
+-			input_mt_report_slot_state(ts->input_dev, MT_TOOL_FINGER, true);
+-
+-			touchscreen_report_pos(ts->input_dev, &ts->prop,
+-					       input_x, input_y, true);
+-			input_report_abs(ts->input_dev, ABS_MT_TOUCH_MAJOR, input_w);
+-			input_report_abs(ts->input_dev, ABS_MT_PRESSURE, input_p);
+-
+-			finger_cnt++;
+-		}
++	finger_cnt = nvt_report_contacts(point_data, fmt, ts->max_touch_num,
++					 ts->prop.max_x, ts->prop.max_y,
++					 contacts, press_id);
++	for (i = 0; i < finger_cnt; i++) {
++		input_mt_slot(ts->input_dev, contacts[i].slot);
++		input_mt_report_slot_state(ts->input_dev, MT_TOOL_FINGER, true);
++		touchscreen_report_pos(ts->input_dev, &ts->prop,
++				       contacts[i].x, contacts[i].y, true);
++		input_report_abs(ts->input_dev, ABS_MT_TOUCH_MAJOR, contacts[i].major);
++		input_report_abs(ts->input_dev, ABS_MT_PRESSURE, contacts[i].pressure);
+ 	}
+ 
+ 	for (i = 0; i < ts->max_touch_num; i++) {
+@@ -1258,7 +1299,6 @@ static irqreturn_t nvt_ts_work_func(int irq, void *data)
+ 				pen_distance = (uint32_t)(point_data[75] << 8) + (uint32_t)(point_data[76]);
+ 				pen_btn1 = (uint32_t)(point_data[77] & 0x01);
+ 				pen_btn2 = (uint32_t)((point_data[77] >> 1) & 0x01);
+-				pen_battery = (uint32_t)point_data[78];
+ //				printk("x=%d,y=%d,p=%d,tx=%d,ty=%d,d=%d,b1=%d,b2=%d,bat=%d\n", pen_x, pen_y, pen_pressure,
+ //						pen_tilt_x, pen_tilt_y, pen_distance, pen_btn1, pen_btn2, pen_battery);
+ 
+@@ -1339,8 +1379,30 @@ static irqreturn_t nvt_ts_work_func(int irq, void *data)
+ 	} /* if (ts->pen_support) */
+ 
+ XFER_ERROR:
++	return;
++}
+ 
+-	mutex_unlock(&ts->lock);
++/*
++ * Never wait for system resume in an IRQ thread or under the SPI lock.
++ * The controller holds one frame. Coalesce edges until the bus is back.
++ */
++static irqreturn_t nvt_ts_work_func(int irq, void *arg)
++{
++	struct nvt_ts_data *data = arg;
++	bool read_frame = false;
++
++	mutex_lock(&data->lock);
++	mutex_lock(&data->state_lock);
++	if (!data->dying && test_bit(NVT_IRQ_ON, &data->irq_state)) {
++		if (data->dev_pm_suspend)
++			data->irq_pending = true;
++		else
++			read_frame = true;
++	}
++	mutex_unlock(&data->state_lock);
++	if (read_frame)
++		nvt_handle_frame();
++	mutex_unlock(&data->lock);
+ 	return IRQ_HANDLED;
+ }
+ 
+@@ -1378,14 +1440,16 @@ static int32_t nvt_ts_check_chip_ver_trim(struct nvt_ts_hw_reg_addr_info hw_regs
+ 
+ 		nvt_set_page(ts->chip_ver_trim_addr);
+ 
+-		buf[0] = ts->chip_ver_trim_addr & 0x7F;
+-		buf[1] = 0x00;
+-		buf[2] = 0x00;
+-		buf[3] = 0x00;
+-		buf[4] = 0x00;
+-		buf[5] = 0x00;
+-		buf[6] = 0x00;
+-		CTP_SPI_WRITE(ts->client, buf, 7);
++		if (!ts->variant->trim_read_only) {
++			buf[0] = ts->chip_ver_trim_addr & 0x7F;
++			buf[1] = 0x00;
++			buf[2] = 0x00;
++			buf[3] = 0x00;
++			buf[4] = 0x00;
++			buf[5] = 0x00;
++			buf[6] = 0x00;
++			CTP_SPI_WRITE(ts->client, buf, 7);
++		}
+ 
+ 		buf[0] = ts->chip_ver_trim_addr & 0x7F;
+ 		buf[1] = 0x00;
+@@ -1414,6 +1478,15 @@ static int32_t nvt_ts_check_chip_ver_trim(struct nvt_ts_hw_reg_addr_info hw_regs
+ 				found_nvt_chip = 1;
+ 			}
+ 
++			if (found_nvt_chip && ts->variant->mmap &&
++			    trim_id_table[list].mmap != ts->variant->mmap) {
++				NVT_ERR("trim id %02X %02X %02X %02X %02X %02X is not an %s\n",
++					buf[1], buf[2], buf[3], buf[4], buf[5], buf[6],
++					ts->variant->name);
++				ts->mmap = NULL;
++				return -ENODEV;
++			}
++
+ 			if (found_nvt_chip) {
+ 				NVT_LOG("This is NVT touch IC\n");
+ 				if (trim_id_table[list].mmap->ENB_CASC_REG.addr) {
+@@ -1466,31 +1539,208 @@ static int32_t nvt_ts_check_chip_ver_trim(struct nvt_ts_hw_reg_addr_info hw_regs
+ return:
+ 	Executive outcomes. 0---NVT IC. -1---not NVT IC.
+ *******************************************************/
+-static int32_t nvt_ts_check_chip_ver_trim_loop(void) {
+-    uint8_t i = 0;
+-	int32_t ret = 0;
++static int32_t nvt_ts_check_chip_ver_trim_loop(void)
++{
++	unsigned int i;
++	int32_t ret = -1;
+ 
+-	struct nvt_ts_hw_reg_addr_info hw_regs_table[] = {
+-		hw_reg_addr_info,
+-		hw_reg_addr_info_old_w_isp,
+-		hw_reg_addr_info_legacy_w_isp
+-	};
+-
+-    for (i = 0; i < (sizeof(hw_regs_table) / sizeof(struct nvt_ts_hw_reg_addr_info)); i++) {
+-        //---check chip version trim---
+-        ret = nvt_ts_check_chip_ver_trim(hw_regs_table[i]);
+-		if (!ret) {
++	for (i = 0; i < ts->variant->num_hw_regs; i++) {
++		//---check chip version trim---
++		ret = nvt_ts_check_chip_ver_trim(*ts->variant->hw_regs[i]);
++		if (ret != -1)
+ 			break;
+-		}
+-    }
++	}
+ 
+ 	return ret;
+ }
+ 
+-static void nvt_resume_work(struct work_struct *work)
++/*
++ * Phase 6E.1 lifecycle.
++ *
++ * Binding resources are device-managed. devres releases them in reverse order,
++ * so teardown (failed probe or unbind) runs:
++ *
++ *   nvt_quiesce()      no further work, SPI or interrupt
++ *   panel follower     its callbacks now see ts->dying and do nothing
++ *   wakeup, IRQ        the handler has returned and cannot run again
++ *   input devices
++ *   workqueue          empty: nvt_quiesce() cancelled its only item
++ *   locks and GPIOs
++ *   global claim       clear drvdata and ts
++ *   buffers, state
++ *
++ * Probe itself never touches the controller. nvt_bringup_work() identifies
++ * and loads it once the panel is prepared (at once when there is no panel),
++ * so a deferred probe costs no SPI traffic and no controller reset.
++ */
++
++/* Last action before the state is freed: nothing can reach it any more. */
++static void nvt_release_claim(void *data)
+ {
+-	struct nvt_ts_data *ts_core = container_of(work, struct nvt_ts_data, resume_work);
+-	nvt_ts_resume(&ts_core->client->dev);
++	struct nvt_ts_data *owner = data;
++
++	spi_set_drvdata(owner->client, NULL);
++	cmpxchg(&ts, owner, NULL);
++}
++
++static void nvt_disable_wakeup(void *dev)
++{
++	device_init_wakeup(dev, false);
++}
++
++/* With state_lock held. */
++static void nvt_queue_bringup(struct nvt_ts_data *data)
++{
++	if (nvt_bus_available(data) && data->panel_on)
++		queue_work(data->event_wq, &data->bringup_work);
++}
++
++/* lock held. A shutdown can also arrive with wake armed. */
++static void nvt_disarm_wake(struct nvt_ts_data *data)
++{
++	if (data->irq_wake && !disable_irq_wake(data->client->irq))
++		data->irq_wake = false;
++}
++
++/*
++ * Stops everything that runs on its own: the bring-up, the interrupt and the
++ * pen's proximity timer. Idempotent; from devres at unbind and from shutdown.
++ */
++static void nvt_quiesce(void *arg)
++{
++	struct nvt_ts_data *data = arg;
++
++	mutex_lock(&data->state_lock);
++	data->dying = true;
++	data->ready = false;
++	mutex_unlock(&data->state_lock);
++
++	cancel_work_sync(&data->bringup_work);
++	mutex_lock(&data->lock);
++	nvt_disarm_wake(data);
++	nvt_irq_disable_nosync();
++	data->irq_pending = false;
++	data->awake = false;
++	data->gesture = false;
++	mutex_unlock(&data->lock);
++
++	/* Even a self-disabled handler may still be unwinding. */
++	synchronize_irq(data->client->irq);
++	cancel_delayed_work_sync(&data->pen_out_work);
++}
++
++/*
++ * The first contact with the controller of this binding: the stock probe's
++ * ENG reset and reset release, then the trim identification. A clean read
++ * of a wrong or unknown id is final until the driver binds again. A bus
++ * error is retried at the next bring-up (panel prepare or resume), at most
++ * NVT_ID_ATTEMPTS times per binding; never from probe or a deferral.
++ */
++static int32_t nvt_identify(struct nvt_ts_data *data)
++{
++	unsigned int errors;
++	bool transient;
++	int32_t ret;
++
++	lockdep_assert_held(&data->lock);
++	if (data->identified || data->id_failed)
++		return data->identified ? 0 : -ENODEV;
++
++	mutex_lock(&data->xbuf_lock);
++	errors = data->spi_errors;
++	mutex_unlock(&data->xbuf_lock);
++	data->id_attempts++;
++
++	//---eng reset before TP_RESX high
++	nvt_eng_reset();
++	if (!data->variant->reset_asis)
++		gpiod_set_value_cansleep(data->reset_gpio, 0);
++
++	// need 10ms delay after POR(power on reset)
++	msleep(10);
++
++	ret = nvt_ts_check_chip_ver_trim_loop();
++	if (ret) {
++		mutex_lock(&data->xbuf_lock);
++		transient = data->spi_errors != errors;
++		mutex_unlock(&data->xbuf_lock);
++		data->id_failed = !transient ||
++				  data->id_attempts >= NVT_ID_ATTEMPTS;
++		dev_err(&data->client->dev,
++			"chip is not identified (%d, attempt %u/%u)%s\n", ret,
++			data->id_attempts, NVT_ID_ATTEMPTS,
++			data->id_failed ? "" : ", bus error: retry at next bring-up");
++		ret = -ENODEV;
++	} else {
++		data->identified = true;
++	}
++	return ret;
++}
++
++static bool nvt_bringup_allowed(struct nvt_ts_data *data)
++{
++	guard(mutex)(&data->state_lock);
++	return nvt_bus_available(data) && data->panel_on;
++}
++
++/*
++ * Check between transfer chunks and retries. A watchdog recovery may
++ * legitimately run in gesture mode with the panel blanked.
++ */
++bool nvt_download_allowed(void)
++{
++	lockdep_assert_held(&ts->lock);
++	guard(mutex)(&ts->state_lock);
++	return nvt_bus_available(ts) && (ts->panel_on || ts->gesture);
++}
++
++static void nvt_bringup_work(struct work_struct *work)
++{
++	struct nvt_ts_data *data = container_of(work, struct nvt_ts_data,
++						bringup_work);
++	int ret;
++
++	guard(mutex)(&data->lock);
++	if (data->awake || !nvt_bringup_allowed(data) || nvt_identify(data))
++		return;
++
++	/* A panel/PM transition or shutdown may have raced identification. */
++	if (!nvt_bringup_allowed(data))
++		return;
++
++	nvt_irq_disable_nosync();
++	data->gesture = false;
++	data->irq_pending = false;
++	data->wdt_recovery_cnt = 0;
++	ret = nvt_update_firmware(data->fw_name);
++	if (!ret && nvt_bringup_allowed(data))
++		ret = nvt_check_fw_reset_state(RESET_STATE_REK);
++	if (ret) {
++		dev_err(&data->client->dev, "bring-up failed (%d), IRQ off\n", ret);
++		return;
++	}
++
++	if (!nvt_bringup_allowed(data))
++		return;
++	nvt_apply_pen_type();
++	mutex_lock(&data->state_lock);
++	if (nvt_bus_available(data) && data->panel_on) {
++		data->awake = true;
++		nvt_irq_enable();
++	}
++	mutex_unlock(&data->state_lock);
++}
++
++/*
++ * Observe actual failures in the KUnit fault sweep without changing
++ * the allocator or introducing a failure switch into the driver.
++ */
++static int nvt_nomem(enum nvt_resource resource)
++{
++#if IS_ENABLED(CONFIG_TOUCHSCREEN_NT36536_KUNIT_TEST)
++	set_bit(resource, &nvt_kunit_alloc_failed);
++#endif
++	return -ENOMEM;
+ }
+ 
+ /*******************************************************
+@@ -1502,40 +1752,50 @@ static void nvt_resume_work(struct work_struct *work)
+ *******************************************************/
+ static int32_t nvt_ts_probe(struct spi_device *client)
+ {
++	struct device *dev = &client->dev;
++	struct nvt_ts_data *data;
+ 	int32_t ret = 0;
+ 	u32 val;
+-	int32_t retry_count = 0;
+ 
+ 	NVT_LOG("start\n");
+ 
+-	ts = (struct nvt_ts_data *)kzalloc(sizeof(struct nvt_ts_data), GFP_KERNEL);
+-	if (ts == NULL) {
+-		NVT_ERR("failed to allocated memory for nvt ts data\n");
+-		return -ENOMEM;
+-	}
++	data = devm_kzalloc(dev, sizeof(*data), GFP_KERNEL);
++	if (!data)
++		return nvt_nomem(NVT_STATE);
+ 
+-	ts->xbuf = (uint8_t *)kzalloc(NVT_XBUF_LEN, GFP_KERNEL);
+-	if (ts->xbuf == NULL) {
+-		NVT_ERR("kzalloc for xbuf failed!\n");
+-		ret = -ENOMEM;
+-		goto err_malloc_xbuf;
+-	}
++	data->xbuf = devm_kzalloc(dev, NVT_XBUF_LEN, GFP_KERNEL);
++	if (!data->xbuf)
++		return nvt_nomem(NVT_XBUF);
++	data->rbuf = devm_kzalloc(dev, NVT_READ_LEN, GFP_KERNEL);
++	if (!data->rbuf)
++		return nvt_nomem(NVT_RBUF);
++	data->fwbuf = devm_kzalloc(dev, NVT_XBUF_LEN, GFP_KERNEL);
++	if (!data->fwbuf)
++		return nvt_nomem(NVT_FWBUF);
+ 
+-	ts->rbuf = (uint8_t *)kzalloc(NVT_READ_LEN, GFP_KERNEL);
+-	if(ts->rbuf == NULL) {
+-		NVT_ERR("kzalloc for rbuf failed!\n");
+-		ret = -ENOMEM;
+-		goto err_malloc_rbuf;
++	/* One instance: the helpers reach its state through ts. */
++	data->client = client;
++	if (cmpxchg(&ts, NULL, data)) {
++		dev_err(dev, "a second instance is not supported\n");
++		return -EBUSY;
+ 	}
++	ret = devm_add_action_or_reset(dev, nvt_release_claim, data);
++	if (ret)
++		return ret;
+ 
+-	ts->client = client;
+ 	spi_set_drvdata(client, ts);
+ 
++	ts->variant = device_get_match_data(dev);
++	if (!ts->variant)
++		ts->variant = &nt36536_variant;
++	if (ts->variant->report.len > POINT_DATA_LEN ||
++	    TOUCH_MAX_FINGER_NUM * NVT_CONTACT_STRIDE > ts->variant->report.len)
++		return -EINVAL;
++
+ 	//---prepare for spi parameter---
+ 	if (ts->client->controller->flags & SPI_CONTROLLER_HALF_DUPLEX) {
+ 		NVT_ERR("Full duplex not supported by master\n");
+-		ret = -EIO;
+-		goto err_ckeck_full_duplex;
++		return -EIO;
+ 	}
+ 	ts->client->bits_per_word = 8;
+ 	ts->client->mode = SPI_MODE_0;
+@@ -1543,56 +1803,30 @@ static int32_t nvt_ts_probe(struct spi_device *client)
+ 	ret = spi_setup(ts->client);
+ 	if (ret < 0) {
+ 		NVT_ERR("Failed to perform SPI setup\n");
+-		goto err_spi_setup;
++		return ret;
+ 	}
+ 
+ 	NVT_LOG("mode=%d, max_speed_hz=%d\n", ts->client->mode, ts->client->max_speed_hz);
+ 
+ 	//---parse dts---
+-	ret = nvt_parse_dt(&client->dev);
+-	if (ret) {
+-		NVT_ERR("parse dt error\n");
+-		goto err_spi_setup;
+-	}
++	ret = nvt_parse_dt(dev);
++	if (ret)
++		return dev_err_probe(dev, ret, "parse dt error\n");
+ 
+-	mutex_init(&ts->lock);
+-	mutex_init(&ts->xbuf_lock);
+-	mutex_init(&ts->pen_uplink_lock);
++	ret = devm_mutex_init(dev, &ts->lock) ?:
++	      devm_mutex_init(dev, &ts->xbuf_lock) ?:
++	      devm_mutex_init(dev, &ts->pen_uplink_lock) ?:
++	      devm_mutex_init(dev, &ts->state_lock);
++	if (ret)
++		return ret;
+ 	INIT_DELAYED_WORK(&ts->pen_out_work, nvt_pen_out_work);
+ 
+-#if defined(CONFIG_DRM_PANEL)
+-	/* If the device follows a DRM panel, configure panel follower */
+-	if (drm_is_panel_follower(&client->dev)) {
+-		ts->panel_follower.funcs = &nt36xxx_panel_follower_funcs;
+-		drm_panel_add_follower(&client->dev, &ts->panel_follower);
+-	}
+-#endif
+-
+-	//---eng reset before TP_RESX high
+-	nvt_eng_reset();
+-	gpiod_set_value_cansleep(ts->reset_gpio, 0);
+-
+-	// need 10ms delay after POR(power on reset)
+-	msleep(10);
+-
+-	while (!ts->panel_on) {
+-		if(retry_count > 5) {
+-			ret = -EPROBE_DEFER;
+-			NVT_ERR("panel wait failed, ret=%d\n", ret);
+-			goto err_panelwait_failed;
+-		}
+-		NVT_LOG("panel is off, retry=%d\n", retry_count);
+-		retry_count++;
+-		msleep(200);
+-	}
+-
+-	//---check chip version trim---
+-	ret = nvt_ts_check_chip_ver_trim_loop();
+-	if (ret) {
+-		NVT_ERR("chip is not identified\n");
+-		ret = -EINVAL;
+-		goto err_chipvertrim_failed;
+-	}
++	/* Ordered: one bring-up at a time, and never beside a resume. */
++	ts->event_wq = devm_alloc_ordered_workqueue(dev, "nvt-event-queue",
++						    WQ_HIGHPRI);
++	if (!ts->event_wq)
++		return nvt_nomem(NVT_QUEUE);
++	INIT_WORK(&ts->bringup_work, nvt_bringup_work);
+ 
+ 	ts->x_num = TOUCH_DEFAULT_NUM_X;
+ 	ts->y_num = TOUCH_DEFAULT_NUM_Y;
+@@ -1600,38 +1834,39 @@ static int32_t nvt_ts_probe(struct spi_device *client)
+ 	ts->abs_y_max = TOUCH_DEFAULT_MAX_HEIGHT;
+ 
+ 	//---allocate input device---
+-	ts->input_dev = input_allocate_device();
++	ts->input_dev = devm_input_allocate_device(dev);
+ 	if (ts->input_dev == NULL) {
+ 		NVT_ERR("allocate input device failed\n");
+-		ret = -ENOMEM;
+-		goto err_input_dev_alloc_failed;
++		return -ENOMEM;
+ 	}
+-	ts->input_dev->dev.parent = &client->dev;
+ 
+ 	ts->max_touch_num = TOUCH_MAX_FINGER_NUM;
+-
+ 	ts->int_trigger_type = INT_TRIGGER_TYPE;
+ 
+-
+ 	//---set input device info.---
+ 	ts->input_dev->evbit[0] = BIT_MASK(EV_SYN) | BIT_MASK(EV_KEY) | BIT_MASK(EV_ABS);
+ 	ts->input_dev->keybit[BIT_WORD(BTN_TOUCH)] = BIT_MASK(BTN_TOUCH);
+ 	ts->input_dev->propbit[0] = BIT(INPUT_PROP_DIRECT);
+ 
+-	input_mt_init_slots(ts->input_dev, ts->max_touch_num, 0);
++	input_alloc_absinfo(ts->input_dev);
++	if (!ts->input_dev->absinfo)
++		return -ENOMEM;
++	ret = input_mt_init_slots(ts->input_dev, ts->max_touch_num, 0);
++	if (ret)
++		return ret;
+ 
+ 	input_set_abs_params(ts->input_dev, ABS_MT_PRESSURE, 0, TOUCH_FORCE_NUM, 0, 0);    //pressure = TOUCH_FORCE_NUM
+ 
+ #if TOUCH_MAX_FINGER_NUM > 1
+ 	input_set_abs_params(ts->input_dev, ABS_MT_TOUCH_MAJOR, 0, 255, 0, 0);    //area = 255
+ #endif //TOUCH_MAX_FINGER_NUM > 1
++
+ 	input_set_capability(ts->input_dev, EV_ABS, ABS_MT_POSITION_X);
+ 	input_set_capability(ts->input_dev, EV_ABS, ABS_MT_POSITION_Y);
+ 	touchscreen_parse_properties(ts->input_dev, true, &ts->prop);
+ 	if (!ts->prop.max_x || !ts->prop.max_y) {
+ 		NVT_ERR("touchscreen-size-x and touchscreen-size-y are required\n");
+-		ret = -EINVAL;
+-		goto err_input_register_device_failed;
++		return -EINVAL;
+ 	}
+ 
+ 	sprintf(ts->phys, "input/ts");
+@@ -1643,18 +1878,21 @@ static int32_t nvt_ts_probe(struct spi_device *client)
+ 	ret = input_register_device(ts->input_dev);
+ 	if (ret) {
+ 		NVT_ERR("register input device (%s) failed. ret=%d\n", ts->input_dev->name, ret);
+-		goto err_input_register_device_failed;
++		return ret;
+ 	}
+ 
+ 	if (ts->pen_support) {
+ 		//---allocate pen input device---
+-		ts->pen_input_dev = input_allocate_device();
++		ts->pen_input_dev = devm_input_allocate_device(dev);
+ 		if (ts->pen_input_dev == NULL) {
+ 			NVT_ERR("allocate pen input device failed\n");
+-			ret = -ENOMEM;
+-			goto err_pen_input_dev_alloc_failed;
++			return -ENOMEM;
+ 		}
+ 
++		input_alloc_absinfo(ts->pen_input_dev);
++		if (!ts->pen_input_dev->absinfo)
++			return -ENOMEM;
++
+ 		//---set pen input device info.---
+ 		ts->pen_input_dev->evbit[0] = BIT_MASK(EV_SYN) | BIT_MASK(EV_KEY) | BIT_MASK(EV_ABS);
+ 		ts->pen_input_dev->keybit[BIT_WORD(BTN_TOUCH)] = BIT_MASK(BTN_TOUCH);
+@@ -1676,7 +1914,6 @@ static int32_t nvt_ts_probe(struct spi_device *client)
+ 		 * The pen is a second direct device on the same surface:
+ 		 * give it the same axis orientation as the touch device.
+ 		 */
+-		ts->pen_input_dev->dev.parent = &client->dev;
+ 		touchscreen_parse_properties(ts->pen_input_dev, false,
+ 					     &ts->pen_prop);
+ 
+@@ -1686,21 +1923,17 @@ static int32_t nvt_ts_probe(struct spi_device *client)
+ 		 * swapped axis spans the other physical dimension.
+ 		 */
+ 		if (ts->pen_prop.swap_x_y) {
+-			if (!device_property_read_u32(&client->dev,
+-						      "touchscreen-y-mm", &val) && val)
++			if (!device_property_read_u32(dev, "touchscreen-y-mm", &val) && val)
+ 				input_abs_set_res(ts->pen_input_dev, ABS_X,
+ 						  (ts->prop.max_y + 1) / val);
+-			if (!device_property_read_u32(&client->dev,
+-						      "touchscreen-x-mm", &val) && val)
++			if (!device_property_read_u32(dev, "touchscreen-x-mm", &val) && val)
+ 				input_abs_set_res(ts->pen_input_dev, ABS_Y,
+ 						  (ts->prop.max_x + 1) / val);
+ 		} else {
+-			if (!device_property_read_u32(&client->dev,
+-						      "touchscreen-x-mm", &val) && val)
++			if (!device_property_read_u32(dev, "touchscreen-x-mm", &val) && val)
+ 				input_abs_set_res(ts->pen_input_dev, ABS_X,
+ 						  (ts->prop.max_x + 1) / val);
+-			if (!device_property_read_u32(&client->dev,
+-						      "touchscreen-y-mm", &val) && val)
++			if (!device_property_read_u32(dev, "touchscreen-y-mm", &val) && val)
+ 				input_abs_set_res(ts->pen_input_dev, ABS_Y,
+ 						  (ts->prop.max_y + 1) / val);
+ 		}
+@@ -1714,386 +1947,153 @@ static int32_t nvt_ts_probe(struct spi_device *client)
+ 		ret = input_register_device(ts->pen_input_dev);
+ 		if (ret) {
+ 			NVT_ERR("register pen input device (%s) failed. ret=%d\n", ts->pen_input_dev->name, ret);
+-			goto err_pen_input_register_device_failed;
++			return ret;
+ 		}
+ 	} /* if (ts->pen_support) */
+ 
+-	ts->gesture_input = devm_input_allocate_device(&client->dev);
+-	if (ts->gesture_input == NULL) {
+-		ret = -ENOMEM;
+-		goto err_gesture_input_failed;
+-	}
++	ts->gesture_input = devm_input_allocate_device(dev);
++	if (ts->gesture_input == NULL)
++		return -ENOMEM;
+ 	ts->gesture_input->name = NVT_GESTURE_NAME;
+ 	ts->gesture_input->id.bustype = BUS_SPI;
+ 	input_set_capability(ts->gesture_input, EV_KEY, KEY_WAKEUP);
+ 	ret = input_register_device(ts->gesture_input);
+ 	if (ret) {
+ 		NVT_ERR("register gesture input device failed. ret=%d\n", ret);
+-		goto err_gesture_input_failed;
++		return ret;
+ 	}
+-	device_init_wakeup(&client->dev,
+-			   device_property_read_bool(&client->dev, "wakeup-source"));
+ 
+-	//---set int-pin & request irq---
+-	client->irq = gpio_to_irq(ts->irq_gpio);
+-	if (client->irq) {
+-		NVT_LOG("int_trigger_type=%d\n", ts->int_trigger_type);
+-		ts->irq_enabled = true;
+-		ret = request_threaded_irq(client->irq, NULL, nvt_ts_work_func,
+-				ts->int_trigger_type | IRQF_ONESHOT, NVT_SPI_NAME, ts);
+-		if (ret != 0) {
+-			NVT_ERR("request irq failed. ret=%d\n", ret);
+-			goto err_int_request_failed;
+-		} else {
+-			nvt_irq_enable(false);
+-			NVT_LOG("request irq %d succeed\n", client->irq);
++	//---set int-pin & request irq: it stays off until a firmware runs---
++	ret = gpio_to_irq(ts->irq_gpio);
++	if (ret < 0)
++		return dev_err_probe(dev, ret, "no interrupt for the irq gpio\n");
++	client->irq = ret;
++	NVT_LOG("int_trigger_type=%d\n", ts->int_trigger_type);
++	ret = devm_request_threaded_irq(dev, client->irq, NULL, nvt_ts_work_func,
++					ts->int_trigger_type | IRQF_ONESHOT |
++					IRQF_NO_AUTOEN, NVT_SPI_NAME, ts);
++	if (ret)
++		return dev_err_probe(dev, ret, "request irq failed\n");
++
++	if (device_property_read_bool(dev, "wakeup-source") && !device_can_wakeup(dev)) {
++		ret = device_init_wakeup(dev, true);
++		if (ret) {
++			device_init_wakeup(dev, false);
++			return ret;
+ 		}
++		ret = devm_add_action_or_reset(dev, nvt_disable_wakeup, dev);
++		if (ret)
++			return ret;
+ 	}
+ 
+-	ts->ic_state = NVT_IC_INIT;
+-	ts->dev_pm_suspend = false;
+-	init_completion(&ts->dev_pm_suspend_completion);
+ 	ts->pen_input_dev_enable = 0;
+ 
+-#if BOOT_UPDATE_FIRMWARE
+-	nvt_fwu_wq = alloc_workqueue("nvt_fwu_wq", WQ_UNBOUND | WQ_MEM_RECLAIM, 1);
+-	if (!nvt_fwu_wq) {
+-		NVT_ERR("nvt_fwu_wq create workqueue failed\n");
+-		ret = -ENOMEM;
+-		goto err_create_nvt_fwu_wq_failed;
+-	}
+-	INIT_DELAYED_WORK(&ts->nvt_fwu_work, Boot_Update_Firmware);
+-	// please make sure boot update start after display reset(RESX) sequence
+-	queue_delayed_work(nvt_fwu_wq, &ts->nvt_fwu_work, 0);
+-#endif
+-
+-	ts->event_wq = alloc_workqueue("nvt-event-queue",
+-		WQ_UNBOUND | WQ_HIGHPRI | WQ_CPU_INTENSIVE, 1);
+-	if (!ts->event_wq) {
+-		NVT_ERR("Can not create work thread for suspend/resume!!");
+-		ret = -ENOMEM;
+-		goto err_alloc_work_thread_failed;
+-	}
+-
+-	INIT_WORK(&ts->resume_work, nvt_resume_work);
+-
+-	bTouchIsAwake = 1;
+-	NVT_LOG("end\n");
+-
+-	nvt_irq_enable(true);
+-
+-	return 0;
+-
+-err_alloc_work_thread_failed:
+-#if BOOT_UPDATE_FIRMWARE
+-	if (nvt_fwu_wq) {
+-		cancel_delayed_work_sync(&ts->nvt_fwu_work);
+-		destroy_workqueue(nvt_fwu_wq);
+-		nvt_fwu_wq = NULL;
+-	}
+-err_create_nvt_fwu_wq_failed:
+-#endif
+-	free_irq(client->irq, ts);
+-err_int_request_failed:
+-	device_init_wakeup(&client->dev, false);
+-err_gesture_input_failed:
+-	if (ts->pen_support) {
+-		input_unregister_device(ts->pen_input_dev);
+-		ts->pen_input_dev = NULL;
+-	}
+-err_pen_input_register_device_failed:
+-	if (ts->pen_support) {
+-		if (ts->pen_input_dev) {
+-			input_free_device(ts->pen_input_dev);
+-			ts->pen_input_dev = NULL;
+-		}
+-	}
+-err_pen_input_dev_alloc_failed:
+-	input_unregister_device(ts->input_dev);
+-	ts->input_dev = NULL;
+-err_input_register_device_failed:
+-	if (ts->input_dev) {
+-		input_free_device(ts->input_dev);
+-		ts->input_dev = NULL;
+-	}
+-err_input_dev_alloc_failed:
+-err_panelwait_failed:
+-err_chipvertrim_failed:
+ #if defined(CONFIG_DRM_PANEL)
+-	if (ts->panel_follower.panel) {
+-		drm_panel_remove_follower(&ts->panel_follower);
+-		ts->panel_follower.panel = NULL;
+-	}
++	/*
++	 * The controller follows the panel: its callbacks drive the bring-up.
++	 * A panel not yet registered defers the probe, before any SPI.
++	 */
++	if (drm_is_panel_follower(dev)) {
++		ts->panel_follower.funcs = &nt36xxx_panel_follower_funcs;
++		ret = devm_drm_panel_add_follower(dev, &ts->panel_follower);
++		if (ret)
++			return dev_err_probe(dev, ret, "cannot follow the panel\n");
++	} else
+ #endif
+-	mutex_destroy(&ts->xbuf_lock);
+-	mutex_destroy(&ts->lock);
+-err_spi_setup:
+-err_ckeck_full_duplex:
+-	if (ts->rbuf) {
+-		kfree(ts->rbuf);
+-		ts->rbuf = NULL;
++	{
++		ts->panel_on = true;
+ 	}
+-err_malloc_rbuf:
+-	if (ts->xbuf) {
+-		kfree(ts->xbuf);
+-		ts->xbuf = NULL;
+-	}
+-err_malloc_xbuf:
+-	if (ts) {
+-		kfree(ts);
+-		ts = NULL;
+-	}
+-	return ret;
++
++	/* Registered after the follower: devres runs it before the removal. */
++	ret = devm_add_action_or_reset(dev, nvt_quiesce, ts);
++	if (ret)
++		return ret;
++
++	mutex_lock(&ts->state_lock);
++	ts->ready = true;
++	nvt_queue_bringup(ts);
++	mutex_unlock(&ts->state_lock);
++
++	NVT_LOG("end\n");
++	return 0;
+ }
+ 
+ /*******************************************************
+ Description:
+-	Novatek touchscreen driver release function.
+-
+-return:
+-	Executive outcomes. 0---succeed.
++	Novatek touchscreen driver release function. Everything
++	is device-managed; see the lifecycle comment above.
+ *******************************************************/
+ static void nvt_ts_remove(struct spi_device *client)
+ {
+ 	NVT_LOG("Removing driver...\n");
+-
+-#if defined(CONFIG_DRM_PANEL)
+-	if (ts->panel_follower.panel) {
+-		drm_panel_remove_follower(&ts->panel_follower);
+-		ts->panel_follower.panel = NULL;
+-	}
+-#endif
+-
+-	bTouchIsAwake = 0;
+-
+-	cancel_delayed_work_sync(&ts->pen_out_work);
+-	mutex_destroy(&ts->pen_switch_lock);
+-	destroy_workqueue(ts->event_wq);
+-	ts->event_wq = NULL;
+-
+-#if BOOT_UPDATE_FIRMWARE
+-	if (nvt_fwu_wq) {
+-		cancel_delayed_work_sync(&ts->nvt_fwu_work);
+-		destroy_workqueue(nvt_fwu_wq);
+-		nvt_fwu_wq = NULL;
+-	}
+-#endif
+-
+-	nvt_irq_enable(false);
+-	free_irq(client->irq, ts);
+-
+-	mutex_destroy(&ts->xbuf_lock);
+-	mutex_destroy(&ts->lock);
+-
+-	if (ts->pen_support) {
+-		if (ts->pen_input_dev) {
+-			input_unregister_device(ts->pen_input_dev);
+-			ts->pen_input_dev = NULL;
+-		}
+-	}
+-
+-	if (ts->input_dev) {
+-		input_unregister_device(ts->input_dev);
+-		ts->input_dev = NULL;
+-	}
+-
+-	spi_set_drvdata(client, NULL);
+-
+-	if (ts->rbuf) {
+-		kfree(ts->rbuf);
+-		ts->rbuf = NULL;
+-	}
+-
+-	if (ts->xbuf) {
+-		kfree(ts->xbuf);
+-		ts->xbuf = NULL;
+-	}
+-
+-	if (ts) {
+-		kfree(ts);
+-		ts = NULL;
+-	}
+-
+-	return;
++	nvt_quiesce(spi_get_drvdata(client));
+ }
+ 
+ static void nvt_ts_shutdown(struct spi_device *client)
+ {
++	struct nvt_ts_data *data = spi_get_drvdata(client);
++
+ 	NVT_LOG("Shutdown driver...\n");
+-
+-	nvt_irq_enable(false);
+-
+-	cancel_delayed_work_sync(&ts->pen_out_work);
+-	mutex_destroy(&ts->pen_switch_lock);
+-	destroy_workqueue(ts->event_wq);
+-	ts->event_wq = NULL;
+-
+-#if BOOT_UPDATE_FIRMWARE
+-	if (nvt_fwu_wq) {
+-		cancel_delayed_work_sync(&ts->nvt_fwu_work);
+-		destroy_workqueue(nvt_fwu_wq);
+-		nvt_fwu_wq = NULL;
+-	}
+-#endif
++	if (data)
++		nvt_quiesce(data);
+ }
+ 
+-/*******************************************************
+-Description:
+-	Novatek touchscreen driver suspend function.
+-
+-return:
+-	Executive outcomes. 0---succeed.
+-*******************************************************/
+-static int32_t nvt_ts_suspend(struct device *dev)
+-{
+-	uint32_t i = 0;
+-
+-	if (!bTouchIsAwake) {
+-		NVT_LOG("Touch is already suspend\n");
+-		return 0;
+-	}
+-
+-	pm_stay_awake(dev);
+-	ts->ic_state = NVT_IC_SUSPEND_IN;
+-
+-	nvt_irq_enable(false);
+-
+-	mutex_lock(&ts->lock);
+-
+-	NVT_LOG("start\n");
+-
+-	bTouchIsAwake = 0;
+-
+-	/*
+-	 * Enter gesture mode and keep the IRQ enabled only when wake-on-touch
+-	 * is enabled (the panel stays powered while blanked). Otherwise the
+-	 * panel rails are about to turn off and the IRQ must stay disabled.
+-	 */
+-	nvt_set_pen_type(false);
+-	if (device_may_wakeup(dev)) {
+-		ts->gesture = !nvt_cmd_store(NVT_CMD_GESTURE);
+-		NVT_LOG("gesture mode %s\n", ts->gesture ? "on" : "failed");
+-	} else {
+-		ts->gesture = false;
+-	}
+-	mutex_unlock(&ts->lock);
+-
+-	/* release all touches */
+-	for (i = 0; i < ts->max_touch_num; i++) {
+-		input_mt_slot(ts->input_dev, i);
+-		input_report_abs(ts->input_dev, ABS_MT_TOUCH_MAJOR, 0);
+-		input_report_abs(ts->input_dev, ABS_MT_PRESSURE, 0);
+-		input_mt_report_slot_state(ts->input_dev, MT_TOOL_FINGER, 0);
+-	}
+-	input_report_key(ts->input_dev, BTN_TOUCH, 0);
+-	input_sync(ts->input_dev);
+-
+-	/* release pen event */
+-	mutex_lock(&ts->lock);
+-	release_pen_event();
+-	mutex_unlock(&ts->lock);
+-
+-	msleep(50);
+-
+-	if (ts->gesture)
+-		nvt_irq_enable(true);
+-
+-	if (likely(ts->ic_state == NVT_IC_SUSPEND_IN))
+-		ts->ic_state = NVT_IC_SUSPEND_OUT;
+-	else
+-		NVT_ERR("IC state may error,caused by suspend/resume flow, please CHECK!!");
+-
+-	NVT_LOG("end\n");
+-	pm_relax(dev);
+-
+-	return 0;
+-}
+-
+-/*******************************************************
+-Description:
+-	Novatek touchscreen driver resume function.
+-
+-return:
+-	Executive outcomes. 0---succeed.
+-*******************************************************/
+-static int32_t nvt_ts_resume(struct device *dev)
+-{
+-	if (bTouchIsAwake) {
+-		NVT_LOG("Touch is already resume\n");
+-		return 0;
+-	}
+-
+-	if (ts->fw_name == NULL) {
+-		NVT_ERR("fw has not been loaded and cannot be resume!\n");
+-		return 0;
+-	}
+-
+-	if (ts->dev_pm_suspend)
+-		pm_stay_awake(dev);
+-
+-	nvt_irq_enable(false);
+-
+-	mutex_lock(&ts->lock);
+-
+-	NVT_LOG("start\n");
+-
+-	ts->gesture = false;
+-	ts->ic_state = NVT_IC_RESUME_IN;
+-
+-	// please make sure display reset(RESX) sequence and mipi dsi cmds sent before this
+-	if (nvt_update_firmware(ts->fw_name)) {
+-		NVT_ERR("download firmware failed, ignore check fw state\n");
+-	} else {
+-		nvt_check_fw_reset_state(RESET_STATE_REK);
+-		nvt_apply_pen_type();
+-	}
+-
+-	nvt_irq_enable(true);
+-
+-	bTouchIsAwake = 1;
+-
+-	if (likely(ts->ic_state == NVT_IC_RESUME_IN)) {
+-		ts->ic_state = NVT_IC_RESUME_OUT;
+-	} else {
+-		NVT_ERR("IC state may error,caused by suspend/resume flow, please CHECK!!");
+-	}
+-
+-	mutex_unlock(&ts->lock);
+-
+-	NVT_LOG("end\n");
+-
+-	if (ts->dev_pm_suspend)
+-		pm_relax(dev);
+-	return 0;
+-}
+-
+-
+ #if defined(CONFIG_DRM_PANEL)
+ static int panel_prepared(struct drm_panel_follower *follower)
+ {
+-	struct nvt_ts_data *ts = container_of(follower, struct nvt_ts_data, panel_follower);
++	struct nvt_ts_data *data = container_of(follower, struct nvt_ts_data, panel_follower);
+ 
+-	ts->panel_on = true;
+-
+-	if (!ts->event_wq) {
+-		return 0;
++	guard(mutex)(&data->state_lock);
++	if (!data->dying && !data->panel_on) {
++		data->panel_on = true;
++		nvt_queue_bringup(data);
+ 	}
+-
+-	flush_workqueue(ts->event_wq);
+-	queue_work(ts->event_wq, &ts->resume_work);
+-
+ 	return 0;
+ }
+ 
+ static int panel_unpreparing(struct drm_panel_follower *follower)
+ {
+-	struct nvt_ts_data *ts = container_of(follower, struct nvt_ts_data, panel_follower);
++	struct nvt_ts_data *data = container_of(follower, struct nvt_ts_data, panel_follower);
++	struct device *dev = &data->client->dev;
++	bool can_send;
+ 
+-	ts->panel_on = false;
++	mutex_lock(&data->state_lock);
++	if (data->dying || !data->panel_on) {
++		mutex_unlock(&data->state_lock);
++		return 0;
++	}
++	data->panel_on = false;
++	mutex_unlock(&data->state_lock);
+ 
+-	if (ts->event_wq)
+-		flush_workqueue(ts->event_wq);
+-	return nvt_ts_suspend(&ts->client->dev);
++	cancel_work_sync(&data->bringup_work);
++	guard(mutex)(&data->lock);
++	if (!data->awake)
++		return 0;
++
++	nvt_irq_disable_nosync();
++	data->awake = false;
++	data->irq_pending = false;
++	mutex_lock(&data->state_lock);
++	can_send = nvt_bus_available(data);
++	mutex_unlock(&data->state_lock);
++
++	/* No gesture commands on a sleeping bus. The next prepare reloads. */
++	if (can_send) {
++		pm_stay_awake(dev);
++		nvt_set_pen_type(false);
++		data->gesture = !nvt_cmd_store(NVT_CMD_GESTURE);
++		msleep(50);
++		pm_relax(dev);
++	}
++	release_touch_event();
++	release_pen_event();
++	mutex_lock(&data->state_lock);
++	if (data->gesture && nvt_bus_available(data))
++		nvt_irq_enable();
++	else
++		data->gesture = false;
++	mutex_unlock(&data->state_lock);
++	return 0;
+ }
+ 
+ /*
+@@ -2108,6 +2108,7 @@ static int panel_disabling(struct drm_panel_follower *follower)
+ 
+ static struct drm_panel_follower_funcs nt36xxx_panel_follower_funcs = {
+ 	.panel_prepared = panel_prepared,
++	.panel_enabled = panel_prepared,
+ 	.panel_unpreparing = panel_unpreparing,
+ 	.panel_disabling = panel_disabling,
+ };
+@@ -2116,6 +2117,7 @@ static struct drm_panel_follower_funcs nt36xxx_panel_follower_funcs = {
+ static ssize_t pen_type_show(struct device *dev, struct device_attribute *attr,
+ 			     char *buf)
+ {
++	guard(mutex)(&ts->lock);
+ 	return sysfs_emit(buf, "%u\n", ts->pen_type);
+ }
+ 
+@@ -2134,7 +2136,7 @@ static ssize_t pen_type_store(struct device *dev, struct device_attribute *attr,
+ 	mutex_lock(&ts->lock);
+ 	ts->pen_type = type;
+ 	/* Otherwise the firmware is told when it runs again, at resume. */
+-	if (bTouchIsAwake)
++	if (ts->awake && nvt_bringup_allowed(ts))
+ 		ret = nvt_apply_pen_type();
+ 	mutex_unlock(&ts->lock);
+ 
+@@ -2203,7 +2205,7 @@ static ssize_t pen_downlink_store(struct device *dev,
+ 		return -EINVAL;
+ 
+ 	mutex_lock(&ts->lock);
+-	if (!bTouchIsAwake || ts->gesture) {
++	if (!ts->awake || ts->gesture || !nvt_bringup_allowed(ts)) {
+ 		ret = -EAGAIN;
+ 		goto out;
+ 	}
+@@ -2329,7 +2331,8 @@ MODULE_DEVICE_TABLE(spi, nvt_ts_id);
+ 
+ #ifdef CONFIG_OF
+ static struct of_device_id nvt_match_table[] = {
+-	{ .compatible = "novatek,NVT-ts-spi",},
++	{ .compatible = "novatek,NVT-ts-spi", .data = &nt36536_variant },
++	{ .compatible = "novatek,nt36675-spi", .data = &nt36675_variant },
+ 	{ },
+ };
+ MODULE_DEVICE_TABLE(of, nvt_match_table);
+@@ -2338,27 +2341,38 @@ MODULE_DEVICE_TABLE(of, nvt_match_table);
+ #ifdef CONFIG_PM
+ static int nvt_pm_suspend(struct device *dev)
+ {
+-	NVT_LOG("system enters into pm_suspend");
+-	if (ts->event_wq)
+-		flush_workqueue(ts->event_wq);
+-	ts->dev_pm_suspend = true;
+-	reinit_completion(&ts->dev_pm_suspend_completion);
+-	ts->irq_wake = ts->gesture && device_may_wakeup(dev) &&
+-		       !enable_irq_wake(ts->client->irq);
+-	NVT_LOG("system enters into pm_suspend2");
++	struct nvt_ts_data *data = dev_get_drvdata(dev);
++
++	mutex_lock(&data->state_lock);
++	data->dev_pm_suspend = true;
++	mutex_unlock(&data->state_lock);
++	cancel_work_sync(&data->bringup_work);
++
++	/* Drain any SPI already admitted before the bus goes to sleep. */
++	guard(mutex)(&data->lock);
++	guard(mutex)(&data->state_lock);
++	if (!data->dying && data->gesture && !data->irq_wake && device_may_wakeup(dev))
++		data->irq_wake = !enable_irq_wake(data->client->irq);
+ 	return 0;
+ }
+ 
+ static int nvt_pm_resume(struct device *dev)
+ {
+-	NVT_LOG("system resume from pm_suspend");
+-	if (ts->irq_wake) {
+-		disable_irq_wake(ts->client->irq);
+-		ts->irq_wake = false;
+-	}
+-	ts->dev_pm_suspend = false;
+-	complete(&ts->dev_pm_suspend_completion);
+-	NVT_LOG("system resume from pm_suspend2");
++	struct nvt_ts_data *data = dev_get_drvdata(dev);
++	bool pending;
++
++	guard(mutex)(&data->lock);
++	nvt_disarm_wake(data);
++	mutex_lock(&data->state_lock);
++	data->dev_pm_suspend = false;
++	pending = data->irq_pending && nvt_bus_available(data) &&
++		  test_bit(NVT_IRQ_ON, &data->irq_state);
++	data->irq_pending = false;
++	if (!data->awake)
++		nvt_queue_bringup(data);
++	mutex_unlock(&data->state_lock);
++	if (pending)
++		nvt_handle_frame();
+ 	return 0;
+ }
+ 
+diff --git a/drivers/input/touchscreen/nt36536/nt36xxx.h b/drivers/input/touchscreen/nt36536/nt36xxx.h
+index 0fc318462..155dfbe7f 100644
+--- a/drivers/input/touchscreen/nt36536/nt36xxx.h
++++ b/drivers/input/touchscreen/nt36536/nt36xxx.h
+@@ -31,6 +31,36 @@
+ #endif
+ 
+ #include "nt36xxx_mem_map.h"
++#include "nt36xxx_report.h"
++
++/*
++ * What differs between the controllers and firmware builds this driver runs.
++ * The NT36536 entry keeps the driver's original behaviour.
++ */
++struct nvt_ts_variant {
++	const char *name;
++	const char *fw_name;		/* default firmware-name */
++	struct nvt_report_fmt report;
++	/* Register sets tried for identification, in order. */
++	const struct nvt_ts_hw_reg_addr_info *const *hw_regs;
++	unsigned int num_hw_regs;
++	/* Non-NULL: refuse a trim id that selects any other memory map. */
++	const struct nvt_ts_mem_map *mmap;
++	/* Read the trim id without first writing zeros to it. */
++	bool trim_read_only;
++	/*
++	 * Leave the reset line as the boot chain left it: claim it, never
++	 * drive it. The panel's own reset sequence resets the touch side.
++	 */
++	bool reset_asis;
++	/* NULL: any firmware that parses. Else its SHA-256 must match. */
++	const uint8_t *fw_sha256;
++	/*
++	 * Hardware CRC: program the ILM/DLM golden values stored in the image
++	 * header (0x18, 0x1C), as the stock driver does, instead of Crc32().
++	 */
++	bool hdr_crc;
++};
+ 
+ #if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 6, 0)
+ #define HAVE_PROC_OPS
+@@ -97,14 +127,6 @@
+ #define NVT_FLASH_END_FLAG_ADDR (fw_need_write_size - NVT_FLASH_END_FLAG_LEN)
+ #endif
+ 
+-enum nvt_ic_state {
+-	NVT_IC_SUSPEND_IN,
+-	NVT_IC_SUSPEND_OUT,
+-	NVT_IC_RESUME_IN,
+-	NVT_IC_RESUME_OUT,
+-	NVT_IC_INIT,
+-};
+-
+ struct ftouch {
+ 	uint32_t abs_x;
+ 	uint32_t abs_y;
+@@ -118,11 +140,7 @@ struct nvt_ts_data {
+ 	struct input_dev *input_dev;
+ 	struct touchscreen_properties prop;
+ 	struct touchscreen_properties pen_prop;
+-	struct delayed_work nvt_fwu_work;
+-	struct mutex pen_switch_lock;
+-	int ic_state;
+-	bool dev_pm_suspend;
+-	struct completion dev_pm_suspend_completion;
++	bool irq_pending;	/* one report deferred while the bus sleeps */
+ 	uint16_t addr;
+ 	int8_t phys[32];
+ #if defined(CONFIG_DRM_PANEL)
+@@ -140,6 +158,7 @@ struct nvt_ts_data {
+ 	uint32_t irq_flags;
+ 	struct gpio_desc *reset_gpio;
+ 	struct mutex lock;
++	const struct nvt_ts_variant *variant;
+ 	const struct nvt_ts_mem_map *mmap;
+ 	uint8_t hw_crc;
+ 	uint8_t auto_copy;
+@@ -147,7 +166,8 @@ struct nvt_ts_data {
+ 	uint8_t *rbuf;
+ 	uint8_t *xbuf;
+ 	struct mutex xbuf_lock;
+-	bool irq_enabled;
++	/* NVT_IRQ_ON: the interrupt line's enable depth is ours (0). */
++	unsigned long irq_state;
+ 	bool pen_support;
+ 	uint32_t pen_max_pressure;
+ 	/* The stylus types of novatek,pen-type (0: no such commands) and in use. */
+@@ -183,9 +203,25 @@ struct nvt_ts_data {
+ 	uint32_t chip_ver_trim_addr;
+ 	uint32_t swrst_sif_addr;
+ 	uint32_t crc_err_flag_addr;
++	/*
++	 * lock serializes SPI, IRQ state, pending reports and sleep transitions.
++	 * state_lock protects queue admission and cancellation. Nest it inside
++	 * lock only, and drop both before waiting for work or the IRQ thread.
++	 */
+ 	struct workqueue_struct *event_wq;
+-	struct work_struct resume_work;
+-	bool panel_on;
++	struct work_struct bringup_work;
++	struct mutex state_lock;
++	bool dev_pm_suspend;	/* no SPI until system resume */
++	bool panel_on;		/* the panel is prepared, or there is none */
++	bool ready;		/* probe has finished */
++	bool dying;		/* nvt_quiesce() has run: no work, SPI or IRQ */
++	bool identified;	/* trim identified once for this binding */
++	bool id_failed;		/* no NVT_ID_ATTEMPTS left, or a clean mismatch */
++	uint8_t id_attempts;	/* identifications tried in this binding */
++	unsigned int spi_errors;	/* failed SPI transfers, under xbuf_lock */
++	bool awake;		/* firmware loaded and reporting touches */
++	uint8_t wdt_recovery_cnt;
++	uint8_t *fwbuf;		/* download buffer, device-managed */
+ 	/* Screen off, the panel kept powered: the controller reports gestures only. */
+ 	struct input_dev *gesture_input;
+ 	bool gesture;
+@@ -223,9 +259,46 @@ typedef enum {
+ } NVT_SPI_RW;
+ 
+ //---extern structures---
++/*
++ * The one bound instance (Phase 6E.1): claimed in probe, cleared by the last
++ * device-managed action before its state is freed. A second instance is
++ * refused with -EBUSY; the helpers below still reach the state through it.
++ */
+ extern struct nvt_ts_data *ts;
++#define NVT_IRQ_ON	0
++/*
++ * Identifications per binding. Only a bus error during one is retried, at
++ * the next panel prepare or resume; each costs one engine reset.
++ */
++#define NVT_ID_ATTEMPTS	3
++/* The Phase 6E.1 lifecycle: its KUnit tests key on this. */
++#define NVT_LIFECYCLE_6E1	1
++
++#if IS_ENABLED(CONFIG_TOUCHSCREEN_NT36536_KUNIT_TEST)
++/* Test-only: the digest a KUnit synthetic image is checked against. */
++extern const u8 *nvt_kunit_fw_sha256;
++extern unsigned long nvt_kunit_alloc_failed;
++#endif
++
++enum nvt_resource {
++	NVT_STATE, NVT_XBUF, NVT_RBUF, NVT_FWBUF, NVT_QUEUE, NVT_RESOURCES
++};
+ 
+ //---extern functions---
++bool nvt_download_allowed(void);
++
++/* berlna P8-T1: download attempts and SRAM readback (0006). */
++#define NVT_BERLNA_ATTEMPTS 4
++struct nvt_berlna_diag {
++	unsigned int attempts;			/* attempts started */
++	unsigned int ok;			/* the attempt that booted, 0: none */
++	u32 hz[NVT_BERLNA_ATTEMPTS];		/* requested SPI limit */
++	int verify[NVT_BERLNA_ATTEMPTS];	/* bad bytes, or -errno: unverified */
++	int fail[NVT_BERLNA_ATTEMPTS];		/* -errno of the failed stage */
++	int first_part[NVT_BERLNA_ATTEMPTS];	/* first mismatch, -1: none */
++	s64 first_off[NVT_BERLNA_ATTEMPTS];
++};
++extern struct nvt_berlna_diag nvt_berlna_diag;
+ int32_t CTP_SPI_READ(struct spi_device *client, uint8_t *buf, uint16_t len);
+ int32_t CTP_SPI_WRITE(struct spi_device *client, uint8_t *buf, uint16_t len);
+ void nvt_bootloader_reset(void);
+@@ -250,6 +323,5 @@ int32_t nvt_check_spi_dma_tx_info(void);
+ int32_t nvt_check_tx_auto_copy(void);
+ int nvt_set_custom_cmd(u8 cmd, u16 value);
+ void nvt_set_doze_delay(u16 value);
+-void Boot_Update_Firmware(struct work_struct *work);
+ void thp_parse_frame(uint16_t* touch_matrix);
+ #endif /* _LINUX_NVT_TOUCH_H */
+diff --git a/drivers/input/touchscreen/nt36536/nt36xxx_fw_update.c b/drivers/input/touchscreen/nt36536/nt36xxx_fw_update.c
+index 8c2f7e6d9..2357598c9 100644
+--- a/drivers/input/touchscreen/nt36536/nt36xxx_fw_update.c
++++ b/drivers/input/touchscreen/nt36536/nt36xxx_fw_update.c
+@@ -19,14 +19,15 @@
+ #include <linux/firmware.h>
+ #include <linux/gpio.h>
+ 
++#include <crypto/sha2.h>
+ #include "nt36xxx.h"
+ 
+ #if BOOT_UPDATE_FIRMWARE
+ 
+ static ktime_t start, end;
+-const struct firmware *fw_entry = NULL;
++/* The loader's state below is used only with ts->lock held. */
++static const struct firmware *fw_entry;
+ static size_t fw_need_write_size = 0;
+-static uint8_t *fwbuf = NULL;
+ 
+ struct nvt_ts_bin_map {
+ 	char name[12];
+@@ -67,30 +68,6 @@ static int32_t nvt_get_fw_need_write_size(const struct firmware *fw_entry)
+ 	return -1;
+ }
+ 
+-/*******************************************************
+-Description:
+-	Novatek touchscreen init variable and allocate buffer
+-for download firmware function.
+-
+-return:
+-	n.a.
+-*******************************************************/
+-static int32_t nvt_download_init(void)
+-{
+-	/* allocate buffer for transfer firmware */
+-	//NVT_LOG("NVT_TRANSFER_LEN = 0x%06X\n", NVT_TRANSFER_LEN);
+-
+-	if (fwbuf == NULL) {
+-		fwbuf = (uint8_t *)kzalloc((NVT_TRANSFER_LEN + 1 + DUMMY_BYTES), GFP_KERNEL);
+-		if(fwbuf == NULL) {
+-			NVT_ERR("kzalloc for fwbuf failed!\n");
+-			return -ENOMEM;
+-		}
+-	}
+-
+-	return 0;
+-}
+-
+ /*******************************************************
+ Description:
+ 	Novatek touchscreen checksum function. Calculate bin
+@@ -135,7 +112,50 @@ static uint32_t Crc32(const uint32_t *data, size_t len)
+ 
+ static uint32_t byte_to_word(const uint8_t *data)
+ {
+-	return data[0] + (data[1] << 8) + (data[2] << 16) + (data[3] << 24);
++	return data[0] | (data[1] << 8) | (data[2] << 16) | ((uint32_t)data[3] << 24);
++}
++
++/*
++ * NT36675 hardware CRC (boot #15, berlna): the controller compares a CRC-32
++ * (poly 0x04C11DB7, MSB first, init ~0, no final xor) of big-endian words
++ * over size + 1 bytes against the golden value the driver programs. Crc32()
++ * above reads little-endian words, so on NT36675 it programmed 0x1A2721EB
++ * and 0x4D877119 for an image the controller computed, correctly, as the
++ * header's 0xC7D7FA8D and 0x30F08290, and the bootloader never started it.
++ * Stock (nova_0flash_mmi) programs the header values. Do the same; the
++ * big-endian recomputation is logged only, as evidence, and decides nothing.
++ * The caller has checked that (size + 4) & ~3 bytes from BIN_addr fit.
++ */
++static uint32_t nvt_crc32_be(const uint8_t *data, size_t len)
++{
++	uint32_t i, j;
++	uint32_t checksum = 0xFFFFFFFF;
++
++	len = (len + 4) / 4;
++
++	for (i = 0 ; i < len ; i++) {
++		checksum ^= (uint32_t)data[4 * i] << 24 | data[4 * i + 1] << 16 |
++			    data[4 * i + 2] << 8 | data[4 * i + 3];
++		for (j = 0; j < 32; j++) {
++			if (checksum & 0x80000000)
++				checksum = (checksum << 1) ^ 0x04C11DB7;
++			else
++				checksum = (checksum << 1);
++		}
++	}
++
++	return checksum;
++}
++
++static uint32_t nvt_berlna_hdr_crc(const uint8_t *fwdata, uint32_t list,
++				   uint32_t bin_addr, uint32_t size)
++{
++	uint32_t hdr = byte_to_word(&fwdata[0x18 + list * 4]);
++	uint32_t be = nvt_crc32_be(&fwdata[bin_addr], size);
++
++	pr_info("BERLNA-TOUCH golden part=%u header=0x%08X computed-be=0x%08X %s\n",
++		list, hdr, be, hdr == be ? "match" : "differ");
++	return hdr;
+ }
+ 
+ /*******************************************************
+@@ -158,12 +178,17 @@ static int32_t nvt_bin_header_parser(const u8 *fwdata, size_t fwsize)
+ 	uint8_t ovly_info = 0;
+ 	uint8_t find_bin_header = 0;
+ 
++	if (fwsize < 0x40)
++		return -EINVAL;
++
+ 	/* Find the header size */
+-	end = fwdata[0] + (fwdata[1] << 8) + (fwdata[2] << 16) + (fwdata[3] << 24);
++	end = byte_to_word(fwdata);
++	if (end > fwsize)
++		end = fwsize;
+ 
+ 	/* update the correct end pointer */
+ 	pos = 0x30; /* info section start at 0x30 offset */
+-	while (pos < end) {
++	while (pos + 0x10 <= end) {
+ 		/* (size != 0) && (addr in bin == 0) */
+ 		if ((byte_to_word(&fwdata[pos+4]) != 0) && (byte_to_word(&fwdata[pos+8]) == 0)) {
+ 			end = pos + 0x10;
+@@ -187,6 +212,8 @@ static int32_t nvt_bin_header_parser(const u8 *fwdata, size_t fwsize)
+ 		info_sec_num = info_sec_num + 1; /* next header section */
+ 		/* update the end pointer for cascade 2nd header */
+ 		end = end * 2;
++		if (end > fwsize)
++			return -EINVAL;
+ 	}
+ 
+ 	/*
+@@ -206,7 +233,7 @@ static int32_t nvt_bin_header_parser(const u8 *fwdata, size_t fwsize)
+ 			ovly_info, ilm_dlm_num, ovly_sec_num, info_sec_num, partition);
+ 
+ 	/* allocated memory for header info */
+-	bin_map = (struct nvt_ts_bin_map *)kzalloc((partition+1) * sizeof(struct nvt_ts_bin_map), GFP_KERNEL);
++	bin_map = kcalloc(partition + 1, sizeof(*bin_map), GFP_KERNEL);
+ 	if(bin_map == NULL) {
+ 		NVT_ERR("kzalloc for bin_map failed!\n");
+ 		return -ENOMEM;
+@@ -222,11 +249,17 @@ static int32_t nvt_bin_header_parser(const u8 *fwdata, size_t fwsize)
+ 			bin_map[list].BIN_addr = byte_to_word(&fwdata[0 + list*12]);
+ 			bin_map[list].SRAM_addr = byte_to_word(&fwdata[4 + list*12]);
+ 			bin_map[list].size = byte_to_word(&fwdata[8 + list*12]);
+-			if (ts->hw_crc)
++			/* Crc32() reads (size + 4) / 4 whole words */
++			if ((u64)bin_map[list].BIN_addr +
++			    (((u64)bin_map[list].size + 4) & ~3ULL) > fwsize)
++				return -EINVAL;
++			if (ts->hw_crc && ts->variant->hdr_crc)
++				bin_map[list].crc = nvt_berlna_hdr_crc(fwdata, list,
++						bin_map[list].BIN_addr, bin_map[list].size);
++			else if (ts->hw_crc)
+ 				bin_map[list].crc = Crc32((const u32 *)&fwdata[bin_map[list].BIN_addr], bin_map[list].size);
+-				//bin_map[list].crc = byte_to_word(&fwdata[0x18 + list*4]);
+ 			else { //ts->hw_crc
+-				if ((bin_map[list].BIN_addr + bin_map[list].size) < fwsize)
++				if (((u64)bin_map[list].BIN_addr + bin_map[list].size) < fwsize)
+ 					bin_map[list].crc = CheckSum(&fwdata[bin_map[list].BIN_addr], bin_map[list].size);
+ 				else {
+ 					NVT_ERR("access range (0x%08X to 0x%08X) is larger than bin size!\n",
+@@ -253,13 +286,15 @@ static int32_t nvt_bin_header_parser(const u8 *fwdata, size_t fwsize)
+ 				pos = end - 0x10;
+ 			}
+ 
++			if ((u64)pos + 0x10 > fwsize)
++				return -EINVAL;
+ 			bin_map[list].SRAM_addr = byte_to_word(&fwdata[pos]);
+ 			bin_map[list].size = byte_to_word(&fwdata[pos+4]);
+ 			bin_map[list].BIN_addr = byte_to_word(&fwdata[pos+8]);
+ 			if (ts->hw_crc)
+ 				bin_map[list].crc = byte_to_word(&fwdata[pos+12]);
+ 			else { //ts->hw_crc
+-				if ((bin_map[list].BIN_addr + bin_map[list].size) < fwsize)
++				if (((u64)bin_map[list].BIN_addr + bin_map[list].size) < fwsize)
+ 					bin_map[list].crc = CheckSum(&fwdata[bin_map[list].BIN_addr], bin_map[list].size);
+ 				else {
+ 					NVT_ERR("access range (0x%08X to 0x%08X) is larger than bin size!\n",
+@@ -284,13 +319,15 @@ static int32_t nvt_bin_header_parser(const u8 *fwdata, size_t fwsize)
+ 			/* overlay info located at DLM (list = 1) start addr */
+ 			pos = bin_map[1].BIN_addr + (0x10 * (list- ilm_dlm_num - info_sec_num));
+ 
++			if ((u64)pos + 0x10 > fwsize)
++				return -EINVAL;
+ 			bin_map[list].SRAM_addr = byte_to_word(&fwdata[pos]);
+ 			bin_map[list].size = byte_to_word(&fwdata[pos+4]);
+ 			bin_map[list].BIN_addr = byte_to_word(&fwdata[pos+8]);
+ 			if (ts->hw_crc)
+ 				bin_map[list].crc = byte_to_word(&fwdata[pos+12]);
+ 			else { //ts->hw_crc
+-				if ((bin_map[list].BIN_addr + bin_map[list].size) < fwsize)
++				if (((u64)bin_map[list].BIN_addr + bin_map[list].size) < fwsize)
+ 					bin_map[list].crc = CheckSum(&fwdata[bin_map[list].BIN_addr], bin_map[list].size);
+ 				else {
+ 					NVT_ERR("access range (0x%08X to 0x%08X) is larger than bin size!\n",
+@@ -302,7 +339,8 @@ static int32_t nvt_bin_header_parser(const u8 *fwdata, size_t fwsize)
+ 		}
+ 
+ 		/* BIN size error detect */
+-		if ((bin_map[list].BIN_addr + bin_map[list].size) > fwsize) {
++		if ((u64)bin_map[list].BIN_addr + bin_map[list].size +
++		    !!bin_map[list].size > fwsize) {
+ 			NVT_ERR("access range (0x%08X to 0x%08X) is larger than bin size!\n",
+ 					bin_map[list].BIN_addr, bin_map[list].BIN_addr + bin_map[list].size);
+ 			return -EINVAL;
+@@ -325,10 +363,9 @@ static int32_t nvt_bin_header_parser(const u8 *fwdata, size_t fwsize)
+ *******************************************************/
+ static void update_firmware_release(void)
+ {
+-	if (fw_entry) {
+-		release_firmware(fw_entry);
+-	}
+-
++	kfree(bin_map);
++	bin_map = NULL;
++	release_firmware(fw_entry);
+ 	fw_entry = NULL;
+ }
+ 
+@@ -349,6 +386,8 @@ static int32_t update_firmware_request(const char *filename)
+ 	}
+ 
+ 	while (1) {
++		if (!nvt_download_allowed())
++			return -ECANCELED;
+ 		NVT_LOG("filename is %s\n", filename);
+ 
+ 		ret = request_firmware(&fw_entry, filename, &ts->client->dev);
+@@ -357,6 +396,25 @@ static int32_t update_firmware_request(const char *filename)
+ 			goto request_fail;
+ 		}
+ 
++		/* Only the image whose provenance was checked enters the controller. */
++		if (ts->variant->fw_sha256) {
++			const u8 *want = ts->variant->fw_sha256;
++			u8 digest[SHA256_DIGEST_SIZE];
++
++#if IS_ENABLED(CONFIG_TOUCHSCREEN_NT36536_KUNIT_TEST)
++			if (nvt_kunit_fw_sha256)
++				want = nvt_kunit_fw_sha256;
++#endif
++			sha256(fw_entry->data, fw_entry->size, digest);
++			if (memcmp(digest, want, sizeof(digest))) {
++				dev_err(&ts->client->dev,
++					"%s: SHA-256 %*phN is not the pinned image\n",
++					filename, (int)sizeof(digest), digest);
++				update_firmware_release();
++				return -EPERM;
++			}
++		}
++
+ 		// check FW need to write size
+ 		if (nvt_get_fw_need_write_size(fw_entry)) {
+ 			NVT_ERR("get fw need to write size fail!\n");
+@@ -383,11 +441,6 @@ static int32_t update_firmware_request(const char *filename)
+ 
+ invalid:
+ 		update_firmware_release();
+-		if (!IS_ERR_OR_NULL(bin_map)) {
+-			kfree(bin_map);
+-			bin_map = NULL;
+-		}
+-
+ request_fail:
+ 		retry++;
+ 		if(unlikely(retry > 2)) {
+@@ -411,6 +464,48 @@ static int32_t update_firmware_request(const char *filename)
+ return:
+ 	Executive outcomes. 0---succeed. else---fail.
+ *******************************************************/
++/*
++ * berlna P8-T1 diagnostics. The NT36675 image reached SRAM corrupted on boot
++ * #14 (both hardware CRC results wrong, reads fine). Each download attempt
++ * changes one variable, reads every partition back before the CRC banks and
++ * boot-ready, and logs BERLNA-TOUCH lines; nvt_berlna_diag keeps the same
++ * numbers for the KUnit tests.
++ *
++ * Chip-select timing is not a variable: spi-geni-qcom registers no set_cs
++ * (the SE asserts CS with the transfer command), so a client cannot request
++ * a CS-to-first-clock delay through spi_device cs_setup. The clock is a
++ * requested limit: GENI programs the nearest realizable rate below it.
++ */
++struct nvt_berlna_attempt {
++	uint32_t chunk;		/* bytes per SPI write (payload) */
++	uint32_t speed_hz;	/* 0: the node's spi-max-frequency */
++};
++static const struct nvt_berlna_attempt nvt_berlna_attempts[NVT_BERLNA_ATTEMPTS] = {
++	{ NVT_TRANSFER_LEN, 0 },	/* baseline: the boot #14 path */
++	{ 4096, 0 },			/* smaller writes only */
++	{ NVT_TRANSFER_LEN, 4800000 },	/* half clock only */
++	{ 256, 4800000 },		/* both */
++};
++#define NVT_BERLNA_RB_LEN 1024		/* readback chunk, as stock NVT_DUMP_PARTITION */
++/*
++ * Per download, not per device: 6E.1 admits a single instance and serializes
++ * the download under its lock, so one chunk setting cannot be shared.
++ */
++static uint32_t nvt_berlna_chunk = NVT_TRANSFER_LEN;
++struct nvt_berlna_diag nvt_berlna_diag;
++
++static void nvt_berlna_apply_attempt(unsigned int i, u32 dt_hz)
++{
++	const struct nvt_berlna_attempt *a = &nvt_berlna_attempts[i];
++
++	nvt_berlna_chunk = a->chunk;
++	ts->client->max_speed_hz = a->speed_hz ? a->speed_hz : dt_hz;
++	nvt_berlna_diag.attempts = i + 1;
++	nvt_berlna_diag.hz[i] = ts->client->max_speed_hz;
++	pr_info("BERLNA-TOUCH attempt=%u chunk=%u speed_limit=%u mode=%u\n",
++		i + 1, a->chunk, ts->client->max_speed_hz, ts->client->mode);
++}
++
+ static int32_t nvt_write_sram(const u8 *fwdata,
+ 		uint32_t SRAM_addr, uint32_t size, uint32_t BIN_addr)
+ {
+@@ -419,13 +514,15 @@ static int32_t nvt_write_sram(const u8 *fwdata,
+ 	uint16_t len = 0;
+ 	int32_t count = 0;
+ 
+-	if (size % NVT_TRANSFER_LEN)
+-		count = (size / NVT_TRANSFER_LEN) + 1;
++	if (size % nvt_berlna_chunk)
++		count = (size / nvt_berlna_chunk) + 1;
+ 	else
+-		count = (size / NVT_TRANSFER_LEN);
++		count = (size / nvt_berlna_chunk);
+ 
+ 	for (i = 0 ; i < count ; i++) {
+-		len = (size < NVT_TRANSFER_LEN) ? size : NVT_TRANSFER_LEN;
++		if (!nvt_download_allowed())
++			return -ECANCELED;
++		len = (size < nvt_berlna_chunk) ? size : nvt_berlna_chunk;
+ 
+ 		//---set xdata index to start address of SRAM---
+ 		ret = nvt_set_page(SRAM_addr);
+@@ -435,17 +532,17 @@ static int32_t nvt_write_sram(const u8 *fwdata,
+ 		}
+ 
+ 		//---write data into SRAM---
+-		fwbuf[0] = SRAM_addr & 0x7F;	//offset
+-		memcpy(fwbuf+1, &fwdata[BIN_addr], len);	//payload
+-		ret = CTP_SPI_WRITE(ts->client, fwbuf, len+1);
++		ts->fwbuf[0] = SRAM_addr & 0x7F;	//offset
++		memcpy(ts->fwbuf+1, &fwdata[BIN_addr], len);	//payload
++		ret = CTP_SPI_WRITE(ts->client, ts->fwbuf, len+1);
+ 		if (ret) {
+ 			NVT_ERR("write to sram failed, ret = %d\n", ret);
+ 			return ret;
+ 		}
+ 
+-		SRAM_addr += NVT_TRANSFER_LEN;
+-		BIN_addr += NVT_TRANSFER_LEN;
+-		size -= NVT_TRANSFER_LEN;
++		SRAM_addr += len;
++		BIN_addr += len;
++		size -= len;
+ 	}
+ 
+ 	return ret;
+@@ -462,35 +559,32 @@ firmware into each partition.
+ static int32_t nvt_write_firmware(const u8 *fwdata, size_t fwsize)
+ {
+ 	uint32_t list = 0;
+-	char *name;
+ 	uint32_t BIN_addr, SRAM_addr, size;
+ 	int32_t ret = 0;
+ 
+-	memset(fwbuf, 0, (NVT_TRANSFER_LEN+1));
++	memset(ts->fwbuf, 0, (NVT_TRANSFER_LEN+1));
+ 
+ 	for (list = 0; list < partition; list++) {
+ 		/* initialize variable */
+ 		SRAM_addr = bin_map[list].SRAM_addr;
+ 		size = bin_map[list].size;
+ 		BIN_addr = bin_map[list].BIN_addr;
+-		name = bin_map[list].name;
+-
+-//		NVT_LOG("[%d][%s] SRAM (0x%08X), SIZE (0x%08X), BIN (0x%08X)\n",
+-//				list, name, SRAM_addr, size, BIN_addr);
+-
+-		/* Check data size */
+-		if ((BIN_addr + size) > fwsize) {
+-			NVT_ERR("access range (0x%08X to 0x%08X) is larger than bin size!\n",
+-					BIN_addr, BIN_addr + size);
+-			ret = -EINVAL;
+-			goto out;
+-		}
+ 
+ 		/* ignore reserved partition (Reserved Partition size is zero) */
+ 		if (!size)
+ 			continue;
+-		else
+-			size = size +1;
++
++		/*
++		 * The controller takes size + 1 bytes from BIN_addr: all of
++		 * them must lie in the image (the old check allowed one more).
++		 */
++		if ((u64)BIN_addr + size + 1 > fwsize) {
++			NVT_ERR("access range (0x%08X to 0x%08llX) is larger than bin size!\n",
++					BIN_addr, (u64)BIN_addr + size + 1);
++			ret = -EINVAL;
++			goto out;
++		}
++		size = size + 1;
+ 
+ 		/* write data to SRAM */
+ 		ret = nvt_write_sram(fwdata, SRAM_addr, size, BIN_addr);
+@@ -519,14 +613,14 @@ static int32_t nvt_check_fw_checksum(void)
+ 	uint32_t list = 0;
+ 	int32_t ret = 0;
+ 
+-	memset(fwbuf, 0, (len+1));
++	memset(ts->fwbuf, 0, (len+1));
+ 
+ 	//---set xdata index to checksum---
+ 	nvt_set_page(ts->mmap->R_ILM_CHECKSUM_ADDR);
+ 
+ 	/* read checksum */
+-	fwbuf[0] = (ts->mmap->R_ILM_CHECKSUM_ADDR) & 0x7F;
+-	ret = CTP_SPI_READ(ts->client, fwbuf, len+1);
++	ts->fwbuf[0] = (ts->mmap->R_ILM_CHECKSUM_ADDR) & 0x7F;
++	ret = CTP_SPI_READ(ts->client, ts->fwbuf, len+1);
+ 	if (ret) {
+ 		NVT_ERR("Read fw checksum failed\n");
+ 		return ret;
+@@ -538,7 +632,7 @@ static int32_t nvt_check_fw_checksum(void)
+ 	 * ilm_dlm_num (ILM & DLM) + ovly_sec_num + info_sec_num
+ 	 */
+ 	for (list = 0; list < partition; list++) {
+-		fw_checksum = byte_to_word(&fwbuf[1+list*4]);
++		fw_checksum = byte_to_word(&ts->fwbuf[1+list*4]);
+ 
+ 		/* ignore reserved partition (Reserved Partition size is zero) */
+ 		if(!bin_map[list].size)
+@@ -568,32 +662,32 @@ static void nvt_set_bld_crc_bank(uint32_t DES_ADDR, uint32_t SRAM_ADDR,
+ {
+ 	/* write destination address */
+ 	nvt_set_page(DES_ADDR);
+-	fwbuf[0] = DES_ADDR & 0x7F;
+-	fwbuf[1] = (SRAM_ADDR) & 0xFF;
+-	fwbuf[2] = (SRAM_ADDR >> 8) & 0xFF;
+-	fwbuf[3] = (SRAM_ADDR >> 16) & 0xFF;
+-	CTP_SPI_WRITE(ts->client, fwbuf, 4);
++	ts->fwbuf[0] = DES_ADDR & 0x7F;
++	ts->fwbuf[1] = (SRAM_ADDR) & 0xFF;
++	ts->fwbuf[2] = (SRAM_ADDR >> 8) & 0xFF;
++	ts->fwbuf[3] = (SRAM_ADDR >> 16) & 0xFF;
++	CTP_SPI_WRITE(ts->client, ts->fwbuf, 4);
+ 
+ 	/* write length */
+ 	//nvt_set_page(LENGTH_ADDR);
+-	fwbuf[0] = LENGTH_ADDR & 0x7F;
+-	fwbuf[1] = (size) & 0xFF;
+-	fwbuf[2] = (size >> 8) & 0xFF;
+-	fwbuf[3] = (size >> 16) & 0xFF;
++	ts->fwbuf[0] = LENGTH_ADDR & 0x7F;
++	ts->fwbuf[1] = (size) & 0xFF;
++	ts->fwbuf[2] = (size >> 8) & 0xFF;
++	ts->fwbuf[3] = (size >> 16) & 0xFF;
+ 	if (ts->hw_crc == HWCRC_LEN_2Bytes) {
+-		CTP_SPI_WRITE(ts->client, fwbuf, 3);
++		CTP_SPI_WRITE(ts->client, ts->fwbuf, 3);
+ 	} else if (ts->hw_crc >= HWCRC_LEN_3Bytes) {
+-		CTP_SPI_WRITE(ts->client, fwbuf, 4);
++		CTP_SPI_WRITE(ts->client, ts->fwbuf, 4);
+ 	}
+ 
+ 	/* write golden dlm checksum */
+ 	//nvt_set_page(G_CHECKSUM_ADDR);
+-	fwbuf[0] = G_CHECKSUM_ADDR & 0x7F;
+-	fwbuf[1] = (crc) & 0xFF;
+-	fwbuf[2] = (crc >> 8) & 0xFF;
+-	fwbuf[3] = (crc >> 16) & 0xFF;
+-	fwbuf[4] = (crc >> 24) & 0xFF;
+-	CTP_SPI_WRITE(ts->client, fwbuf, 5);
++	ts->fwbuf[0] = G_CHECKSUM_ADDR & 0x7F;
++	ts->fwbuf[1] = (crc) & 0xFF;
++	ts->fwbuf[2] = (crc >> 8) & 0xFF;
++	ts->fwbuf[3] = (crc >> 16) & 0xFF;
++	ts->fwbuf[4] = (crc >> 24) & 0xFF;
++	CTP_SPI_WRITE(ts->client, ts->fwbuf, 5);
+ 
+ 	return;
+ }
+@@ -697,21 +791,125 @@ function. It's complete download firmware flow.
+ return:
+ 	Executive outcomes. 0---succeed. else---fail.
+ *******************************************************/
++/*
++ * The bootloader checks the image's CRC before it runs it only once told to.
++ * The Motorola NT36675 driver sets this bit after the image and the CRC
++ * banks are written.
++ */
++static void nvt_bld_crc_enable(void)
++{
++	uint8_t buf[4] = {0};
++
++	nvt_set_page(ts->mmap->BLD_CRC_EN_ADDR);
++
++	buf[0] = ts->mmap->BLD_CRC_EN_ADDR & 0x7F;
++	buf[1] = 0xFF;
++	CTP_SPI_READ(ts->client, buf, 2);
++
++	buf[0] = ts->mmap->BLD_CRC_EN_ADDR & 0x7F;
++	buf[1] = buf[1] | (0x01 << 7);
++	CTP_SPI_WRITE(ts->client, buf, 2);
++}
++
++/*
++ * Read every partition back from SRAM (MCU still held by the bootloader
++ * reset) and compare it with the image. Returns the number of differing
++ * bytes, or a negative error (then nothing was verified). Logs the first
++ * mismatch per partition and records the attempt's first one. It reuses
++ * ts->fwbuf: the writes are done, and this runs in the same download
++ * context, so no allocation is needed.
++ */
++static int32_t nvt_berlna_verify_sram(unsigned int attempt, const u8 *fwdata,
++				      size_t fwsize)
++{
++	uint32_t list, SRAM_addr, BIN_addr, size, len, off, j;
++	int32_t total = 0, ret;
++	u8 *buf = ts->fwbuf;
++
++	BUILD_BUG_ON(NVT_BERLNA_RB_LEN + 1 + DUMMY_BYTES > NVT_READ_LEN);
++	nvt_berlna_diag.first_part[attempt] = -1;
++	nvt_berlna_diag.first_off[attempt] = -1;
++
++	for (list = 0; list < partition; list++) {
++		int32_t bad = 0;
++		int64_t first = -1;
++
++		SRAM_addr = bin_map[list].SRAM_addr;
++		BIN_addr = bin_map[list].BIN_addr;
++		size = bin_map[list].size;
++		if (!size)
++			continue;
++		/* The writer's widened check, before the size + 1 it writes. */
++		if ((u64)BIN_addr + size + 1 > fwsize)
++			return -EINVAL;
++		size = size + 1;
++		for (off = 0; off < size; off += len) {
++			if (!nvt_download_allowed())
++				return -ECANCELED;
++			len = min_t(uint32_t, size - off, NVT_BERLNA_RB_LEN);
++			ret = nvt_set_page(SRAM_addr + off);
++			if (ret)
++				goto io;
++			buf[0] = (SRAM_addr + off) & 0x7F;
++			ret = CTP_SPI_READ(ts->client, buf, len + 1);
++			if (ret)
++				goto io;
++			for (j = 0; j < len; j++) {
++				if (buf[1 + j] == fwdata[BIN_addr + off + j])
++					continue;
++				if (first < 0) {
++					first = off + j;
++					pr_info("BERLNA-TOUCH verify part=%u first_bad=0x%x sram=0x%x want=%*phN got=%*phN\n",
++						list, off + j, SRAM_addr + off + j,
++						(int)min_t(uint32_t, 8, len - j), &fwdata[BIN_addr + off + j],
++						(int)min_t(uint32_t, 8, len - j), &buf[1 + j]);
++					if (nvt_berlna_diag.first_part[attempt] < 0) {
++						nvt_berlna_diag.first_part[attempt] = list;
++						nvt_berlna_diag.first_off[attempt] = first;
++					}
++				}
++				bad++;
++			}
++		}
++		pr_info("BERLNA-TOUCH verify part=%u sram=0x%x size=%u bad=%d first=%lld\n",
++			list, SRAM_addr, size, bad, first);
++		total += bad;
++	}
++	return total;
++io:
++	pr_info("BERLNA-TOUCH verify io-error=%d part=%u off=0x%x\n", ret, list, off);
++	return ret < 0 ? ret : -EIO;
++}
++
+ static int32_t nvt_download_firmware_hw_crc(void)
+ {
+ 	uint8_t retry = 0;
+ 	int32_t ret = 0;
++	const char *stage;
++	u32 dt_hz;
+ 
+ 	start = ktime_get();
+ 
++	/* The node's rate once per download; the current limit if it has none. */
++	if (of_property_read_u32(ts->client->dev.of_node, "spi-max-frequency", &dt_hz))
++		dt_hz = ts->client->max_speed_hz;
++	memset(&nvt_berlna_diag, 0, sizeof(nvt_berlna_diag));
++
+ 	while (1) {
++		if (!nvt_download_allowed())
++			return -ECANCELED;
++
++		nvt_berlna_apply_attempt(retry, dt_hz);
++
+ 		/* bootloader reset to reset MCU */
+ 		nvt_bootloader_reset();
+ 
+ 		/* set ilm & dlm reg bank */
+-		nvt_set_bld_hw_crc();
++		if (!ts->mmap->BLD_CRC_EN_ADDR)
++			nvt_set_bld_hw_crc();
+ 
+ 		/* Start to write firmware process */
++		stage = "write";
+ 		if (cascade_2nd_header_info) {
+ 			/* for cascade */
+ 			nvt_tx_auto_copy_mode();
+@@ -722,6 +920,7 @@ static int32_t nvt_download_firmware_hw_crc(void)
+ 				goto fail;
+ 			}
+ 
++			stage = "auto-copy";
+ 			ret = nvt_wait_auto_copy();
+ 			if (ret) {
+ 				NVT_ERR("wait auto copy failed. (%d)\n", ret);
+@@ -735,25 +934,51 @@ static int32_t nvt_download_firmware_hw_crc(void)
+ 			}
+ 		}
+ 
++		/* Diagnostic only: a read error leaves the attempt unverified. */
++		ret = nvt_berlna_verify_sram(retry, fw_entry->data, fw_entry->size);
++		nvt_berlna_diag.verify[retry] = ret;
++		if (ret >= 0)
++			pr_info("BERLNA-TOUCH attempt=%u readback bad=%d\n", retry + 1, ret);
++		else
++			pr_info("BERLNA-TOUCH attempt=%u readback unverified err=%d\n",
++				retry + 1, ret);
++		if (ret == -ECANCELED)
++			return ret;
++
++		if (ts->mmap->BLD_CRC_EN_ADDR) {
++			/* set ilm & dlm reg bank, then have the bootloader check them */
++			nvt_set_bld_hw_crc();
++			nvt_bld_crc_enable();
++		}
++
+ 		/* clear fw reset status & enable fw crc check */
+ 		nvt_fw_crc_enable();
+ 
++		if (!nvt_download_allowed())
++			return -ECANCELED;
+ 		/* Set Boot Ready Bit */
+ 		nvt_boot_ready();
+ 
++		stage = "reset-state";
+ 		ret = nvt_check_fw_reset_state(RESET_STATE_INIT);
+ 		if (ret) {
+ 			NVT_ERR("nvt_check_fw_reset_state failed. (%d)\n", ret);
++			nvt_read_bld_hw_crc();
+ 			goto fail;
+-		} else {
+-			break;
+ 		}
++		nvt_berlna_diag.ok = retry + 1;
++		pr_info("BERLNA-TOUCH attempt=%u result=OK verified=%s\n", retry + 1,
++			nvt_berlna_diag.verify[retry] == 0 ? "yes" :
++			nvt_berlna_diag.verify[retry] > 0 ? "mismatch" : "no");
++		break;
+ 
+ fail:
++		nvt_berlna_diag.fail[retry] = ret ? ret : -EIO;
++		pr_info("BERLNA-TOUCH attempt=%u result=FAIL stage=%s err=%d\n",
++			retry + 1, stage, ret);
+ 		retry++;
+-		if(unlikely(retry > 2)) {
++		if (unlikely(retry >= NVT_BERLNA_ATTEMPTS)) {
+ 			NVT_ERR("error, retry=%d\n", retry);
+-			nvt_read_bld_hw_crc();
+ 			break;
+ 		}
+ 	}
+@@ -779,6 +1004,9 @@ static int32_t nvt_download_firmware(void)
+ 	start = ktime_get();
+ 
+ 	while (1) {
++		if (!nvt_download_allowed())
++			return -ECANCELED;
++
+ 		/*
+ 		 * Send eng reset cmd before download FW
+ 		 * Keep TP_RESX low when send eng reset cmd
+@@ -796,6 +1024,8 @@ static int32_t nvt_download_firmware(void)
+ 			goto fail;
+ 		}
+ 
++		if (!nvt_download_allowed())
++			return -ECANCELED;
+ 		/* Set Boot Ready Bit */
+ 		nvt_boot_ready();
+ 
+@@ -845,13 +1075,6 @@ int32_t nvt_update_firmware(const char *firmware_name)
+ 		goto request_firmware_fail;
+ 	}
+ 
+-	/* initial buffer and variable */
+-	ret = nvt_download_init();
+-	if (ret) {
+-		NVT_ERR("Download Init failed. (%d)\n", ret);
+-		goto download_fail;
+-	}
+-
+ 	/* download firmware process */
+ 	if (ts->hw_crc)
+ 		ret = nvt_download_firmware_hw_crc();
+@@ -872,31 +1095,10 @@ int32_t nvt_update_firmware(const char *firmware_name)
+ 	}
+ 
+ download_fail:
+-	if (!IS_ERR_OR_NULL(bin_map)) {
+-		kfree(bin_map);
+-		bin_map = NULL;
+-	}
+-
+ 	update_firmware_release();
+ request_firmware_fail:
+ 
+ 	return ret;
+ }
+ 
+-/*******************************************************
+-Description:
+-	Novatek touchscreen update firmware when booting
+-	function.
+-
+-return:
+-	n.a.
+-*******************************************************/
+-void Boot_Update_Firmware(struct work_struct *work)
+-{
+-	mutex_lock(&ts->lock);
+-	if (!nvt_update_firmware(ts->fw_name))
+-		nvt_apply_pen_type();
+-	nvt_get_fw_info();
+-	mutex_unlock(&ts->lock);
+-}
+ #endif /* BOOT_UPDATE_FIRMWARE */
+diff --git a/drivers/input/touchscreen/nt36536/nt36xxx_mem_map.h b/drivers/input/touchscreen/nt36536/nt36xxx_mem_map.h
+index 2e77b75ee..6d9968ee1 100644
+--- a/drivers/input/touchscreen/nt36536/nt36xxx_mem_map.h
++++ b/drivers/input/touchscreen/nt36536/nt36xxx_mem_map.h
+@@ -77,6 +77,8 @@ struct nvt_ts_mem_map {
+ 	uint32_t DMA_CRC_EN_ADDR;
+ 	uint32_t BLD_ILM_DLM_CRC_ADDR;
+ 	uint32_t DMA_CRC_FLAG_ADDR;
++	/* Bootloader CRC check enable, bit 7: set before boot ready when non-zero. */
++	uint32_t BLD_CRC_EN_ADDR;
+ };
+ 
+ struct nvt_ts_hw_info {
+@@ -117,6 +119,18 @@ static const struct nvt_ts_hw_reg_addr_info hw_reg_addr_info_old_w_isp = {
+     .crc_err_flag_addr = 0x3F135,
+ };
+ 
++/*
++ * The register pair the Motorola NT36675 host-download driver uses: the chip
++ * version trim at 0x1F64E, read only, and the software reset at 0x3F0FE that
++ * the board's novatek,swrst-n8-addr names. The reset register is the one the
++ * NT36675 trim entries select, so identification writes nowhere else.
++ */
++static const struct nvt_ts_hw_reg_addr_info hw_reg_addr_info_nt36675_v0 = {
++    .chip_ver_trim_addr = 0x1F64E,
++    .swrst_sif_addr = 0x3F0FE,
++    .crc_err_flag_addr = 0x3F135,
++};
++
+ static const struct nvt_ts_hw_reg_addr_info hw_reg_addr_info_legacy_w_isp = {
+     .chip_ver_trim_addr = 0x1F64E,
+     .swrst_sif_addr = 0x1F01A,
+@@ -533,6 +547,7 @@ static const struct nvt_ts_mem_map NT36675_memory_map = {
+ 	.R_DLM_CHECKSUM_ADDR      = 0x3F124,	//0x3F124 ~ 0x3F127 (4 bytes)
+ 	.DMA_CRC_EN_ADDR          = 0x3F136,
+ 	.BLD_ILM_DLM_CRC_ADDR     = 0x3F133,
++	.BLD_CRC_EN_ADDR          = 0x3F30E,
+ 	.DMA_CRC_FLAG_ADDR        = 0x3F134,
+ };
+ 
+diff --git a/drivers/input/touchscreen/nt36536/nt36xxx_report.h b/drivers/input/touchscreen/nt36536/nt36xxx_report.h
+new file mode 100644
+index 000000000..dcb050925
+--- /dev/null
++++ b/drivers/input/touchscreen/nt36536/nt36xxx_report.h
+@@ -0,0 +1,131 @@
++/* SPDX-License-Identifier: GPL-2.0-or-later */
++/*
++ * Decoding of the Novatek host-download touch report, kept free of kernel
++ * services so the same code can be checked on a host against recorded and
++ * malformed frames.
++ *
++ * A frame is read with one dummy byte first: buf[0] is that byte, and the
++ * report is buf[1] .. buf[len]. Contact i occupies buf[1 + 6 * i] ..
++ * buf[6 + 6 * i]; its first byte holds the contact id (1-based) in bits 7:3
++ * and its state in bits 2:0, 1 entering and 2 moving.
++ *
++ * Two layouts exist, chosen by how the firmware was built:
++ *   wide    x = b1:b2, y = b3:b4 (16 bits each), major = b5
++ *           (the NT36532/NT36536 tablet firmware)
++ *   packed  x = b1 << 4 | b3 >> 4, y = b2 << 4 | (b3 & 0xf) (12 bits each),
++ *           major = b4, pressure = b5; the first two contacts carry the
++ *           pressure high byte in buf[63] and buf[64]
++ *           (the Motorola NT36675 firmware: the vendor driver is built
++ *           without CONFIG_INPUT_HIGH_RESOLUTION_N)
++ * A packed report of 65 bytes ends with a checksum: buf[65] is the two's
++ * complement of the byte sum of buf[1] .. buf[64].
++ */
++#ifndef _NT36XXX_REPORT_H
++#define _NT36XXX_REPORT_H
++
++#ifdef __KERNEL__
++#include <linux/types.h>
++#else
++#include <stdbool.h>
++#include <stdint.h>
++#endif
++
++#define NVT_CONTACT_STRIDE	6
++#define NVT_CONTACT_ENTER	0x01
++#define NVT_CONTACT_MOVE	0x02
++#define NVT_PACKED_REPORT_LEN	65
++
++struct nvt_report_fmt {
++	uint16_t len;		/* report bytes after the dummy byte */
++	bool packed;		/* 12-bit coordinates, see above */
++	bool checksum;		/* buf[len] closes the sum of buf[1 .. len - 1] */
++	uint16_t pressure_max;	/* 0: the wide layout reports no pressure */
++};
++
++struct nvt_contact {
++	uint8_t slot;		/* contact id - 1 */
++	uint32_t x;
++	uint32_t y;
++	uint32_t major;
++	uint32_t pressure;
++};
++
++static inline bool nvt_report_checksum_ok(const uint8_t *buf, unsigned int len)
++{
++	uint8_t sum = 0;
++	unsigned int i;
++
++	if (len < 2)
++		return false;
++	for (i = 1; i < len; i++)
++		sum += buf[i];
++	return (uint8_t)(sum + buf[len]) == 0;
++}
++
++/*
++ * Collect the contacts that are down. pressed[] (max_num entries, zeroed by
++ * the caller) marks the slots this frame keeps; any other slot is released.
++ * A contact is dropped when its id is out of range, already seen in this
++ * frame, or its position lies beyond max_x + 1, max_y + 1. The stock driver
++ * takes positions up to its def-max-resolution, the panel size, inclusive:
++ * that last row and column are clamped onto max_x, max_y (size - 1), the
++ * largest value the input axes declare (audit L1). Returns the number of
++ * contacts written to out[] (at most max_num).
++ */
++static inline unsigned int nvt_report_contacts(const uint8_t *buf,
++					       const struct nvt_report_fmt *fmt,
++					       unsigned int max_num,
++					       uint32_t max_x, uint32_t max_y,
++					       struct nvt_contact *out,
++					       uint8_t *pressed)
++{
++	unsigned int i, n = 0;
++
++	if (1 + max_num * NVT_CONTACT_STRIDE > (unsigned int)fmt->len + 1)
++		max_num = fmt->len / NVT_CONTACT_STRIDE;
++
++	for (i = 0; i < max_num; i++) {
++		const uint8_t *c = &buf[1 + NVT_CONTACT_STRIDE * i];
++		unsigned int id = c[0] >> 3;
++		unsigned int state = c[0] & 0x07;
++		struct nvt_contact *t = &out[n];
++
++		if (!id || id > max_num || pressed[id - 1])
++			continue;
++		if (state != NVT_CONTACT_ENTER && state != NVT_CONTACT_MOVE)
++			continue;
++
++		if (fmt->packed) {
++			t->x = (uint32_t)c[1] << 4 | c[3] >> 4;
++			t->y = (uint32_t)c[2] << 4 | (c[3] & 0x0f);
++			t->major = c[4];
++			t->pressure = c[5];
++			if (i < 2 && fmt->len >= NVT_PACKED_REPORT_LEN - 1)
++				t->pressure += (uint32_t)buf[63 + i] << 8;
++		} else {
++			t->x = (uint32_t)c[1] << 8 | c[2];
++			t->y = (uint32_t)c[3] << 8 | c[4];
++			t->major = c[5];
++			t->pressure = 1;
++		}
++		if (t->x > max_x + 1 || t->y > max_y + 1)
++			continue;
++		if (t->x > max_x)
++			t->x = max_x;
++		if (t->y > max_y)
++			t->y = max_y;
++		if (!t->major)
++			t->major = 1;
++		if (fmt->pressure_max && t->pressure > fmt->pressure_max)
++			t->pressure = fmt->pressure_max;
++		if (!t->pressure)
++			t->pressure = 1;
++
++		t->slot = id - 1;
++		pressed[id - 1] = 1;
++		n++;
++	}
++	return n;
++}
++
++#endif /* _NT36XXX_REPORT_H */
+-- 
+2.56.0
+

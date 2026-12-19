@@ -1,0 +1,93 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: denial-berlna <noreply@denial-berlna.invalid>
+Date: Sat, 19 Dec 2026 06:07:19 -0500
+Subject: [PATCH 5/8] thermal: of: hold off a zone's critical trip after boot
+
+Carried over from the denial-berlna port, where it runs on the Motorola edge 2021 (berlna).
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ drivers/thermal/thermal_core.c | 27 +++++++++++++++++++++++++++
+ drivers/thermal/thermal_core.h |  2 ++
+ drivers/thermal/thermal_of.c   |  7 +++++++
+ 3 files changed, 36 insertions(+)
+
+diff --git a/drivers/thermal/thermal_core.c b/drivers/thermal/thermal_core.c
+index 82e2f0d8a..36a5f00eb 100644
+--- a/drivers/thermal/thermal_core.c
++++ b/drivers/thermal/thermal_core.c
+@@ -337,6 +337,33 @@ void thermal_zone_device_critical_shutdown(struct thermal_zone_device *tz)
+ 	thermal_zone_device_halt(tz, HWPROT_ACT_SHUTDOWN);
+ }
+ 
++/*
++ * berlna: chg-skin reads a bogus near-trip value until the ADSP releases its
++ * GPIO2 pull (about 1.0-1.5 s after the kernel starts), and the value rises
++ * with board temperature, so a warm boot met the critical trip and powered
++ * off. Zones with "berlna,critical-holdoff-ms" ignore a critical trip until
++ * that much time has passed since boot; the 1 s polling then acts on it.
++ */
++static unsigned int thermal_critical_holdoff_ms;
++
++void thermal_set_critical_holdoff(unsigned int ms)
++{
++	thermal_critical_holdoff_ms = max(thermal_critical_holdoff_ms, ms);
++}
++
++void thermal_zone_device_critical_holdoff(struct thermal_zone_device *tz)
++{
++	u64 now = ktime_to_ms(ktime_get_boottime());
++
++	if (now < thermal_critical_holdoff_ms) {
++		dev_warn(&tz->device,
++			 "BERLNA-THERMAL %s: critical trip at %d ignored %llu ms after boot (holdoff %u ms)\n",
++			 tz->type, tz->temperature, now, thermal_critical_holdoff_ms);
++		return;
++	}
++	thermal_zone_device_critical(tz);
++}
++
+ void thermal_zone_device_critical_reboot(struct thermal_zone_device *tz)
+ {
+ 	thermal_zone_device_halt(tz, HWPROT_ACT_REBOOT);
+diff --git a/drivers/thermal/thermal_core.h b/drivers/thermal/thermal_core.h
+index e98b0aa5a..8c0d58a79 100644
+--- a/drivers/thermal/thermal_core.h
++++ b/drivers/thermal/thermal_core.h
+@@ -263,6 +263,8 @@ int thermal_build_list_of_policies(char *buf);
+ void __thermal_zone_device_update(struct thermal_zone_device *tz,
+ 				  enum thermal_notify_event event);
+ void thermal_zone_device_critical_reboot(struct thermal_zone_device *tz);
++void thermal_zone_device_critical_holdoff(struct thermal_zone_device *tz);
++void thermal_set_critical_holdoff(unsigned int ms);
+ void thermal_zone_device_critical_shutdown(struct thermal_zone_device *tz);
+ void thermal_governor_update_tz(struct thermal_zone_device *tz,
+ 				enum thermal_notify_event reason);
+diff --git a/drivers/thermal/thermal_of.c b/drivers/thermal/thermal_of.c
+index c219d3201..aca3c1801 100644
+--- a/drivers/thermal/thermal_of.c
++++ b/drivers/thermal/thermal_of.c
+@@ -397,6 +397,7 @@ static struct thermal_zone_device *thermal_of_zone_register(struct device_node *
+ 	struct thermal_zone_params tzp = {};
+ 	struct device_node *np;
+ 	const char *action;
++	u32 holdoff;
+ 	int delay, pdelay;
+ 	int ntrips;
+ 	int ret;
+@@ -436,6 +437,12 @@ static struct thermal_zone_device *thermal_of_zone_register(struct device_node *
+ 			of_ops.critical = thermal_zone_device_critical_shutdown;
+ 	}
+ 
++	if (!of_ops.critical &&
++	    !of_property_read_u32(np, "berlna,critical-holdoff-ms", &holdoff)) {
++		thermal_set_critical_holdoff(holdoff);
++		of_ops.critical = thermal_zone_device_critical_holdoff;
++	}
++
+ 	tz = thermal_zone_device_register_with_trips(np->name, trips, ntrips,
+ 						     data, &of_ops, &tzp,
+ 						     pdelay, delay);
+-- 
+2.56.0
+

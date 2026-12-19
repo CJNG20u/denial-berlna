@@ -1,0 +1,108 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: denial-berlna <noreply@denial-berlna.invalid>
+Date: Sat, 19 Dec 2026 06:22:27 -0500
+Subject: [PATCH 8/8] devices: add the Motorola edge 2021 (berlna)
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ arch/arm64/configs/sm7325.config | 21 ++++++++++++++++
+ devices/berlna/device            |  8 ++++++
+ devices/berlna/kernel.config     | 43 ++++++++++++++++++++++++++++++++
+ 3 files changed, 72 insertions(+)
+ create mode 100644 arch/arm64/configs/sm7325.config
+ create mode 100644 devices/berlna/device
+ create mode 100644 devices/berlna/kernel.config
+
+diff --git a/arch/arm64/configs/sm7325.config b/arch/arm64/configs/sm7325.config
+new file mode 100644
+index 000000000..ac8c1885b
+--- /dev/null
++++ b/arch/arm64/configs/sm7325.config
+@@ -0,0 +1,21 @@
++# SPDX-License-Identifier: GPL-2.0
++#
++# Qualcomm SM7325 (Yupik). An SC7280-class SoC: the sc7280 drivers serve it.
++CONFIG_NR_CPUS=8
++
++# Clocks, pinctrl, interconnect and power domains, built in for the display
++# and USB before the rootfs.
++CONFIG_SC_GCC_7280=y
++CONFIG_PINCTRL_SC7280=y
++CONFIG_INTERCONNECT_QCOM_SC7280=y
++CONFIG_QCOM_RPMHPD=y
++CONFIG_QCOM_AOSS_QMP=y
++
++# Storage and USB, for the root filesystem and the rescue link.
++CONFIG_SCSI_UFS_QCOM=y
++CONFIG_PHY_QCOM_QMP_UFS=y
++CONFIG_PHY_QCOM_USB_SNPS_FEMTO_V2=y
++CONFIG_PHY_QCOM_QMP_COMBO=y
++
++# Take over the watchdog the Android bootloader leaves running.
++CONFIG_QCOM_WDT=y
+diff --git a/devices/berlna/device b/devices/berlna/device
+new file mode 100644
+index 000000000..8e3bd3a4b
+--- /dev/null
++++ b/devices/berlna/device
+@@ -0,0 +1,8 @@
++# Motorola edge 2021 (XT2141)
++name='Motorola edge 2021'
++vendor=qcom
++soc=sm7325
++# A version 3 boot image with only the kernel and the ramdisk; the device
++# tree that the bootloader boots and its vendor ramdisk are in vendor_boot,
++# which stays as it is.
++boot=android-gki
+diff --git a/devices/berlna/kernel.config b/devices/berlna/kernel.config
+new file mode 100644
+index 000000000..a58c1c27b
+--- /dev/null
++++ b/devices/berlna/kernel.config
+@@ -0,0 +1,43 @@
++# SPDX-License-Identifier: GPL-2.0
++#
++# Motorola edge 2021
++CONFIG_BUILTIN_DTB_NAME="qcom/sm7325-motorola-berlna"
++
++# The boot userspace loads no modules of this kernel: what it needs before
++# the root filesystem is mounted is built in. The panel shows its splash and
++# the rescue, USB carries its network. Touch is a module: its controller
++# runs firmware the driver loads into it, from the tail, at every start.
++CONFIG_SC_DISPCC_7280=y
++CONFIG_SC_GPUCC_7280=y
++CONFIG_DRM_MSM=y
++CONFIG_DRM_MSM_DPU=y
++CONFIG_DRM_MSM_DSI=y
++CONFIG_DRM_MSM_DSI_7NM_PHY=y
++CONFIG_DRM_PANEL_MOTOROLA_BERLNA_TIANMA=y
++# simpledrm, not fbdev's simplefb, holds the bootloader's framebuffer until msm
++# takes the scanout over (the MDSS reset waits for it). The two cannot coexist.
++CONFIG_DRM_SIMPLEDRM=y
++# CONFIG_FB_SIMPLE is not set
++CONFIG_SPI_QCOM_GENI=y
++CONFIG_QCOM_GPI_DMA=y
++CONFIG_TOUCHSCREEN_NT36536_SPI=m
++CONFIG_USB_DWC3=y
++CONFIG_USB_DWC3_QCOM=y
++CONFIG_USB_CONFIGFS_NCM=y
++CONFIG_USB_CONFIGFS_ACM=y
++CONFIG_DEVTMPFS=y
++CONFIG_DEVTMPFS_MOUNT=y
++
++# Thermal from the start: the PMIC thermistors (the charger's skin zone holds
++# off its critical trip for the first seconds, see the device tree) and the
++# SoC's sensors.
++CONFIG_THERMAL=y
++CONFIG_THERMAL_OF=y
++CONFIG_QCOM_SPMI_ADC5=y
++CONFIG_QCOM_SPMI_ADC_TM5=y
++CONFIG_QCOM_TSENS=y
++CONFIG_REGULATOR_QCOM_REFGEN=y
++
++# Droidloom's Android cell: binder, its own veth and nftables.
++CONFIG_ANDROID_BINDER_IPC=y
++CONFIG_ANDROID_BINDERFS=y
+-- 
+2.56.0
+

@@ -9,6 +9,9 @@ index=${1:-0}
 h=$(printf 'berlna-bt:%s' "$(cat /etc/machine-id)" | sha256sum | cut -c1-12)
 first=$(printf '%02x' $(( (0x$(printf %s "$h" | cut -c1-2) & 0xfc) | 0x02 )))
 addr=$(printf '%s%s' "$first" "$(printf %s "$h" | cut -c3-12)" | sed 's/../&:/g; s/:$//' | tr a-f A-F)
+# A kernel that took the factory address from the bootloader (fdt-handoff)
+# registers the controller configured: leave it as it is.
+btmgmt info 2>/dev/null | grep -q "^hci$index:" && exit 0
 # The controller is set up (firmware loaded) on first use; retry until the
 # kernel accepts the address, then let bluetoothd see the new index.
 for i in $(seq 30); do
