@@ -2755,3 +2755,18 @@ Fingerprint: `modem_a` carries both Egis (`egtzappf`) and Goodix
 - Enrollment stops at the trusted app's auth-token check (`init_enroll`
   code -59): it needs a hardware auth token signed by the TEE Gatekeeper.
   Next: Gatekeeper and secure storage over QSEECOM, as Denial does on vili.
+
+## Phase 11g: TEE Gatekeeper over QSEECOM (2026-12-19)
+- Stock gatekeeper HAL (android.hardware.gatekeeper@1.0-impl-qti) uses the same CBOR commands
+  (0x21001 enroll, 0x21002 verify) as Denial's gatekeeper-qseecom; Denial's uid 941003 is
+  separate from Android's user 0, and Denial sends no delete commands.
+- Dry run with RPMB writes refused: one authenticated 2-block write (address 1316) per enroll.
+  Gatekeeper RPMB blocks 1312-1359 and persist/data were backed up first (private vault).
+- First attempt: with the TEE socket up, the existing software-PIN record could not be
+  verified or changed (handle belongs to the software provider). Rolled back, then moved the
+  owner's lock-pin record aside (backup kept on the phone) and set a new PIN: TEE enrollment,
+  self-verification and unlock verify succeeded; RPMB commits result 0.
+- phone.conf: gatekeeper=qseecom, secure-storage=qseecom (units also enabled in /etc for boot-10).
+- Recovery: `systemctl disable --now qseecom-gatekeeper.socket qseecom-secure-storage.service`
+  returns PIN checks to the software provider; restore the backed-up lock-pin record or unlock
+  with the account password and set a new PIN.
