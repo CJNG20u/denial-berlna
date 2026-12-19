@@ -2811,5 +2811,5 @@ Fingerprint: `modem_a` carries both Egis (`egtzappf`) and Goodix
   CCI0 and hid the main camera too.
 - Front (Phase 12c): new OV32B40 driver (patch 0028, 3264x2448 binned, stock module settings) and
   DT (0029): CCI0 master 0 at 0x10, CSIPHY0 4-lane, MCLK3 24 MHz, vana GPIO 79 switch.
-  devices-15 / boot-16 (sha256 5358d450...5f14) built; NOT yet tested on the phone. If it fails to
-  probe it hides all cameras (see lesson above): fall back to boot-15.
+  devices-15 / boot-16 (sha256 5358d450...5f14) on boot_b: all three cameras probe; the front
+  streams 3264x2448 upright, mirrored as a front camera. Depth OV02B1B still has no driver.
