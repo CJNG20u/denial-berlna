@@ -2878,3 +2878,14 @@ Fingerprint: `modem_a` carries both Egis (`egtzappf`) and Goodix
 - Patch 0038 disables the NFC node; tail systemd/sleep.conf.d/70-phone-sleep.conf AllowSuspend=yes.
   devices-22 / boot-24 (sha256 7a8871db...a0e5) on boot_b: AllowSuspend=yes from the tail, NFC off,
   no failed units or warnings; deniald idle_sleep=Suspend after DPMS (30 s), inhibitors in place.
+
+## Camera tuning (2026-12-19)
+- Stock Chromatix (vendor lib64/camera/com.qti.tuned.mot_berlna_<sensor>.bin): lens shading is
+  three CCT sets (2000-3200, 3600-4400, 4800-10000 K) of four 17x13 float grids (R, Gr, Gb, B),
+  each set after its [start, end] trigger; the ultrawide's file has more grids after the first 12.
+  Colour matrices: five CCT-triggered 3x3 (2000-2400 ... 6300-10000 K) at ~0x1e8db4 in the main
+  file. AWB reference points were not found by pattern search, so braun has no locus and keeps
+  grey-world white balance (it applies matrices only with a locus).
+- scripts/host/chromatix_lsc.py writes braun [[shading]]; tail braun/{s5khm2,s5k4h7,ov32b40}.toml
+  carry it (also /etc/braun on the phone until the next boot image). braunctl: 3 shading maps
+  each. Front corners rose from 0.56 to 0.72 of the centre on the same scene.
