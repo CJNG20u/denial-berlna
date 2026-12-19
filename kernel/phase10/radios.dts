@@ -1,0 +1,4 @@
+// SPDX-License-Identifier: (GPL-2.0+ OR BSD-3-Clause)
+/* Installed boot_a DTB (phase 9 UFS composition) plus Wi-Fi and Bluetooth. */
+#include "ufs-host-test.dts"
+#include "berlna-radios.dtsi"

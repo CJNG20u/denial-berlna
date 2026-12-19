@@ -117,7 +117,7 @@ def installed_init(body):
     return b'#!/bin/busybox sh\n' + setup + (repo/'tools/phonewave/installed-init').read_bytes()
 
 
-def package(folder, kernel, installer, parts):
+def package(folder, kernel, installer, parts, dtb=None, drop=()):
     folder.mkdir()
     os.chdir(folder)
     cc = ['aarch64-linux-gnu-gcc', '-I.', '-static', '-s', '-Wall', '-Wextra', '-Werror', '-Os', '-DINSTALL_BIND']
@@ -132,11 +132,12 @@ def package(folder, kernel, installer, parts):
         run(*cc, '-DPHONEWAVE_ROOT', src/'target.c', '-o', 'bindroot')
         raw = archive(run('zstd', '-qdc', base/'frame.zst'), {'init': installed_init,
                       'bin/fastboot': Path('bindroot').read_bytes(), 'bin/key-held': (config/'phone.conf').read_bytes(),
-                      'usr/lib/berlna/phonewave-watch': (config/'denial/outputs.conf').read_bytes()})
+                      'usr/lib/berlna/phonewave-watch': (config/'denial/outputs.conf').read_bytes(),
+                      **{name: None for name in drop}})
     frame = run('zstd', '-q', '-19', '-T1', '--zstd=wlog=21', '-c', data=raw)
     t.require(run('zstd', '-qdc', data=frame) == raw, 'frame')
     Path('kernel.gz').write_bytes(run('gzip', '-9nc', kernel))
-    Path('payload.dtb').write_bytes(((old if installer else base)/'payload.dtb').read_bytes())
+    Path('payload.dtb').write_bytes(dtb or ((old if installer else base)/'payload.dtb').read_bytes())
     Path('payload.its').write_bytes((pw/'UNSAFE-boot26/payload.its').read_bytes())
     rd = Path('ramdisk.cpio.zst')
     for pad in (0, None):

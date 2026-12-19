@@ -2568,3 +2568,46 @@ gadget `1d6b:0104` enumerated). Read-only checks (product berlna, slot a,
 has-slot boot, `partition-size:boot_a 0x6000000`, artifact hash) passed and
 `fastboot flash boot_a` succeeded at 23:39Z. With USB disconnected the phone
 cold-booted to Denial from internal storage (owner observed).
+
+## 2026-12-18 · Phase 10: Wi-Fi in boot_a, chg-skin boot holdoff, Bluetooth open
+
+**Second-boot report resolved.** The "won't boot again" after the first
+standalone boot was not a defect: the installed Denial image sets
+`HandlePowerKey=ignore`, so Power only blanks the display. Restarts from
+Denial's own menu boot cleanly (owner observed).
+
+**Wi-Fi works (verified, owner observed, standalone).** Radio kernel
+`7.3.7-berlna-radios` (`kernel/phase10/radios.config`: ath11k AHB, hci_qca and
+their stacks built in; module loading stays disabled). DT
+`kernel/phase10/installed-wifi.dts`: WPSS and the WCN6750 Wi-Fi node enabled
+over the stock reserved-memory map (checked equal). Firmware is read from the
+phone's own `modem_a` (`wpss.*`, berlna BDF `bdwlan.elf.berlna.ipa`, the name
+Motorola's icnss2 picks for berlna) and `bluetooth_a`, each set read-only at
+the block layer and mounted `ro,noload` by installed-init, then linked into
+the firmware path, which now names `/run/berlna-modules/...` so it resolves
+before and after switch_root. installed-init re-probes `17a10040.wifi`, whose
+first probe found no firmware. Nothing proprietary is in the repo or image.
+dropbear (unused by boot_a) left the initramfs for the larger kernel inside
+the fixed FIT envelope. `boot_a` `f2c47d0995c0e89865a6f005113dcfd2f3e756c4d743e5d2b640e562f3117b92`
+was RAM-tested, then flashed after the same read-only checks (owner-approved,
+20:05 local); WPSS up, Wi-Fi connected with USB disconnected and after a
+restart. Rollback image `ae09ebe1...` is kept privately.
+
+**Warm-boot power-off fixed in the kernel (owner decision A).** Back-to-back
+test boots warmed the board until every image, including the known-good
+`ae09ebe1` diagnostic copy, died before userspace and the phone boot-looped;
+it booted again after cooling. Cause (recorded earlier, boots 9-12): chg-skin
+reads a bogus near-trip value until the ADSP releases GPIO2, so the 60000
+critical trip fired on a warm board. `0001-berlna-thermal-critical-holdoff`
+plus `berlna,critical-holdoff-ms = <10000>` on chg-skin only ignores that
+zone's critical trip for the first 10 s after boot (logged as
+`BERLNA-THERMAL`); afterwards it acts as before. All other trips and zones
+are unchanged. **Not yet observed** acting on a warm boot.
+
+**Bluetooth: open.** RAM bisection: the radio kernel alone, and Wi-Fi alone,
+boot; adding the six WCN6750 rails as RPMh regulators reset the phone before
+userspace even with every rail pinned to its downstream init voltage and
+always-on (a Linux apps vote replaces the bootloader's), so `berlna-bt.dtsi`
+now describes no rails. The later UART-only and rail-free results came after
+the board had warmed (the known-good image failed too), so they are not
+trustworthy; Bluetooth is left out of the flashed DT until re-tested cool.

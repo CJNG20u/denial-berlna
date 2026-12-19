@@ -1,0 +1,44 @@
+// SPDX-License-Identifier: (GPL-2.0+ OR BSD-3-Clause)
+/*
+ * Phase 10 Bluetooth: QUP wrapper 0, UART7, WCN6750 BT. See berlna-radios.dtsi.
+ *
+ * No rails and no supplies. The WCN6750 rails (L19B, S7B, S1B, S8B, S1C,
+ * L11C) are already on for WPSS/Wi-Fi, held by the bootloader and AOP. A
+ * Linux RPMh vote on any of them replaces the bootloader's apps vote and
+ * reset the phone before userspace even with every rail pinned to its
+ * downstream init voltage and always-on (bisection: rails alone reset it).
+ * hci_qca takes dummy regulators; BT_EN alone powers the BT core, as
+ * downstream's bt_power does once the rails are up.
+ */
+
+&qupv3_id_0 {
+	status = "okay";
+};
+
+&tlmm {
+	bt_en_default: bt-en-default-state {
+		pins = "gpio85";
+		function = "gpio";
+		output-low;
+		bias-disable;
+	};
+
+	bt_sw_ctrl_default: bt-sw-ctrl-default-state {
+		pins = "gpio86";
+		function = "gpio";
+		bias-pull-down;
+	};
+};
+
+&uart7 {
+	status = "okay";
+
+	bluetooth: bluetooth {
+		compatible = "qcom,wcn6750-bt";
+		pinctrl-0 = <&bt_en_default>, <&bt_sw_ctrl_default>;
+		pinctrl-names = "default";
+		enable-gpios = <&tlmm 85 GPIO_ACTIVE_HIGH>;
+		swctrl-gpios = <&tlmm 86 GPIO_ACTIVE_HIGH>;
+		max-speed = <3200000>;
+	};
+};

@@ -1,0 +1,20 @@
+// SPDX-License-Identifier: (GPL-2.0+ OR BSD-3-Clause)
+/*
+ * Phase 10: WCN6750 Wi-Fi (WPSS + ath11k) and Bluetooth (UART7, hci_qca).
+ *
+ * - Memory: wlan_fw_mem, wlan_ce_mem and wpss_mem are kodiak.dtsi's, equal
+ *   to the stock reserved-memory map (wlan_fw@80c00000 0xc00000,
+ *   wlan@9ae00000 0x1900000).
+ * - Firmware: the stock modem_a and bluetooth_a partitions, mounted
+ *   read-only by installed-init and linked into the firmware path. Nothing
+ *   proprietary is in this tree or the boot image.
+ * - BT pins and rails: downstream yupik.dtsi bt_wcn6750 (BT_EN gpio85,
+ *   SW_CTRL gpio86; L19B, S7B, S1B, S8B, S1C, L11C), the same as mainline
+ *   qcm6490-fairphone-fp5 and sm7325-motorola-dubai. gpio84-86 are outside
+ *   the TLMM reserved ranges. The QUP wrapper 0 clocks are not protected.
+ * - Bluetooth describes no rails: see berlna-bt.dtsi.
+ */
+
+#include "berlna-wifi.dtsi"
+#include "berlna-bt.dtsi"
+#include "berlna-thermal-holdoff.dtsi"

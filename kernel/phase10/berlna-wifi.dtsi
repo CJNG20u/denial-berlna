@@ -1,0 +1,11 @@
+// SPDX-License-Identifier: (GPL-2.0+ OR BSD-3-Clause)
+/* Phase 10 Wi-Fi: WPSS and ath11k. See berlna-radios.dtsi. */
+
+&remoteproc_wpss {
+	firmware-name = "qcom/sm7325/motorola/berlna/wpss.mdt";
+	status = "okay";
+};
+
+&wifi {
+	status = "okay";
+};

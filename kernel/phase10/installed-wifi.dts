@@ -1,0 +1,5 @@
+// SPDX-License-Identifier: (GPL-2.0+ OR BSD-3-Clause)
+/* boot_a: the installed DTB plus Wi-Fi and the chg-skin boot holdoff. */
+#include "ufs-host-test.dts"
+#include "berlna-wifi.dtsi"
+#include "berlna-thermal-holdoff.dtsi"

@@ -23,7 +23,44 @@ mkdir -p "$modules/denial" &&
     cp /usr/lib/berlna/outputs.conf "$modules/denial/" &&
     mount -o bind /run/berlna-modules /newroot/usr/lib/modules &&
     mount -o remount,bind,ro /newroot/usr/lib/modules || stop firmware
-echo -n /usr/lib/modules/$release/firmware >/sys/module/firmware_class/parameters/path || stop path
+# The same files the root sees under /usr/lib/modules, by a path that also
+# resolves here, before switch_root: /run moves with it.
+echo -n "$modules/firmware" >/sys/module/firmware_class/parameters/path || stop path
+# Radio firmware: the phone's own stock modem_a and bluetooth_a (ext4, no
+# journal), read-only at the block layer and mounted ro, then linked into
+# the firmware path. boot_a runs only from slot a. A radio failure is
+# reported and never stops the boot.
+radio=/run/berlna-radio
+partition() {
+    for u in /sys/class/block/*/uevent; do
+        grep -qx "PARTNAME=$1" "$u" && { u=${u%/uevent}; echo "/dev/${u##*/}"; return 0; }
+    done
+    return 1
+}
+radio_mount() {
+    dev=$(partition "$1") && blockdev --setro "$dev" && mkdir -p "$radio/$1" &&
+        mount -t ext4 -o ro,noload,nodev,nosuid,noexec "$dev" "$radio/$1" &&
+        mark "RADIO $1 mounted ro" && return 0
+    mark "RADIO $1 unavailable"
+    return 1
+}
+fw=$modules/firmware
+if radio_mount modem_a; then
+    for f in "$radio"/modem_a/image/wpss.*; do
+        ln -s "$f" "$fw/qcom/sm7325/motorola/berlna/${f##*/}"
+    done
+    mkdir -p "$fw/ath11k/WCN6750/hw1.0" &&
+        ln -s "$radio/modem_a/image/bdwlan.elf.berlna.ipa" "$fw/ath11k/WCN6750/hw1.0/board.bin"
+    # ath11k's first probe found no WPSS firmware and unwound; probe again.
+    echo 17a10040.wifi >/sys/bus/platform/drivers_probe 2>/dev/null ||
+        mark "RADIO wifi probe failed"
+fi
+if radio_mount bluetooth_a; then
+    mkdir -p "$fw/qca" &&
+        for f in msbtfw11.mbn msbtfw11.tlv msnv11.bin; do
+            ln -s "$radio/bluetooth_a/image/$f" "$fw/qca/$f"
+        done
+fi
 for udc in /sys/class/udc/*; do
     [ -d "$udc" ] && echo "${udc##*/}" >"$g/UDC" && break
 done
