@@ -2831,4 +2831,5 @@ Fingerprint: `modem_a` carries both Egis (`egtzappf`) and Goodix
   gain 0x22 (real x16, 0x10-0xf8), frame length 0x14/0x15 = lines - 1220 (min 28), apply 0xfe=2;
   module: 67.2 MHz pixel clock, 1 lane at 336 MHz, 1792 x 1248, soft reset 0xfc, stream lists.
   DT: cci1_i2c0 @0x3d, CSIPHY3, MCLK0 24 MHz, reset GPIO 77, avdd LDO4, dovdd LDO7.
-  devices-17 / boot-18 (sha256 0c25bd6c...a339) built, not yet flashed.
+  devices-17 / boot-18 (sha256 0c25bd6c...a339) on boot_b: depth probes and streams real image
+  (800x600 preview, mean 68 / stdev 38); main, ultrawide and front still stream.
