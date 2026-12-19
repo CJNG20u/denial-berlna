@@ -1,0 +1,48 @@
+From fa581cef3aa23a438cd9efb4827bee1c939d9a12 Mon Sep 17 00:00:00 2001
+From: Ulises Sierra <noreply@denial-berlna.invalid>
+Date: Sat, 19 Dec 2026 16:55:17 -0500
+Subject: [PATCH] misc: tee-fp: keep the Egis ET516 powered through suspend
+
+qseecom-secure-storage holds the device open for as long as the phone
+runs and the trusted app waits for a finger while it is locked, so an
+Egis sensor that refuses suspend keeps the phone from ever sleeping.
+Retain it, as the FPC1542 already is, and make berlna's interrupt a
+wakeup source so a touch wakes the phone.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ arch/arm64/boot/dts/qcom/sm7325-motorola-berlna.dts | 1 +
+ drivers/misc/tee-fp.c                               | 5 +++++
+ 2 files changed, 6 insertions(+)
+
+diff --git a/arch/arm64/boot/dts/qcom/sm7325-motorola-berlna.dts b/arch/arm64/boot/dts/qcom/sm7325-motorola-berlna.dts
+index 5f62ae934..7725e6210 100644
+--- a/arch/arm64/boot/dts/qcom/sm7325-motorola-berlna.dts
++++ b/arch/arm64/boot/dts/qcom/sm7325-motorola-berlna.dts
+@@ -1400,6 +1400,7 @@ fingerprint {
+ 		reset-gpios = <&tlmm 35 GPIO_ACTIVE_LOW>;
+ 		interrupt-gpios = <&tlmm 34 GPIO_ACTIVE_HIGH>;
+ 		vdd-supply = <&vreg_l9c>;
++		wakeup-source;
+ 
+ 		pinctrl-0 = <&fingerprint_default>;
+ 		pinctrl-names = "default";
+diff --git a/drivers/misc/tee-fp.c b/drivers/misc/tee-fp.c
+index 9fb787948..09ae28cb5 100644
+--- a/drivers/misc/tee-fp.c
++++ b/drivers/misc/tee-fp.c
+@@ -401,6 +401,11 @@ static const struct tee_fp_data tee_fp_10ms_data = {
+ static const struct tee_fp_data tee_fp_egis_data = {
+ 	.settle_us = 20000,
+ 	.reset_us = 30000,
++	/*
++	 * Stays powered through suspend, its interrupt a wakeup source: the
++	 * trusted app's wait for a finger spans the whole locked period.
++	 */
++	.retain_in_suspend = true,
+ };
+ 
+ static const struct of_device_id tee_fp_of_match[] = {
+-- 
+2.56.0
+

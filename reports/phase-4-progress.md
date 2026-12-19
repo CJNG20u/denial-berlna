@@ -2866,3 +2866,9 @@ Fingerprint: `modem_a` carries both Egis (`egtzappf`) and Goodix
   the panel. devices-20 / boot-22 built, not yet flashed.
 - Sleep: phonewave-system ships AllowSuspend=no until the kernel proves resume; the tail's
   systemd/sleep.conf.d/70-phone-sleep.conf turns it on. Needs a rtcwake suspend/resume test first.
+- boot-22 (sha256 835eb0e5...58c9) on boot_b: panel takes the backlight, display and touch fine.
+  No RTC device, so suspend tests wake on the power key. Two `echo mem` tests: both aborted in
+  0.2 s, tee-fp -EBUSY (qseecom-secure-storage holds /dev/tee_fp open, so the Egis sensor is always
+  powered and its data refused suspend); everything else froze and came back (Wi-Fi, sensors,
+  haptics, ADSP/WPSS). A touch firmware load cancelled by display-off at 187 s recovered at 191 s.
+- Patch 0037: Egis retained through suspend, interrupt a wakeup source. devices-21 / boot-23 built.
