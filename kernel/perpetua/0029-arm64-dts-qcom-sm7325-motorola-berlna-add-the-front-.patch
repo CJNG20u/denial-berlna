@@ -1,0 +1,148 @@
+From fb918e8b8bcaf2c5e53b2562ab64f35191c836e6 Mon Sep 17 00:00:00 2001
+From: Ulises Sierra <noreply@denial-berlna.invalid>
+Date: Sat, 19 Dec 2026 13:09:47 -0500
+Subject: [PATCH 29/29] arm64: dts: qcom: sm7325-motorola-berlna: add the front
+ camera
+
+The 32 MP OV32B40 on CCI0's first master, over four D-PHY lanes into
+CSIPHY0, on MCLK3 at 24 MHz, with vana from the GPIO 79 switch on BOB,
+vdig from the camera PMIC's LDO1 and vio from its LDO7, as in the stock
+device tree.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ .../boot/dts/qcom/sm7325-motorola-berlna.dts  | 80 +++++++++++++++++++
+ devices/berlna/kernel.config                  |  1 +
+ 2 files changed, 81 insertions(+)
+
+diff --git a/arch/arm64/boot/dts/qcom/sm7325-motorola-berlna.dts b/arch/arm64/boot/dts/qcom/sm7325-motorola-berlna.dts
+index 6548c76e9..a0448cad2 100644
+--- a/arch/arm64/boot/dts/qcom/sm7325-motorola-berlna.dts
++++ b/arch/arm64/boot/dts/qcom/sm7325-motorola-berlna.dts
+@@ -1597,6 +1597,20 @@ cam_dvdd_main: regulator-cam-dvdd-main {
+ 		pinctrl-0 = <&cam_dvdd_main_en>;
+ 		pinctrl-names = "default";
+ 	};
++
++	/* Stock cam_avdd_front: the front sensor's 2.8 V vana, from BOB */
++	cam_avdd_front: regulator-cam-avdd-front {
++		compatible = "regulator-fixed";
++		regulator-name = "cam_avdd_front";
++		regulator-min-microvolt = <2800000>;
++		regulator-max-microvolt = <2800000>;
++		regulator-enable-ramp-delay = <233>;
++		gpio = <&tlmm 79 GPIO_ACTIVE_HIGH>;
++		enable-active-high;
++		vin-supply = <&vreg_bob>;
++		pinctrl-0 = <&cam_avdd_front_en>;
++		pinctrl-names = "default";
++	};
+ };
+ 
+ &i2c1 {
+@@ -1609,6 +1623,12 @@ cam_pmic: pmic@29 {
+ 		vin2-supply = <&vreg_bob>;
+ 
+ 		regulators {
++			vreg_cam_ldo1: ldo1 {
++				regulator-name = "cam_ldo1";
++				regulator-min-microvolt = <1100000>;
++				regulator-max-microvolt = <1100000>;
++			};
++
+ 			vreg_cam_ldo2: ldo2 {
+ 				regulator-name = "cam_ldo2";
+ 				regulator-min-microvolt = <1200000>;
+@@ -1650,6 +1670,15 @@ &camss {
+ 	status = "okay";
+ 
+ 	ports {
++		port@0 {
++			csiphy0_ep: endpoint {
++				clock-lanes = <7>;
++				data-lanes = <0 1 2 3>;
++				bus-type = <MEDIA_BUS_TYPE_CSI2_DPHY>;
++				remote-endpoint = <&cam_front_ep>;
++			};
++		};
++
+ 		port@1 {
+ 			csiphy1_ep: endpoint {
+ 				clock-lanes = <7>;
+@@ -1673,6 +1702,43 @@ &cci0 {
+ 	status = "okay";
+ };
+ 
++&cci0_i2c0 {
++	/*
++	 * Front: the 32 MP OmniVision OV32B40 of the stock qcom,cam-sensor@1
++	 * (vendor module mot_berlna_ov32b40_qtech) on CCI0's first master at
++	 * 0x20 (8-bit), over four D-PHY lanes into CSIPHY0, on MCLK3 (GPIO 67)
++	 * at 24 MHz, reset through GPIO 20; vana from cam_avdd_front, vdig
++	 * LDO1 (1.1 V), vio LDO7. It runs 2x2 binned, 3264x2448.
++	 */
++	camera@10 {
++		compatible = "ovti,ov32b40";
++		reg = <0x10>;
++
++		clocks = <&camcc CAM_CC_MCLK3_CLK>;
++		assigned-clocks = <&camcc CAM_CC_MCLK3_CLK>;
++		assigned-clock-rates = <24000000>;
++
++		reset-gpios = <&tlmm 20 GPIO_ACTIVE_LOW>;
++		pinctrl-0 = <&cam_mclk3_default>, <&cam_front_reset>;
++		pinctrl-names = "default";
++
++		avdd-supply = <&cam_avdd_front>;
++		dvdd-supply = <&vreg_cam_ldo1>;
++		dovdd-supply = <&vreg_cam_ldo7>;
++
++		orientation = <0>;
++		rotation = <90>;
++
++		port {
++			cam_front_ep: endpoint {
++				data-lanes = <1 2 3 4>;
++				link-frequencies = /bits/ 64 <414000000>;
++				remote-endpoint = <&csiphy0_ep>;
++			};
++		};
++	};
++};
++
+ &cci0_i2c1 {
+ 	vcm_main: actuator@c {
+ 		compatible = "dongwoon,dw9800k";
+@@ -1720,6 +1786,20 @@ cam_main_ep: endpoint {
+ };
+ 
+ &tlmm {
++	cam_front_reset: cam-front-reset-state {
++		pins = "gpio20";
++		function = "gpio";
++		drive-strength = <2>;
++		bias-disable;
++	};
++
++	cam_avdd_front_en: cam-avdd-front-en-state {
++		pins = "gpio79";
++		function = "gpio";
++		drive-strength = <2>;
++		bias-pull-down;
++	};
++
+ 	cam_mclk1_default: cam-mclk1-default-state {
+ 		pins = "gpio65";
+ 		function = "cam_mclk";
+diff --git a/devices/berlna/kernel.config b/devices/berlna/kernel.config
+index 96d1b31a8..27b57977d 100644
+--- a/devices/berlna/kernel.config
++++ b/devices/berlna/kernel.config
+@@ -53,3 +53,4 @@ CONFIG_VIDEO_S5KHM2=m
+ CONFIG_REGULATOR_WL2866D=m
+ CONFIG_VIDEO_DW9719=m
+ CONFIG_VIDEO_S5K4H7=m
++CONFIG_VIDEO_OV32B40=m
+-- 
+2.56.0
+
