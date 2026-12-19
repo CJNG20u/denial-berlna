@@ -2786,3 +2786,8 @@ Fingerprint: `modem_a` carries both Egis (`egtzappf`) and Goodix
   prints live in /var/lib/qseecom-secure-storage/egis; the PIN falls back to the software
   provider with `systemctl disable --now qseecom-gatekeeper.socket qseecom-secure-storage.service`
   (then set a new PIN, or unlock with the account password).
+- boot-11 (tail: fingerprint/sensor.conf, firmware/egis/egtzappf.elf, phone.conf
+  gatekeeper/secure-storage=qseecom) flashed; PIN, prints and fingerprint unlock survive reboot.
+- The session starts locked: /etc/systemd/system/denial.service.d/50-start-locked.conf runs
+  `denial-session --start-locked` (deniald's option; the environment variable is overwritten).
+- Not yet tested: deleting a print from Settings.
