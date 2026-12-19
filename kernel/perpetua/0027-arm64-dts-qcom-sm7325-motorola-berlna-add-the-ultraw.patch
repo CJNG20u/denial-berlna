@@ -1,0 +1,145 @@
+From f0abfefcfc8b7c2792f583685a262c3300073f1e Mon Sep 17 00:00:00 2001
+From: Ulises Sierra <noreply@denial-berlna.invalid>
+Date: Sat, 19 Dec 2026 13:01:09 -0500
+Subject: [PATCH 27/27] arm64: dts: qcom: sm7325-motorola-berlna: add the
+ ultrawide camera
+
+The 8 MP S5K4H7 on CCI1's second master, over four D-PHY lanes into
+CSIPHY1, on MCLK1 at 24 MHz, with its rails from the camera PMIC (vana
+LDO4, vdig LDO2, vio LDO7), as in the stock device tree. Its focus motor
+is left for later.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ .../boot/dts/qcom/sm7325-motorola-berlna.dts  | 78 +++++++++++++++++++
+ devices/berlna/kernel.config                  |  1 +
+ 2 files changed, 79 insertions(+)
+
+diff --git a/arch/arm64/boot/dts/qcom/sm7325-motorola-berlna.dts b/arch/arm64/boot/dts/qcom/sm7325-motorola-berlna.dts
+index 7e2024452..6548c76e9 100644
+--- a/arch/arm64/boot/dts/qcom/sm7325-motorola-berlna.dts
++++ b/arch/arm64/boot/dts/qcom/sm7325-motorola-berlna.dts
+@@ -1609,12 +1609,24 @@ cam_pmic: pmic@29 {
+ 		vin2-supply = <&vreg_bob>;
+ 
+ 		regulators {
++			vreg_cam_ldo2: ldo2 {
++				regulator-name = "cam_ldo2";
++				regulator-min-microvolt = <1200000>;
++				regulator-max-microvolt = <1200000>;
++			};
++
+ 			vreg_cam_ldo3: ldo3 {
+ 				regulator-name = "cam_ldo3";
+ 				regulator-min-microvolt = <2800000>;
+ 				regulator-max-microvolt = <2800000>;
+ 			};
+ 
++			vreg_cam_ldo4: ldo4 {
++				regulator-name = "cam_ldo4";
++				regulator-min-microvolt = <2800000>;
++				regulator-max-microvolt = <2800000>;
++			};
++
+ 			vreg_cam_ldo5: ldo5 {
+ 				regulator-name = "cam_ldo5";
+ 				regulator-min-microvolt = <2800000>;
+@@ -1638,6 +1650,15 @@ &camss {
+ 	status = "okay";
+ 
+ 	ports {
++		port@1 {
++			csiphy1_ep: endpoint {
++				clock-lanes = <7>;
++				data-lanes = <0 1 2 3>;
++				bus-type = <MEDIA_BUS_TYPE_CSI2_DPHY>;
++				remote-endpoint = <&cam_wide_ep>;
++			};
++		};
++
+ 		port@2 {
+ 			csiphy2_ep: endpoint {
+ 				data-lanes = <0 1 2>;
+@@ -1695,9 +1716,24 @@ cam_main_ep: endpoint {
+ 			};
+ 		};
+ 	};
++
+ };
+ 
+ &tlmm {
++	cam_mclk1_default: cam-mclk1-default-state {
++		pins = "gpio65";
++		function = "cam_mclk";
++		drive-strength = <4>;
++		bias-disable;
++	};
++
++	cam_wide_reset: cam-wide-reset-state {
++		pins = "gpio78";
++		function = "gpio";
++		drive-strength = <2>;
++		bias-disable;
++	};
++
+ 	cam_mclk2_default: cam-mclk2-default-state {
+ 		pins = "gpio66";
+ 		function = "cam_mclk";
+@@ -1726,3 +1762,45 @@ cam_dvdd_main_en: cam-dvdd-main-en-state {
+ 		bias-pull-down;
+ 	};
+ };
++
++&cci1 {
++	status = "okay";
++};
++
++&cci1_i2c1 {
++	/*
++	 * Ultrawide: the 8 MP Samsung S5K4H7 of the stock qcom,cam-sensor@3
++	 * (vendor module mot_berlna_s5k4h7_qtech) on CCI1's second master at
++	 * 0x5a (8-bit; stock fragment@86 targets cam_cci1), over four D-PHY
++	 * lanes into CSIPHY1, on MCLK1 (GPIO 65) at the 24 MHz its stock
++	 * settings need, reset through GPIO 78; vana LDO4, vdig LDO2 (1.2 V),
++	 * vio LDO7. Its DW9714 focus motor (stock actuator@1) comes later.
++	 */
++	camera@2d {
++		compatible = "samsung,s5k4h7";
++		reg = <0x2d>;
++
++		clocks = <&camcc CAM_CC_MCLK1_CLK>;
++		assigned-clocks = <&camcc CAM_CC_MCLK1_CLK>;
++		assigned-clock-rates = <24000000>;
++
++		reset-gpios = <&tlmm 78 GPIO_ACTIVE_LOW>;
++		pinctrl-0 = <&cam_mclk1_default>, <&cam_wide_reset>;
++		pinctrl-names = "default";
++
++		avdd-supply = <&vreg_cam_ldo4>;
++		dvdd-supply = <&vreg_cam_ldo2>;
++		dovdd-supply = <&vreg_cam_ldo7>;
++
++		orientation = <1>;
++		rotation = <270>;
++
++		port {
++			cam_wide_ep: endpoint {
++				data-lanes = <1 2 3 4>;
++				link-frequencies = /bits/ 64 <336000000>;
++				remote-endpoint = <&csiphy1_ep>;
++			};
++		};
++	};
++};
+diff --git a/devices/berlna/kernel.config b/devices/berlna/kernel.config
+index a32549b0f..96d1b31a8 100644
+--- a/devices/berlna/kernel.config
++++ b/devices/berlna/kernel.config
+@@ -52,3 +52,4 @@ CONFIG_QCOM_QSEECOM_APP=m
+ CONFIG_VIDEO_S5KHM2=m
+ CONFIG_REGULATOR_WL2866D=m
+ CONFIG_VIDEO_DW9719=m
++CONFIG_VIDEO_S5K4H7=m
+-- 
+2.56.0
+

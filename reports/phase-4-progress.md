@@ -2803,3 +2803,9 @@ Fingerprint: `modem_a` carries both Egis (`egtzappf`) and Goodix
 - devices-12 / boot-13 (sha256 09c2560d...d466) on boot_b: the sensor answers (id 0x1ad2), braun streams
   4000x3000 at about 20 fps, upright (rotation 270), focus sweeps; the Camera app works (user).
 - Not done: tuning, module EEPROM, flash LED; ultrawide, front and depth need new sensor drivers.
+- Ultrawide (Phase 12b): new S5K4H7 driver (patch 0026, register settings from the stock module)
+  and its DT (0027): CCI1 master 1 at 0x2d (stock fragment@86 targets cam_cci1), 4-lane D-PHY
+  CSIPHY1, MCLK1 24 MHz. devices-14 / boot-15 (sha256 33e135ba...8a55): braun streams 3264x2448
+  upright, GRBG colours right. Tail braun/ marks main and ultrawide (zoom 0.5).
+- Lesson: CAMSS completes its graph only when every DT sensor probes; boot-14 put the ultrawide on
+  CCI0 and hid the main camera too.
