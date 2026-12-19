@@ -1,0 +1,48 @@
+From f5fb5e9882ec979e9790b3129436015aeed26d23 Mon Sep 17 00:00:00 2001
+From: Ulises Sierra <noreply@denial-berlna.invalid>
+Date: Sat, 19 Dec 2026 17:27:01 -0500
+Subject: [PATCH] arm64: dts: qcom: sm7325-motorola-berlna: GPU up to 550 MHz
+
+Stock Android reported this phone's Adreno 642L at 550 MHz most, which is
+Qualcomm's rating for the SM7325. Add the 550 MHz step at stock's RPMh
+level (SVS_L1); the speed-bin fuse stays unread.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ arch/arm64/boot/dts/qcom/sm7325-motorola-berlna.dts | 11 ++++++++---
+ 1 file changed, 8 insertions(+), 3 deletions(-)
+
+diff --git a/arch/arm64/boot/dts/qcom/sm7325-motorola-berlna.dts b/arch/arm64/boot/dts/qcom/sm7325-motorola-berlna.dts
+index 78992e3ca..ff414324a 100644
+--- a/arch/arm64/boot/dts/qcom/sm7325-motorola-berlna.dts
++++ b/arch/arm64/boot/dts/qcom/sm7325-motorola-berlna.dts
+@@ -1023,11 +1023,12 @@ &gpu {
+ 
+ /*
+  * Stock bins (KGSL gpu-pwrlevel-bins) top out at 450, 550, 608, 700 or
+- * 812 MHz; the lowest is 450 MHz (speed bin 0x60). Keep 315 and 450 MHz at
+- * the stock RPMh levels (LOW_SVS, SVS), the same levels Perpetua uses.
++ * 812 MHz; the lowest is 450 MHz (speed bin 0x60). Stock Android on this
++ * phone reported its Adreno 642L at 550 MHz most (docs/hardware-audit.md),
++ * Qualcomm's rating for the SM7325's GPU. Keep 315, 450 and 550 MHz at the
++ * stock RPMh levels (LOW_SVS, SVS, SVS_L1), the same levels Perpetua uses.
+  */
+ &gpu_opp_table {
+-	/delete-node/ opp-550000000-0;
+ 	/delete-node/ opp-550000000-1;
+ 	/delete-node/ opp-608000000;
+ 	/delete-node/ opp-700000000;
+@@ -1042,6 +1043,10 @@ opp-315000000 {
+ 	opp-450000000 {
+ 		/delete-property/ opp-supported-hw;
+ 	};
++
++	opp-550000000-0 {
++		/delete-property/ opp-supported-hw;
++	};
+ };
+ 
+ /*
+-- 
+2.56.0
+

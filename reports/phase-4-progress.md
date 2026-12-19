@@ -2909,3 +2909,7 @@ Fingerprint: `modem_a` carries both Egis (`egtzappf`) and Goodix
   Thermal zones 30-37 C. CPU 4x 300-1804, 3x 691-2400, 1x 806-2400 MHz (cpufreq-hw LUT),
   schedutil; GPU devfreq 315-450 MHz; RAM 7.1 GiB + 3.5 GiB zram. UFS direct I/O: write
   447 MB/s, read 819 MB/s. Panel 1080x2460.
+- GPU: OPPs were 315/450 MHz (lowest stock bin, fuse unread). Stock Android on this phone
+  reported 550 MHz max (docs/hardware-audit.md), Qualcomm's SM7325 rating. Patch 0039 adds
+  opp-550000000-0 at SVS_L1 (stock level 192); qfprom stays disabled. Built devices-23,
+  boot-25 (sha256 a966c34b...4cf0), not yet flashed.
