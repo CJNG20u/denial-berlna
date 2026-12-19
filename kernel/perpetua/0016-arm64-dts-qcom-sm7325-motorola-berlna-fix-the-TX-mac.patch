@@ -1,0 +1,41 @@
+From 0803abde1918d8a4aa526d7c67e61cb5f69f7269 Mon Sep 17 00:00:00 2001
+From: Ulises Sierra <noreply@denial-berlna.invalid>
+Date: Sat, 19 Dec 2026 07:07:50 -0500
+Subject: [PATCH 16/17] arm64: dts: qcom: sm7325-motorola-berlna: fix the TX
+ macro inputs
+
+The SC7280 TX macro names its SoundWire inputs TX SWR_ADCn: with the other names the card failed to bind. Add the headset button thresholds.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ arch/arm64/boot/dts/qcom/sm7325-motorola-berlna.dts | 7 +++++--
+ 1 file changed, 5 insertions(+), 2 deletions(-)
+
+diff --git a/arch/arm64/boot/dts/qcom/sm7325-motorola-berlna.dts b/arch/arm64/boot/dts/qcom/sm7325-motorola-berlna.dts
+index 5f3442345..801830688 100644
+--- a/arch/arm64/boot/dts/qcom/sm7325-motorola-berlna.dts
++++ b/arch/arm64/boot/dts/qcom/sm7325-motorola-berlna.dts
+@@ -1342,6 +1342,9 @@ wcd9370: audio-codec-0 {
+ 		qcom,micbias3-microvolt = <1800000>;
+ 		/* The WCD9370 has three; the binding asks for four */
+ 		qcom,micbias4-microvolt = <1800000>;
++		/* Headset buttons, as the Moto G42's stock (bengal.c def_wcd_mbhc_cal) */
++		qcom,mbhc-buttons-vthreshold-microvolt = <88000 138000 237000 500000
++							  500000 500000 500000 500000>;
+ 
+ 		qcom,rx-device = <&wcd937x_rx>;
+ 		qcom,tx-device = <&wcd937x_tx>;
+@@ -1406,8 +1409,8 @@ &sound {
+ 		"IN1_HPHL", "HPHL_OUT",
+ 		"IN2_HPHR", "HPHR_OUT",
+ 		"IN3_AUX", "AUX_OUT",
+-		"TX SWR_INPUT0", "ADC1_OUTPUT",
+-		"TX SWR_INPUT1", "ADC2_OUTPUT";
++		"TX SWR_ADC0", "ADC1_OUTPUT",
++		"TX SWR_ADC1", "ADC2_OUTPUT";
+ 
+ 	mm2-dai-link {
+ 		link-name = "MultiMedia2";
+-- 
+2.56.0
+

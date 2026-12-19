@@ -1,0 +1,83 @@
+From 7e059478ada4d387cdc6d77620cefbea58994895 Mon Sep 17 00:00:00 2001
+From: Ulises Sierra <noreply@denial-berlna.invalid>
+Date: Sat, 19 Dec 2026 07:19:50 -0500
+Subject: [PATCH 17/17] ASoC: codecs: lpass-tx-macro: enable the SoundWire
+ AMICs on codec 2.0
+
+On SM7325 (LPASS codec 2.0) the analog microphones behind a WCD937x reach
+the decimators only after TOP_CSR_SWR_CTRL bit 0 is set and the AMIC0/1
+clock select is programmed; without them every captured sample is zero
+although the whole DAPM path, the SoundWire ports and the decimator are
+up. Downstream bolero tx-macro sets both when a SWR_MIC decimator powers
+up and clears the enable when it goes down; do the same.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ sound/soc/codecs/lpass-tx-macro.c | 30 ++++++++++++++++++++++++++++++
+ 1 file changed, 30 insertions(+)
+
+diff --git a/sound/soc/codecs/lpass-tx-macro.c b/sound/soc/codecs/lpass-tx-macro.c
+index 00025d2ba..8c06b4449 100644
+--- a/sound/soc/codecs/lpass-tx-macro.c
++++ b/sound/soc/codecs/lpass-tx-macro.c
+@@ -34,6 +34,7 @@
+ #define CDC_TX_TOP_CSR_TOP_CFG0		(0x0080)
+ #define CDC_TX_TOP_CSR_ANC_CFG		(0x0084)
+ #define CDC_TX_TOP_CSR_SWR_CTRL		(0x0088)
++#define CDC_TX_SWR_CTRL_AMIC_EN		BIT(0)
+ #define CDC_TX_TOP_CSR_FREQ_MCLK	(0x0090)
+ #define CDC_TX_TOP_CSR_DEBUG_BUS	(0x0094)
+ #define CDC_TX_TOP_CSR_DEBUG_EN		(0x0098)
+@@ -44,6 +45,8 @@
+ #define CDC_TX_TOP_CSR_SWR_DMIC0_CTL	(0x00C0)
+ /* Default divider for AMIC and DMIC clock: DIV2 */
+ #define CDC_TX_SWR_MIC_CLK_DEFAULT	0
++#define CDC_TX_SWR_AMIC_CLK_SEL_MASK	GENMASK(3, 1)
++#define CDC_TX_SWR_AMIC_CLK_SEL_V2_0	0x6
+ #define CDC_TX_SWR_DMIC_CLK_SEL_MASK	GENMASK(3, 1)
+ #define CDC_TX_TOP_CSR_SWR_DMIC1_CTL	(0x00C4)
+ #define CDC_TX_TOP_CSR_SWR_DMIC2_CTL	(0x00C8)
+@@ -1049,6 +1052,27 @@ static int tx_macro_enable_dec(struct snd_soc_dapm_widget *w,
+ 				snd_soc_component_write_field(component, dmic_clk_reg,
+ 							CDC_TX_SWR_DMIC_CLK_SEL_MASK,
+ 							CDC_TX_SWR_MIC_CLK_DEFAULT);
++			} else if (lpass_macro_get_codec_version() ==
++				   LPASS_CODEC_VERSION_2_0) {
++				/*
++				 * LPASS codec 2.0 (SM7325) passes the analog
++				 * SoundWire mics to the decimators only with
++				 * this enable and AMIC clock select set; the
++				 * samples are zero otherwise. Downstream
++				 * bolero tx-macro does the same.
++				 */
++				snd_soc_component_update_bits(component,
++							CDC_TX_TOP_CSR_SWR_CTRL,
++							CDC_TX_SWR_CTRL_AMIC_EN,
++							CDC_TX_SWR_CTRL_AMIC_EN);
++				snd_soc_component_write_field(component,
++							CDC_TX_TOP_CSR_SWR_AMIC0_CTL,
++							CDC_TX_SWR_AMIC_CLK_SEL_MASK,
++							CDC_TX_SWR_AMIC_CLK_SEL_V2_0);
++				snd_soc_component_write_field(component,
++							CDC_TX_TOP_CSR_SWR_AMIC1_CTL,
++							CDC_TX_SWR_AMIC_CLK_SEL_MASK,
++							CDC_TX_SWR_AMIC_CLK_SEL_V2_0);
+ 			}
+ 		}
+ 		snd_soc_component_write_field(component, dec_cfg_reg,
+@@ -1170,6 +1194,12 @@ static int tx_macro_enable_dec(struct snd_soc_dapm_widget *w,
+ 					      0x1);
+ 			}
+ 		}
++		adc_mux_reg = CDC_TX_INP_MUX_ADC_MUXn_CFG1(decimator);
++		if (lpass_macro_get_codec_version() == LPASS_CODEC_VERSION_2_0 &&
++		    (snd_soc_component_read(component, adc_mux_reg) & SWR_MIC))
++			snd_soc_component_update_bits(component,
++						      CDC_TX_TOP_CSR_SWR_CTRL,
++						      CDC_TX_SWR_CTRL_AMIC_EN, 0);
+ 		break;
+ 	case SND_SOC_DAPM_POST_PMD:
+ 		snd_soc_component_write_field(component, tx_vol_ctl_reg,
+-- 
+2.56.0
+

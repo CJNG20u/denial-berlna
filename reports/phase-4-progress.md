@@ -2691,3 +2691,20 @@ Fingerprint: `modem_a` carries both Egis (`egtzappf`) and Goodix
   default 10 ms periods ran the q6asm buffer nearly dry: stutter).
 - Still open: microphones, earpiece and headset jack (WCD9370 over
   SoundWire), fingerprint, camera, modem/SIM.
+
+## 2026-12-19 · Phase 11c: earpiece and main microphone
+
+- Patches 0015-0016: WCD9370 on the LPASS RX/TX macros (clocked through
+  q6afecc, as Elite owns the ADSP), its supplies, reset and both SoundWire
+  slaves, the earpiece and capture DAI links (`boot-5`/`boot-6`).
+- Captures were all-zero with the whole DAPM path, the SoundWire ports and
+  the decimator up. Setting TX macro `SWR_CTRL` bit 0 and the AMIC0/1 clock
+  select (as downstream bolero does on codec 2.0) through `/dev/mem` during
+  a capture brought the signal in; patch 0017 does it in `lpass-tx-macro`.
+  `boot-7.img` (`7.3.7-devices7-berlna`) flashed to `boot_b`.
+- UCM: Speaker, Earpiece (the owner heard a test tone) and Mic (AMIC1, the
+  owner heard their own recording; +12 dB decimator gain). The second
+  microphone (AMIC3: ADC2 on INP3) powers up but delivers no signal yet and
+  is left out of the profile.
+- Still open: second microphone, USB-C headset, fingerprint (Egis), camera,
+  modem/SIM (deferred by the owner).
