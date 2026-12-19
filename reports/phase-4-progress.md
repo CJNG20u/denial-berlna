@@ -2847,3 +2847,12 @@ Fingerprint: `modem_a` carries both Egis (`egtzappf`) and Goodix
   hapticd 1 actuator (aw8695 at 1-005a, three 400 ms pulses played without faults); nfc0
   registered; steinerd lists icm4x6xx accel/gyro, mmc5603x mag, stk3a5x proximity + light,
   icp101xx pressure and fused sensors; accel ~9.1 m/s2 on +y, pressure 1008 hPa, light ~8 lux.
+
+## Production-readiness scan (boot-20, 2026-12-19)
+- Healthy: no failed units, thermals 33-37 C, charging via battmgr, slot-success marks the slot,
+  GPU (adreno) bound, Bluetooth powers on (off by default), Wi-Fi, 7% of rootfs used. Package
+  updates cannot replace the kernel: modules come from the boot image tail, no hook writes boot.
+- Gaps: no backlight device (stock PM7325B WLED at 0xfb00/0xfc00, OVP 23.5 V, 3 strings, 25 mA
+  full scale; brightness fixed); sleep.conf AllowSuspend=no (never suspends; drain unmeasured);
+  no flash LED (stock PM8350C flash at 0xee00); NFC "SE discovery failed" and NCI timeouts at
+  dev up; modem/SIM/GPS pending; call audio untested; camera tuning, ultrawide DW9714, EEPROMs.
