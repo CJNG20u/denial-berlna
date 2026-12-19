@@ -2668,3 +2668,26 @@ a version 3 `android-gki` writer (6f05db892), which remove that reason.
 
 Fingerprint: `modem_a` carries both Egis (`egtzappf`) and Goodix
 (`goodixfp`) trusted apps; which sensor berlna has is still to be read.
+
+## 2026-12-19 · Phase 11b: Denial-standard boot on slot B, loudspeaker
+
+- `boot-1.img` RAM-tested, then `boot-2.img` (touch module autoload, patch
+  0009) flashed to `boot_b` and `set_active b`: the phone boots
+  linux-perpetua `7.3.7-devices2-berlna` on its own, `slot-success` marked
+  slot B successful. Touch, Wi-Fi, Bluetooth (factory address through the
+  FDT handoff; the old derived-address helper was removed from the phone)
+  work. Droidloom set itself up and reports "Android is ready"; Play Store
+  and Chrome were installed and run. Slot A keeps the old U-Boot chain as
+  fallback.
+- Loudspeaker: the stock amplifier at I2C1 0x34 reads product ID 0x1852
+  (not AW88261; `boot-3.img` showed `unsupported device id = 1852`).
+  Patches 0010-0014: q6routing senary MI2S mixer, sm8250 senary MI2S clock
+  and `motorola,berlna-sndcard`, the DT speaker link on the LPASS I2S2 pads,
+  and a small `aw882xx-1852` codec driver following Motorola's stock
+  aw882xx driver (stock register list loaded unchanged; no battery or
+  temperature monitor). `boot-4.img` (`7.3.7-devices4-berlna`) on `boot_b`:
+  card `Motorola-Edge-2021`, PipeWire "Speakers"; the owner heard a clean
+  test tone after a WirePlumber rule raised the speaker headroom (the
+  default 10 ms periods ran the q6asm buffer nearly dry: stutter).
+- Still open: microphones, earpiece and headset jack (WCD9370 over
+  SoundWire), fingerprint, camera, modem/SIM.

@@ -30,9 +30,10 @@ trap 'rm -rf "$work"' EXIT
 device=$work/device
 mkdir "$device"
 cp -a "$here/tail/." "$device/"
-# The touch controller's firmware, which the driver loads into it at every
-# start and no partition of the phone holds. Without it touch does not work:
-# stop.
+# Firmware no partition of the phone holds: the touch controller's, which
+# the driver loads into it at every start (novatek/), and the loudspeaker
+# amplifier's register list (aw882xx_spk_reg.bin, stock vendor/firmware).
+# Without them touch and sound do not work: stop.
 fw=$vault/firmware
 [ -d "$fw/tail" ] || { echo "the device firmware is missing from $fw/tail" >&2; exit 1; }
 (cd "$fw/tail" && sha256sum -c --quiet ../tail.sha256)

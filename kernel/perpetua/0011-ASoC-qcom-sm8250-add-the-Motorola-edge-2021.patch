@@ -1,0 +1,66 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: denial-berlna <noreply@denial-berlna.invalid>
+Date: Sat, 19 Dec 2026 06:42:28 -0500
+Subject: [PATCH 11/14] ASoC: qcom: sm8250: add the Motorola edge 2021
+
+Its loudspeaker amplifier sits on the senary MI2S: set and stop that port's bit clock as for the other MI2S ports.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ .../devicetree/bindings/sound/qcom,sm8250.yaml      |  1 +
+ sound/soc/qcom/sm8250.c                             | 13 +++++++++++++
+ 2 files changed, 14 insertions(+)
+
+diff --git a/Documentation/devicetree/bindings/sound/qcom,sm8250.yaml b/Documentation/devicetree/bindings/sound/qcom,sm8250.yaml
+index 008f544fa..b8fb2c221 100644
+--- a/Documentation/devicetree/bindings/sound/qcom,sm8250.yaml
++++ b/Documentation/devicetree/bindings/sound/qcom,sm8250.yaml
+@@ -40,6 +40,7 @@ properties:
+           - fairphone,fp4-sndcard
+           - fairphone,fp5-sndcard
+           - google,barbet-sndcard
++          - motorola,berlna-sndcard
+           - qcom,apq8096-sndcard
+           - qcom,glymur-sndcard
+           - qcom,qcm6490-idp-sndcard
+diff --git a/sound/soc/qcom/sm8250.c b/sound/soc/qcom/sm8250.c
+index 15965cbec..a8f04aa7a 100644
+--- a/sound/soc/qcom/sm8250.c
++++ b/sound/soc/qcom/sm8250.c
+@@ -270,6 +270,15 @@ static int sm8250_snd_startup(struct snd_pcm_substream *substream)
+ 		snd_soc_dai_set_fmt(cpu_dai, fmt);
+ 		snd_soc_dai_set_fmt(codec_dai, codec_dai_fmt);
+ 		break;
++	case SENARY_MI2S_RX:
++		/* Motorola edge 2021: the AW88261 speaker on the LPASS I2S2 pads */
++		codec_dai_fmt |= SND_SOC_DAIFMT_NB_NF | SND_SOC_DAIFMT_I2S;
++		snd_soc_dai_set_sysclk(cpu_dai,
++			Q6AFE_LPASS_CLK_ID_SEN_MI2S_IBIT,
++			MI2S_BCLK_RATE, SNDRV_PCM_STREAM_PLAYBACK);
++		snd_soc_dai_set_fmt(cpu_dai, fmt);
++		snd_soc_dai_set_fmt(codec_dai, codec_dai_fmt);
++		break;
+ 	case LPI_MI2S_RX_0:
+ 		codec_dai_fmt |= SND_SOC_DAIFMT_NB_NF | SND_SOC_DAIFMT_I2S;
+ 		snd_soc_dai_set_sysclk(cpu_dai,
+@@ -507,6 +516,9 @@ static void sm8250_snd_shutdown(struct snd_pcm_substream *substream)
+ 	case QUINARY_MI2S_RX:
+ 		clk_id = Q6AFE_LPASS_CLK_ID_QUI_MI2S_IBIT;
+ 		break;
++	case SENARY_MI2S_RX:
++		clk_id = Q6AFE_LPASS_CLK_ID_SEN_MI2S_IBIT;
++		break;
+ 	case LPI_MI2S_RX_0:
+ 		clk_id = Q6AFE_LPASS_CLK_ID_INT0_MI2S_IBIT;
+ 		break;
+@@ -705,6 +717,7 @@ static int sm8250_platform_probe(struct platform_device *pdev)
+ 
+ static const struct of_device_id snd_sm8250_dt_match[] = {
+ 	{ .compatible = "google,barbet-sndcard", .data = "sm7250" },
++	{ .compatible = "motorola,berlna-sndcard", .data = "sm7325" },
+ 	{ .compatible = "fairphone,fp4-sndcard", .data = "sm7225" },
+ 	{ .compatible = "fairphone,fp5-sndcard", .data = "qcm6490" },
+ 	{ .compatible = "qcom,qrb2210-sndcard", .data = "qcm2290" },
+-- 
+2.56.0
+
