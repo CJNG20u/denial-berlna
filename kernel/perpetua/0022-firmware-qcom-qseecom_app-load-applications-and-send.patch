@@ -1,0 +1,243 @@
+From f12524ff9d1926cb4b9eb6e071a4953f457117db Mon Sep 17 00:00:00 2001
+From: Ulises Sierra <noreply@denial-berlna.invalid>
+Date: Sat, 19 Dec 2026 11:25:36 -0500
+Subject: [PATCH] firmware: qcom: qseecom_app: load applications and send side
+ buffers
+
+Two additions for trusted applications that the boot chain does not load
+and that take their data the legacy QSEECom way:
+
+- QCOM_QSEECOM_IOC_LOAD starts an application from an image in user
+  memory (an ELF, or an .mdt followed by its segments). It stays loaded
+  until the file that loaded it is closed.
+- QCOM_QSEECOM_IOC_SEND_DATA sends a request with a side buffer: the
+  buffer is copied into TZ memory, its 32-bit physical address written
+  into the request at the given offset (QSEECom_send_modified_cmd), and
+  copied back after the call.
+
+The Egis fingerprint application on the Motorola edge 2021 (egtzappf)
+needs both. Enable the driver for berlna.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ devices/berlna/kernel.config             |   2 +
+ drivers/firmware/qcom/qcom_qseecom_app.c | 112 +++++++++++++++++++++++
+ include/uapi/linux/qcom_qseecom.h        |  41 +++++++++
+ 3 files changed, 155 insertions(+)
+
+diff --git a/devices/berlna/kernel.config b/devices/berlna/kernel.config
+index c232370cc..2f990d5cd 100644
+--- a/devices/berlna/kernel.config
++++ b/devices/berlna/kernel.config
+@@ -45,3 +45,5 @@ CONFIG_ANDROID_BINDERFS=y
+ # Loudspeaker: one AW882xx (product ID 0x1852) on the senary MI2S
+ CONFIG_SND_SOC_AW882XX_1852=m
+ CONFIG_TEE_FP=m
++# Legacy QSEECOM apps from user space (the Egis fingerprint app)
++CONFIG_QCOM_QSEECOM_APP=m
+diff --git a/drivers/firmware/qcom/qcom_qseecom_app.c b/drivers/firmware/qcom/qcom_qseecom_app.c
+index 5b5e2715e..c66c9bb99 100644
+--- a/drivers/firmware/qcom/qcom_qseecom_app.c
++++ b/drivers/firmware/qcom/qcom_qseecom_app.c
+@@ -21,6 +21,7 @@
+ #include <linux/spinlock.h>
+ #include <linux/string.h>
+ #include <linux/uaccess.h>
++#include <linux/unaligned.h>
+ #include <linux/wait.h>
+ #include <uapi/linux/qcom_qseecom.h>
+ 
+@@ -50,8 +51,11 @@ struct qcom_qseecom_file {
+ 	/* Protects listener registration state for this file */
+ 	struct mutex lock;
+ 	struct qcom_qseecom_listener *listener;
++	u32 app_id;	/* application this file loaded, 0 if none */
+ };
+ 
++#define QSEECOM_MAX_IMAGE	SZ_16M
++
+ static struct qcom_tzmem_pool *qseecom_pool;
+ static DEFINE_MUTEX(qseecom_listeners_lock);
+ static LIST_HEAD(qseecom_listeners);
+@@ -162,6 +166,9 @@ static int qseecom_app_release(struct inode *inode, struct file *file)
+ 	if (!priv)
+ 		return 0;
+ 
++	if (priv->app_id)
++		qcom_scm_qseecom_app_shutdown(priv->app_id);
++
+ 	l = priv->listener;
+ 	if (l) {
+ 		mutex_lock(&qseecom_listeners_lock);
+@@ -260,6 +267,107 @@ static long qseecom_ioc_send(void __user *argp)
+ 	return ret;
+ }
+ 
++static long qseecom_ioc_load(struct qcom_qseecom_file *priv,
++			     void __user *argp)
++{
++	struct qcom_qseecom_load load;
++	void *img;
++	int ret;
++
++	if (copy_from_user(&load, argp, sizeof(load)))
++		return -EFAULT;
++	if (load.reserved || !load.img_len || load.img_len > QSEECOM_MAX_IMAGE ||
++	    load.mdt_len > load.img_len)
++		return -EINVAL;
++
++	img = kvmalloc(load.img_len, GFP_KERNEL);
++	if (!img)
++		return -ENOMEM;
++	if (copy_from_user(img, u64_to_user_ptr(load.img_ptr), load.img_len)) {
++		kvfree(img);
++		return -EFAULT;
++	}
++
++	mutex_lock(&priv->lock);
++	if (priv->app_id) {
++		ret = -EBUSY;
++		goto out;
++	}
++	ret = qcom_scm_qseecom_app_start(img, load.mdt_len, load.img_len,
++					 &load.app_id,
++					 qseecom_dispatch_listener, NULL);
++	if (ret)
++		goto out;
++	priv->app_id = load.app_id;
++	if (copy_to_user(argp, &load, sizeof(load)))
++		ret = -EFAULT;
++out:
++	mutex_unlock(&priv->lock);
++	kvfree(img);
++	return ret;
++}
++
++static long qseecom_ioc_send_data(void __user *argp)
++{
++	struct qcom_qseecom_send_data sd;
++	size_t req_aligned, rsp_aligned, total;
++	void *buf, *rsp, *data;
++	phys_addr_t data_phys;
++	int ret;
++
++	if (copy_from_user(&sd, argp, sizeof(sd)))
++		return -EFAULT;
++	if (sd.send.reserved || !sd.send.app_id || !sd.send.req_len ||
++	    !sd.send.rsp_len || !sd.data_len)
++		return -EINVAL;
++	if (sd.send.req_len > QCOM_QSEECOM_MAX_SEND_BUF ||
++	    sd.send.rsp_len > QCOM_QSEECOM_MAX_SEND_BUF ||
++	    sd.data_len > QCOM_QSEECOM_MAX_SEND_BUF ||
++	    sd.data_offset > sd.send.req_len - sizeof(u32))
++		return -EINVAL;
++
++	req_aligned = ALIGN(sd.send.req_len, 64);
++	rsp_aligned = ALIGN(sd.send.rsp_len, 64);
++	total = req_aligned + rsp_aligned;
++	buf = qcom_tzmem_alloc(qseecom_pool, total, GFP_KERNEL);
++	if (!buf)
++		return -ENOMEM;
++	data = qcom_tzmem_alloc(qseecom_pool, sd.data_len, GFP_KERNEL);
++	if (!data) {
++		qcom_tzmem_free(buf);
++		return -ENOMEM;
++	}
++	memset(buf, 0, total);
++	rsp = buf + req_aligned;
++
++	data_phys = qcom_tzmem_to_phys(data);
++	if (data_phys > U32_MAX) {
++		ret = -ENOMEM;
++		goto out;
++	}
++	if (copy_from_user(buf, u64_to_user_ptr(sd.send.req_ptr), sd.send.req_len) ||
++	    copy_from_user(data, u64_to_user_ptr(sd.data_ptr), sd.data_len)) {
++		ret = -EFAULT;
++		goto out;
++	}
++	put_unaligned_le32((u32)data_phys, buf + sd.data_offset);
++
++	ret = qcom_scm_qseecom_app_send_cb(sd.send.app_id, buf, sd.send.req_len,
++					   rsp, sd.send.rsp_len,
++					   qseecom_dispatch_listener, NULL);
++	if (!ret && (copy_to_user(u64_to_user_ptr(sd.send.rsp_ptr), rsp,
++				  sd.send.rsp_len) ||
++		     copy_to_user(u64_to_user_ptr(sd.data_ptr), data, sd.data_len)))
++		ret = -EFAULT;
++
++out:
++	memzero_explicit(data, sd.data_len);
++	qcom_tzmem_free(data);
++	memzero_explicit(buf, total);
++	qcom_tzmem_free(buf);
++	return ret;
++}
++
+ static long qseecom_ioc_register_listener(struct qcom_qseecom_file *priv,
+ 					  void __user *argp)
+ {
+@@ -465,6 +573,10 @@ static long qseecom_app_ioctl(struct file *file, unsigned int cmd,
+ 		return qseecom_ioc_listener_wait(priv, argp);
+ 	case QCOM_QSEECOM_IOC_LISTENER_REPLY:
+ 		return qseecom_ioc_listener_reply(priv, argp);
++	case QCOM_QSEECOM_IOC_LOAD:
++		return qseecom_ioc_load(priv, argp);
++	case QCOM_QSEECOM_IOC_SEND_DATA:
++		return qseecom_ioc_send_data(argp);
+ 	default:
+ 		return -ENOTTY;
+ 	}
+diff --git a/include/uapi/linux/qcom_qseecom.h b/include/uapi/linux/qcom_qseecom.h
+index daed982a2..ee9d0f78c 100644
+--- a/include/uapi/linux/qcom_qseecom.h
++++ b/include/uapi/linux/qcom_qseecom.h
+@@ -51,4 +51,45 @@ struct qcom_qseecom_listener_buf {
+ #define QCOM_QSEECOM_IOC_LISTENER_REPLY \
+ 	_IOW(QCOM_QSEECOM_IOC_MAGIC, 5, struct qcom_qseecom_listener_buf)
+ 
++/**
++ * struct qcom_qseecom_load - load a trusted application image
++ * @img_ptr:	user pointer to the image: an ELF, or an .mdt followed by its
++ *		.bNN segment files
++ * @img_len:	length of the image in bytes
++ * @mdt_len:	length of the .mdt part, or 0 for a plain ELF
++ * @app_id:	out: the application's id
++ * @reserved:	must be 0
++ *
++ * The application stays loaded until the file that loaded it is closed.
++ */
++struct qcom_qseecom_load {
++	__u64 img_ptr;
++	__u32 img_len;
++	__u32 mdt_len;
++	__u32 app_id;
++	__u32 reserved;
++};
++
++/**
++ * struct qcom_qseecom_send_data - send with a side buffer
++ * @send:	as for %QCOM_QSEECOM_IOC_SEND
++ * @data_ptr:	user pointer to the side buffer; it is copied in before the
++ *		call and back out after it
++ * @data_len:	length of the side buffer, at most %QCOM_QSEECOM_MAX_SEND_BUF
++ * @data_offset: offset in the request where the side buffer's 32-bit
++ *		physical address is written (the legacy QSEECom
++ *		"modified command" convention)
++ */
++struct qcom_qseecom_send_data {
++	struct qcom_qseecom_send send;
++	__u64 data_ptr;
++	__u32 data_len;
++	__u32 data_offset;
++};
++
++#define QCOM_QSEECOM_IOC_LOAD \
++	_IOWR(QCOM_QSEECOM_IOC_MAGIC, 6, struct qcom_qseecom_load)
++#define QCOM_QSEECOM_IOC_SEND_DATA \
++	_IOWR(QCOM_QSEECOM_IOC_MAGIC, 7, struct qcom_qseecom_send_data)
++
+ #endif /* _UAPI_LINUX_QCOM_QSEECOM_H */
+-- 
+2.56.0
+

@@ -2741,3 +2741,17 @@ Fingerprint: `modem_a` carries both Egis (`egtzappf`) and Goodix
   `/data/vendor_de/0/fpdata/`; the test answered "not found" and nothing
   was written.
 - Next: an `egis-qsee` driver (after `fpc-qsee`) and a phonewave worker.
+
+## 2026-12-19 · Phase 11f: fingerprint app over /dev/qseecom_app
+
+- Patch 0022 adds `QCOM_QSEECOM_IOC_LOAD` (start an app from a user image;
+  unloaded when the file closes) and `QCOM_QSEECOM_IOC_SEND_DATA` (request
+  plus a side buffer whose 32-bit physical address is written into the
+  request) to `qcom_qseecom_app`, and enables it for berlna.
+  `boot-10.img` (`7.3.7-devices10-berlna`, sha256 `37f6b632…a821`) on `boot_b`.
+- `denial/phonewave/services/fingerprint/egis/`: transport, listeners and a
+  bring-up CLI. Verified on the phone: load, `data_init`, prepare, template
+  list (0), cleanup, unload, in 0.4 s.
+- Enrollment stops at the trusted app's auth-token check (`init_enroll`
+  code -59): it needs a hardware auth token signed by the TEE Gatekeeper.
+  Next: Gatekeeper and secure storage over QSEECOM, as Denial does on vili.
