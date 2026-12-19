@@ -2841,4 +2841,9 @@ Fingerprint: `modem_a` carries both Egis (`egtzappf`) and Goodix
   registers the AW8695 shares (checked against Awinic's aw8695_reg.h); patch 0033 accepts id 0x95
   and reads the LRA tuning from DT (stock: f0 235.0 Hz, drv 0x6e/0x78, TD 0x6c, ZC 0xff1, brk 3).
 - NFC: stock ST21NFC on i2c9 @0x08 (irq GPIO 41, reset GPIO 38): mainline st-nci I2C (patch 0034).
-- devices-18 / boot-19 (sha256 60e9e53d...169f) built, not yet flashed.
+- devices-18 / boot-19 (sha256 60e9e53d...169f) built, superseded before flashing by boot-20.
+- Sensors: tail phone.conf sensors=adsp + hexagonrpcd/socinfo (MTP; stock configs need hw_platform
+  MTP/Surf/RCM/IDP and soc_id 475). boot-20 (devices-18 kernel, sha256 5a51832f...ae17) on boot_b:
+  hapticd 1 actuator (aw8695 at 1-005a, three 400 ms pulses played without faults); nfc0
+  registered; steinerd lists icm4x6xx accel/gyro, mmc5603x mag, stk3a5x proximity + light,
+  icp101xx pressure and fused sensors; accel ~9.1 m/s2 on +y, pressure 1008 hPa, light ~8 lux.
