@@ -2856,3 +2856,6 @@ Fingerprint: `modem_a` carries both Egis (`egtzappf`) and Goodix
   full scale; brightness fixed); sleep.conf AllowSuspend=no (never suspends; drain unmeasured);
   no flash LED (stock PM8350C flash at 0xee00); NFC "SE discovery failed" and NCI timeouts at
   dev up; modem/SIM/GPS pending; call audio untested; camera tuning, ultrawide DW9714, EEPROMs.
+- Backlight + flash (patch 0035): PM7325B WLED5 (qcom-wled built in, stock limits) and PM8350C flash
+  channels 1+2 ganged (1.5 A flash / 500 mA torch total, below stock). Panel not yet linked to the
+  backlight, so a WLED failure cannot blank the display. devices-19 / boot-21 built, not flashed.

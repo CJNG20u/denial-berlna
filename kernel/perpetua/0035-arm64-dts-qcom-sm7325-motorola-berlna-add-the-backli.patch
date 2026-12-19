@@ -1,0 +1,102 @@
+From 990ead83655504ece71ab8025bb0c362604ddbc9 Mon Sep 17 00:00:00 2001
+From: Ulises Sierra <noreply@denial-berlna.invalid>
+Date: Sat, 19 Dec 2026 16:44:52 -0500
+Subject: [PATCH] arm64: dts: qcom: sm7325-motorola-berlna: add the backlight
+ and flash
+
+The LCD backlight is the PM7325B's WLED5 at 0xfb00/0xfc00: three
+strings at 25 mA full scale, 23.5 V OVP and a 1050 mA boost limit, as
+the stock device tree sets them, through qcom-wled (built in, so the
+display never waits for a module). The rear flash is two PM8350C flash
+channels ganged; their limits stay below stock's.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ .../boot/dts/qcom/sm7325-motorola-berlna.dts  | 50 +++++++++++++++++++
+ devices/berlna/kernel.config                  |  1 +
+ 2 files changed, 51 insertions(+)
+
+diff --git a/arch/arm64/boot/dts/qcom/sm7325-motorola-berlna.dts b/arch/arm64/boot/dts/qcom/sm7325-motorola-berlna.dts
+index 979f5c7b7..7545b9b7a 100644
+--- a/arch/arm64/boot/dts/qcom/sm7325-motorola-berlna.dts
++++ b/arch/arm64/boot/dts/qcom/sm7325-motorola-berlna.dts
+@@ -64,6 +64,7 @@
+ 
+ #include <dt-bindings/gpio/gpio.h>
+ #include <dt-bindings/input/linux-event-codes.h>
++#include <dt-bindings/leds/common.h>
+ #include <dt-bindings/pinctrl/qcom,pmic-gpio.h>
+ #include <dt-bindings/regulator/qcom,rpmh-regulator.h>
+ #include <dt-bindings/sound/qcom,q6afe.h>
+@@ -71,6 +72,7 @@
+ #include "sm7325.dtsi"
+ #include "pm7325.dtsi"
+ #include "pmk8350.dtsi" /* PMK7325 */
++#include "pm8350c.dtsi"
+ 
+ / {
+ 	model = "Motorola Edge (2021)";
+@@ -1994,3 +1996,51 @@ cam_wide_ep: endpoint {
+ 		};
+ 	};
+ };
++
++&spmi_bus {
++	/* PM7325B: only its WLED is described here. */
++	pmic@3 {
++		compatible = "qcom,pm7325b", "qcom,spmi-pmic";
++		reg = <0x3 SPMI_USID>;
++		#address-cells = <1>;
++		#size-cells = <0>;
++
++		/*
++		 * The LCD backlight: WLED5 at 0xfb00/0xfc00 (stock
++		 * qcom,pm7325b-spmi-wled), three strings at 25 mA full scale,
++		 * OVP 23.5 V, boost limit 1050 mA, all as stock sets them. Stock
++		 * CABC is left off: the panel driver sends no CABC signal.
++		 */
++		backlight: leds@fb00 {
++			compatible = "qcom,pm7325b-wled", "qcom,pm8150l-wled";
++			reg = <0xfb00>, <0xfc00>;
++			interrupts = <0x3 0xfb 0x1 IRQ_TYPE_EDGE_RISING>;
++			interrupt-names = "ovp";
++			label = "backlight";
++
++			qcom,num-strings = <3>;
++			qcom,current-limit-microamp = <25000>;
++			qcom,ovp-millivolt = <23500>;
++			qcom,current-boost-limit = <1050>;
++			default-brightness = <2047>;
++		};
++	};
++};
++
++/*
++ * The rear flash: two PM8350C flash channels ganged (stock qcom,flash_0/1
++ * of led_flash_rear_main). Stock allows 1.5 A flash and 500 mA torch per
++ * channel; this stays below: 1.5 A flash and 500 mA torch for the pair.
++ */
++&pm8350c_flash {
++	status = "okay";
++
++	led-0 {
++		function = LED_FUNCTION_FLASH;
++		color = <LED_COLOR_ID_WHITE>;
++		led-sources = <1>, <2>;
++		led-max-microamp = <500000>;
++		flash-max-microamp = <1500000>;
++		flash-max-timeout-us = <1280000>;
++	};
++};
+diff --git a/devices/berlna/kernel.config b/devices/berlna/kernel.config
+index ad61636bf..9ae1aafe6 100644
+--- a/devices/berlna/kernel.config
++++ b/devices/berlna/kernel.config
+@@ -57,3 +57,4 @@ CONFIG_VIDEO_OV32B40=m
+ CONFIG_VIDEO_OV02B1B=m
+ CONFIG_INPUT_AW8697=m
+ CONFIG_NFC_ST_NCI_I2C=m
++CONFIG_BACKLIGHT_QCOM_WLED=y
+-- 
+2.56.0
+
