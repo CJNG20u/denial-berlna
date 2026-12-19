@@ -2858,4 +2858,6 @@ Fingerprint: `modem_a` carries both Egis (`egtzappf`) and Goodix
   dev up; modem/SIM/GPS pending; call audio untested; camera tuning, ultrawide DW9714, EEPROMs.
 - Backlight + flash (patch 0035): PM7325B WLED5 (qcom-wled built in, stock limits) and PM8350C flash
   channels 1+2 ganged (1.5 A flash / 500 mA torch total, below stock). Panel not yet linked to the
-  backlight, so a WLED failure cannot blank the display. devices-19 / boot-21 built, not flashed.
+  backlight, so a WLED failure cannot blank the display. devices-19 / boot-21 (sha256 947cf769...a36c)
+  on boot_b: /sys/class/backlight/backlight 0-4095 follows writes (300, 4095), Denial registers it
+  as its brightness provider; white:flash torch pulsed 2 s; no OVP or flash faults.
