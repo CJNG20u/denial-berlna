@@ -2861,3 +2861,7 @@ Fingerprint: `modem_a` carries both Egis (`egtzappf`) and Goodix
   backlight, so a WLED failure cannot blank the display. devices-19 / boot-21 (sha256 947cf769...a36c)
   on boot_b: /sys/class/backlight/backlight 0-4095 follows writes (300, 4095), Denial registers it
   as its brightness provider; white:flash torch pulsed 2 s; no OVP or flash faults.
+- Patch 0036: the panel takes `backlight = <&backlight>`, so the DRM core switches the WLED off with
+  the panel. devices-20 / boot-22 built, not yet flashed.
+- Sleep: phonewave-system ships AllowSuspend=no until the kernel proves resume; the tail's
+  systemd/sleep.conf.d/70-phone-sleep.conf turns it on. Needs a rtcwake suspend/resume test first.

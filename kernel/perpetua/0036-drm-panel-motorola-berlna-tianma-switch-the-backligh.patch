@@ -1,0 +1,50 @@
+From 46b1a760732055bac99080d3616c5227daadda23 Mon Sep 17 00:00:00 2001
+From: Ulises Sierra <noreply@denial-berlna.invalid>
+Date: Sat, 19 Dec 2026 16:48:31 -0500
+Subject: [PATCH] drm/panel: motorola-berlna-tianma: switch the backlight with
+ the panel
+
+Take the backlight from the device tree, so the DRM core turns the WLED
+off whenever the panel is disabled and back on when it is enabled, and
+point berlna's panel at it.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ arch/arm64/boot/dts/qcom/sm7325-motorola-berlna.dts  | 1 +
+ drivers/gpu/drm/panel/panel-motorola-berlna-tianma.c | 8 ++++++++
+ 2 files changed, 9 insertions(+)
+
+diff --git a/arch/arm64/boot/dts/qcom/sm7325-motorola-berlna.dts b/arch/arm64/boot/dts/qcom/sm7325-motorola-berlna.dts
+index 7545b9b7a..5f62ae934 100644
+--- a/arch/arm64/boot/dts/qcom/sm7325-motorola-berlna.dts
++++ b/arch/arm64/boot/dts/qcom/sm7325-motorola-berlna.dts
+@@ -506,6 +506,7 @@ &mdss_dsi {
+ 	panel: panel@0 {
+ 		compatible = "motorola,berlna-tianma-nt36672e";
+ 		reg = <0>;
++		backlight = <&backlight>;
+ 
+ 		/* Stock raw levels high/low/high: low resets the panel. */
+ 		reset-gpios = <&tlmm 44 GPIO_ACTIVE_LOW>;
+diff --git a/drivers/gpu/drm/panel/panel-motorola-berlna-tianma.c b/drivers/gpu/drm/panel/panel-motorola-berlna-tianma.c
+index 709a5a43f..a2490dd2b 100644
+--- a/drivers/gpu/drm/panel/panel-motorola-berlna-tianma.c
++++ b/drivers/gpu/drm/panel/panel-motorola-berlna-tianma.c
+@@ -376,6 +376,14 @@ static int tianma_probe(struct mipi_dsi_device *dsi)
+ 
+ 	/* The host must be in LP-11 before the ON table goes out. */
+ 	t->panel.prepare_prev_first = true;
++
++	/* The WLED backlight goes dark whenever the panel is disabled. */
++	ret = drm_panel_of_backlight(&t->panel);
++	if (ret) {
++		dev_err_probe(dev, ret, "cannot get the backlight\n");
++		goto err_release;
++	}
++
+ 	drm_panel_add(&t->panel);
+ 	ret = mipi_dsi_attach(dsi);
+ 	if (ret) {
+-- 
+2.56.0
+
