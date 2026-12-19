@@ -1,0 +1,112 @@
+From 9dda591d7a694625f41573cc85255f7ddad33ea6 Mon Sep 17 00:00:00 2001
+From: Ulises Sierra <noreply@denial-berlna.invalid>
+Date: Sat, 19 Dec 2026 16:25:39 -0500
+Subject: [PATCH 32/32] arm64: dts: qcom: sm7325-motorola-berlna: add the depth
+ camera
+
+OV02B1B on CCI1's first master at 0x3d, one lane into CSIPHY3, on MCLK0
+at 24 MHz with reset on GPIO 77, powered from the camera PMIC's LDO4
+and LDO7, as in the stock device tree. Enable VIDEO_OV02B1B.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ .../boot/dts/qcom/sm7325-motorola-berlna.dts  | 59 +++++++++++++++++++
+ devices/berlna/kernel.config                  |  1 +
+ 2 files changed, 60 insertions(+)
+
+diff --git a/arch/arm64/boot/dts/qcom/sm7325-motorola-berlna.dts b/arch/arm64/boot/dts/qcom/sm7325-motorola-berlna.dts
+index a0448cad2..271a5c10a 100644
+--- a/arch/arm64/boot/dts/qcom/sm7325-motorola-berlna.dts
++++ b/arch/arm64/boot/dts/qcom/sm7325-motorola-berlna.dts
+@@ -1695,6 +1695,15 @@ csiphy2_ep: endpoint {
+ 				remote-endpoint = <&cam_main_ep>;
+ 			};
+ 		};
++
++		port@3 {
++			csiphy3_ep: endpoint {
++				clock-lanes = <7>;
++				data-lanes = <0>;
++				bus-type = <MEDIA_BUS_TYPE_CSI2_DPHY>;
++				remote-endpoint = <&cam_depth_ep>;
++			};
++		};
+ 	};
+ };
+ 
+@@ -1800,6 +1809,20 @@ cam_avdd_front_en: cam-avdd-front-en-state {
+ 		bias-pull-down;
+ 	};
+ 
++	cam_mclk0_default: cam-mclk0-default-state {
++		pins = "gpio64";
++		function = "cam_mclk";
++		drive-strength = <4>;
++		bias-disable;
++	};
++
++	cam_depth_reset: cam-depth-reset-state {
++		pins = "gpio77";
++		function = "gpio";
++		drive-strength = <2>;
++		bias-disable;
++	};
++
+ 	cam_mclk1_default: cam-mclk1-default-state {
+ 		pins = "gpio65";
+ 		function = "cam_mclk";
+@@ -1847,6 +1870,42 @@ &cci1 {
+ 	status = "okay";
+ };
+ 
++&cci1_i2c0 {
++	/*
++	 * Depth: the 2 MP OmniVision OV02B1B of the stock qcom,cam-sensor@2
++	 * (vendor module mot_berlna_ov02b1b) on CCI1's first master at 0x7a
++	 * (8-bit), one D-PHY lane into CSIPHY3, on MCLK0 (GPIO 64) at 24 MHz,
++	 * reset through GPIO 77; vana LDO4, vio LDO7, no external vdig.
++	 */
++	camera@3d {
++		compatible = "ovti,ov02b1b";
++		reg = <0x3d>;
++
++		clocks = <&camcc CAM_CC_MCLK0_CLK>;
++		clock-names = "eclk";
++		assigned-clocks = <&camcc CAM_CC_MCLK0_CLK>;
++		assigned-clock-rates = <24000000>;
++
++		reset-gpios = <&tlmm 77 GPIO_ACTIVE_LOW>;
++		pinctrl-0 = <&cam_mclk0_default>, <&cam_depth_reset>;
++		pinctrl-names = "default";
++
++		avdd-supply = <&vreg_cam_ldo4>;
++		dovdd-supply = <&vreg_cam_ldo7>;
++
++		orientation = <1>;
++		rotation = <270>;
++
++		port {
++			cam_depth_ep: endpoint {
++				data-lanes = <1>;
++				link-frequencies = /bits/ 64 <336000000>;
++				remote-endpoint = <&csiphy3_ep>;
++			};
++		};
++	};
++};
++
+ &cci1_i2c1 {
+ 	/*
+ 	 * Ultrawide: the 8 MP Samsung S5K4H7 of the stock qcom,cam-sensor@3
+diff --git a/devices/berlna/kernel.config b/devices/berlna/kernel.config
+index 27b57977d..4d610d49c 100644
+--- a/devices/berlna/kernel.config
++++ b/devices/berlna/kernel.config
+@@ -54,3 +54,4 @@ CONFIG_REGULATOR_WL2866D=m
+ CONFIG_VIDEO_DW9719=m
+ CONFIG_VIDEO_S5K4H7=m
+ CONFIG_VIDEO_OV32B40=m
++CONFIG_VIDEO_OV02B1B=m
+-- 
+2.56.0
+
