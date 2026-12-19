@@ -2912,4 +2912,5 @@ Fingerprint: `modem_a` carries both Egis (`egtzappf`) and Goodix
 - GPU: OPPs were 315/450 MHz (lowest stock bin, fuse unread). Stock Android on this phone
   reported 550 MHz max (docs/hardware-audit.md), Qualcomm's SM7325 rating. Patch 0039 adds
   opp-550000000-0 at SVS_L1 (stock level 192); qfprom stays disabled. Built devices-23,
-  boot-25 (sha256 a966c34b...4cf0), not yet flashed.
+  boot-25 (sha256 a966c34b...4cf0) flashed 2026-12-19: devfreq lists 315/450/550, the GPU
+  reached 550 MHz under the desktop at 39 C max, no GPU faults, no failed units.
