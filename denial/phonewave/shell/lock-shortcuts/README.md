@@ -34,6 +34,10 @@ the calls app over the lock screen.
      blocks with `showSystemStatus: false,`. That hides the battery/charging
      line under the clock, while `if (lockSettings.showSystemStatus)` keeps the
      status bar. The `lockScreen.showSystemStatus` setting hides both.
+   - in `lock_screen_pane.dart`'s sibling `lock_pin_stage.dart`, enlarge the
+     mobile PIN keys: in the stage's `keySize`, use `maxWidth * 0.29`,
+     `maxHeight * 0.125` and `.clamp(64.0, 112.0)` (stock 0.25, 0.11 and
+     64-92), and in the pad use `columnGap = keySize * 0.16` (stock 0.3).
 4. Run `denial-plugins add ~/plugins/berlna_desktop`,
    `denial-plugins remove denial_desktop`, then `denial-plugins apply` from
    inside the session. To go back: `denial-plugins undo`.
