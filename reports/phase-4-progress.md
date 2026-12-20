@@ -2921,4 +2921,4 @@ Fingerprint: `modem_a` carries both Egis (`egtzappf`) and Goodix
 - boot-26 (BOB 3.32 V) on the phone: torch still dark, but flash strobes (1 A, 12.5 mA IRES)
   light the LED. Only difference: torch's 5 mA IRES; stock torch uses 12.5 mA. Patch 0041 adds
   qcom,torch-ires-12p5ma to leds-qcom-flash and sets it on berlna. devices-25, boot-27
-  (sha256 ea896c6e...3e45), not yet flashed.
+  (sha256 ea896c6e...3e45) flashed 2026-12-19: owner confirms the flashlight works.
