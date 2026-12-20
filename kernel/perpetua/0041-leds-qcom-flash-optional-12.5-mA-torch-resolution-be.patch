@@ -1,0 +1,68 @@
+From 69978605247c576736d13e81a2416673aad03930 Mon Sep 17 00:00:00 2001
+From: Ulises Sierra <noreply@denial-berlna.invalid>
+Date: Sat, 19 Dec 2026 19:42:44 -0500
+Subject: [PATCH] leds: qcom-flash: optional 12.5 mA torch resolution; berlna
+ uses it
+
+berlna's rear LED lights in flash mode but stays dark in torch mode,
+whose only register difference is the 5 mA current resolution. Stock
+runs the torch at 12.5 mA (qcom,ires-ua = 12500). Add the board property
+qcom,torch-ires-12p5ma to keep the flash resolution in torch mode, and
+set it on berlna.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ arch/arm64/boot/dts/qcom/sm7325-motorola-berlna.dts | 6 ++++++
+ drivers/leds/flash/leds-qcom-flash.c                | 5 +++++
+ 2 files changed, 11 insertions(+)
+
+diff --git a/arch/arm64/boot/dts/qcom/sm7325-motorola-berlna.dts b/arch/arm64/boot/dts/qcom/sm7325-motorola-berlna.dts
+index 8585bffc1..79a152952 100644
+--- a/arch/arm64/boot/dts/qcom/sm7325-motorola-berlna.dts
++++ b/arch/arm64/boot/dts/qcom/sm7325-motorola-berlna.dts
+@@ -2059,6 +2059,12 @@ led-0 {
+ 		color = <LED_COLOR_ID_WHITE>;
+ 		led-sources = <1>, <2>;
+ 		led-max-microamp = <500000>;
++		/*
++		 * Stock runs the torch at the 12.5 mA resolution (qcom,ires-ua);
++		 * at the driver's 5 mA torch resolution the LED stays dark
++		 * while flash strobes light it.
++		 */
++		qcom,torch-ires-12p5ma;
+ 		flash-max-microamp = <1500000>;
+ 		flash-max-timeout-us = <1280000>;
+ 	};
+diff --git a/drivers/leds/flash/leds-qcom-flash.c b/drivers/leds/flash/leds-qcom-flash.c
+index a8c685712..a5f6dd0c0 100644
+--- a/drivers/leds/flash/leds-qcom-flash.c
++++ b/drivers/leds/flash/leds-qcom-flash.c
+@@ -191,6 +191,7 @@ struct qcom_flash_led {
+ 	u8				chan_count;
+ 	bool				enabled;
+ 	bool				torch_enabled;
++	bool				torch_ires_12p5ma;
+ };
+ 
+ static int set_flash_module_en(struct qcom_flash_led *led, bool en)
+@@ -350,6 +351,9 @@ static int set_flash_current(struct qcom_flash_led *led, u32 current_ma, enum le
+ 	 * IRESOLUTION and ITARGET registers accordingly.
+ 	 */
+ 	itarg_ua = (current_ma * UA_PER_MA) / led->chan_count + 1;
++	/* Some boards' LEDs stay dark at the 5 mA torch resolution */
++	if (mode == TORCH_MODE && led->torch_ires_12p5ma)
++		mode = FLASH_MODE;
+ 	ires_ua = (mode == FLASH_MODE) ? FLASH_IRES_UA : TORCH_IRES_UA;
+ 
+ 	for (i = 0; i < led->chan_count; i++) {
+@@ -784,6 +788,7 @@ static int qcom_flash_register_led_device(struct device *dev,
+ 
+ 	current_ua = min_t(u32, current_ua, TORCH_CURRENT_MAX_UA * led->chan_count);
+ 	led->max_torch_current_ma = current_ua / UA_PER_MA;
++	led->torch_ires_12p5ma = fwnode_property_read_bool(node, "qcom,torch-ires-12p5ma");
+ 
+ 	torch_clamp = (current_ua / led->chan_count) / TORCH_IRES_UA;
+ 	if (torch_clamp != 0)
+-- 
+2.56.0
+

@@ -2918,3 +2918,7 @@ Fingerprint: `modem_a` carries both Egis (`egtzappf`) and Goodix
   0x31 x2, no faults) but no light. BOB idled at 3.032 V; stock starts it at 3.296 V and the
   upstream flash driver votes none. Patch 0040 makes 3.296 V BOB's minimum. devices-24,
   boot-26 (sha256 127ef060...452f), not yet flashed.
+- boot-26 (BOB 3.32 V) on the phone: torch still dark, but flash strobes (1 A, 12.5 mA IRES)
+  light the LED. Only difference: torch's 5 mA IRES; stock torch uses 12.5 mA. Patch 0041 adds
+  qcom,torch-ires-12p5ma to leds-qcom-flash and sets it on berlna. devices-25, boot-27
+  (sha256 ea896c6e...3e45), not yet flashed.
