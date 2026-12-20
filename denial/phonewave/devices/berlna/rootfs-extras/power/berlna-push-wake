@@ -1,0 +1,84 @@
+#!/usr/bin/python3 -I
+"""Arm Wi-Fi wake for existing push connections during system sleep."""
+import ipaddress
+import json
+from pathlib import Path
+import subprocess
+import sys
+
+IW = ['/usr/bin/iw', 'phy', 'phy0', 'wowlan']
+STATE = Path('/run/berlna-push-wake.armed')
+BASE = 'WoWLAN is enabled:\n * wake up on disconnect'
+LIMIT = 22
+
+
+def output(*argv):
+    return subprocess.check_output(argv, text=True, timeout=2).strip()
+
+
+def endpoint(value):
+    host, port = value.rsplit(':', 1)
+    ip = ipaddress.ip_address(host.strip('[]').split('%')[0])
+    return getattr(ip, 'ipv4_mapped', None) or ip, int(port)
+
+
+def pattern(local, remote):
+    """Match IP protocol, peer and local addresses and both TCP ports."""
+    dst, dport = local
+    src, sport = remote
+    if src.version != dst.version:
+        raise ValueError('mixed IP families')
+    # Offsets are from the Ethernet header. Only plain IP headers match.
+    if src.version == 4:
+        fields = ['45'] + ['-'] * 8 + ['06', '-', '-']
+        offset = 14
+    else:
+        fields = ['06', '-']
+        offset = 20
+    data = src.packed + dst.packed + sport.to_bytes(2, 'big') + dport.to_bytes(2, 'big')
+    return str(offset) + '+' + ':'.join(fields + data.hex(':').split(':'))
+
+
+def rules(addresses, sockets):
+    push, tls = set(), set()
+    for row in sockets.splitlines():
+        columns = row.split(maxsplit=4)
+        if len(columns) != 5:
+            continue
+        try:
+            local, peer = map(endpoint, columns[2:4])
+            if local[0] not in addresses:
+                continue
+            if '"phonewave-pushd",' in columns[4] or peer[1] in (5228, 5229, 5230):
+                push.add(pattern(local, peer))
+            elif peer[1] == 443:
+                tls.add(pattern(local, peer))
+        except ValueError:
+            continue
+    return (sorted(push) + sorted(tls - push))[:LIMIT]
+
+
+def main(stage):
+    if stage == 'post':
+        if STATE.exists():
+            output(*IW, 'enable', 'disconnect')
+            STATE.unlink()
+        return
+    if stage != 'pre' or output(*IW, 'show') != BASE:
+        return
+    links = json.loads(output('/usr/bin/ip', '-j', 'addr', 'show', 'dev', 'wlan0'))
+    addresses = {ipaddress.ip_address(a['local']) for link in links for a in link['addr_info']}
+    patterns = rules(addresses, output('/usr/bin/ss', '-Hntp', 'state', 'established'))
+    if patterns:
+        STATE.touch(mode=0o600)
+        output(*IW, 'enable', 'disconnect', 'patterns', *patterns)
+    print(f'berlna: armed {len(patterns)} Wi-Fi connection wake patterns')
+
+
+if __name__ == '__main__' and sys.argv[2:3] == ['suspend']:
+    try:
+        main(sys.argv[1])
+    except (OSError, ValueError, subprocess.SubprocessError):
+        # Do not include connection details or command arguments in the journal.
+        print('berlna: Wi-Fi wake update failed', file=sys.stderr)
+        sys.exit(1)

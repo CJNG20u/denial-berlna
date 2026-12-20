@@ -11,12 +11,28 @@ This project isn't affiliated with Motorola, Qualcomm, or the Denial project.
 
 ## Status
 
+**Verified on physical berlna, 2026-12-20** · The owner's phone runs
+Denial Mobile on boot-27 (`7.3.7-devices25-berlna`). The phone completed
+seven deep-sleep cycles with zero recorded failures. The owner saw local
+and Wi-Fi test notifications light the locked display. All three network
+probes arrived after the kernel had resumed. Wake from an incoming
+packet and overnight battery savings remain unverified.
+
+See the [battery and notification results](reports/phase-4-progress.md#2026-12-20--boot-27-overnight-battery-drain)
+and [power settings and rollback](denial/phonewave/devices/berlna/rootfs-extras/power/README.md).
+The [RTC, NFC and camera candidates](kernel/perpetua/standby/README.md)
+and [display format patch](denial/phonewave/shell/scanout/README.md)
+have only been tested on the host. The phone still lacks verified
+scheduled wake alarms.
+
+### Earlier RAM milestone
+
 **Verified on physical berlna** · [Boot #17](reports/phase-8-boot17.md)
 ran Denial Mobile with native display, touch activity and Adreno 642L
 acceleration. The owner reported an extremely responsive desktop. This was
 a temporary RAM session with the root filesystem delivered over USB.
 
-The next priority is [independent boot and persistent storage](reports/phase-9-ufs.md).
+The next phase investigated [independent boot and persistent storage](reports/phase-9-ufs.md).
 Internal storage remained disabled throughout boot #17. Full restoration
 remains unverified. See [recovery readiness](docs/recovery-readiness.md).
 

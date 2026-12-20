@@ -1,0 +1,119 @@
+diff --git a/Documentation/devicetree/bindings/media/i2c/dongwoon,dw9714.yaml b/Documentation/devicetree/bindings/media/i2c/dongwoon,dw9714.yaml
+index 66229a3dc..535e51307 100644
+--- a/Documentation/devicetree/bindings/media/i2c/dongwoon,dw9714.yaml
++++ b/Documentation/devicetree/bindings/media/i2c/dongwoon,dw9714.yaml
+@@ -24,6 +24,9 @@ properties:
+     description:
+       XSD pin for shutdown (active low)
+ 
++  vio-supply:
++    description: Optional supply for the I2C pull-ups
++
+   vcc-supply:
+     description: VDD power supply
+ 
+diff --git a/arch/arm64/boot/dts/qcom/sm7325-motorola-berlna.dts b/arch/arm64/boot/dts/qcom/sm7325-motorola-berlna.dts
+index 1dfb14ab3..b7074e26e 100644
+--- a/arch/arm64/boot/dts/qcom/sm7325-motorola-berlna.dts
++++ b/arch/arm64/boot/dts/qcom/sm7325-motorola-berlna.dts
+@@ -1978,13 +1978,20 @@ cam_depth_ep: endpoint {
+ };
+ 
+ &cci1_i2c1 {
++	vcm_wide: camera-lens@c {
++		compatible = "dongwoon,dw9714";
++		reg = <0x0c>;
++		vcc-supply = <&vreg_cam_ldo5>;
++		vio-supply = <&vreg_cam_ldo7>;
++	};
++
+ 	/*
+ 	 * Ultrawide: the 8 MP Samsung S5K4H7 of the stock qcom,cam-sensor@3
+ 	 * (vendor module mot_berlna_s5k4h7_qtech) on CCI1's second master at
+ 	 * 0x5a (8-bit; stock fragment@86 targets cam_cci1), over four D-PHY
+ 	 * lanes into CSIPHY1, on MCLK1 (GPIO 65) at the 24 MHz its stock
+ 	 * settings need, reset through GPIO 78; vana LDO4, vdig LDO2 (1.2 V),
+-	 * vio LDO7. Its DW9714 focus motor (stock actuator@1) comes later.
++	 * vio LDO7. The DW9714 shares the main actuator supply.
+ 	 */
+ 	camera@2d {
+ 		compatible = "samsung,s5k4h7";
+@@ -1994,6 +2001,7 @@ camera@2d {
+ 		assigned-clocks = <&camcc CAM_CC_MCLK1_CLK>;
+ 		assigned-clock-rates = <24000000>;
+ 
++		lens-focus = <&vcm_wide>;
+ 		reset-gpios = <&tlmm 78 GPIO_ACTIVE_LOW>;
+ 		pinctrl-0 = <&cam_mclk1_default>, <&cam_wide_reset>;
+ 		pinctrl-names = "default";
+diff --git a/devices/berlna/kernel.config b/devices/berlna/kernel.config
+index a251a286d..2a446cd73 100644
+--- a/devices/berlna/kernel.config
++++ b/devices/berlna/kernel.config
+@@ -62,3 +62,4 @@ CONFIG_BACKLIGHT_QCOM_WLED=y
+ # The raw PMIC counter has no verified wall-clock offset.
+ # CONFIG_RTC_HCTOSYS is not set
+ # CONFIG_RTC_SYSTOHC is not set
++CONFIG_VIDEO_DW9714=m
+diff --git a/drivers/media/i2c/dw9714.c b/drivers/media/i2c/dw9714.c
+index 1d686b1d2..03475f502 100644
+--- a/drivers/media/i2c/dw9714.c
++++ b/drivers/media/i2c/dw9714.c
+@@ -6,6 +6,7 @@
+ #include <linux/i2c.h>
+ #include <linux/module.h>
+ #include <linux/pm_runtime.h>
++#include <linux/property.h>
+ #include <linux/regulator/consumer.h>
+ #include <media/v4l2-ctrls.h>
+ #include <media/v4l2-device.h>
+@@ -38,7 +39,8 @@ struct dw9714_device {
+ 	struct v4l2_ctrl_handler ctrls_vcm;
+ 	struct v4l2_subdev sd;
+ 	u16 current_val;
+-	struct regulator *vcc;
++	struct regulator_bulk_data supplies[2];
++	unsigned int num_supplies;
+ 	struct gpio_desc *powerdown_gpio;
+ };
+ 
+@@ -143,7 +145,8 @@ static int dw9714_power_up(struct dw9714_device *dw9714_dev)
+ {
+ 	int ret;
+ 
+-	ret = regulator_enable(dw9714_dev->vcc);
++	ret = regulator_bulk_enable(dw9714_dev->num_supplies,
++				    dw9714_dev->supplies);
+ 	if (ret)
+ 		return ret;
+ 
+@@ -158,7 +161,8 @@ static int dw9714_power_down(struct dw9714_device *dw9714_dev)
+ {
+ 	gpiod_set_value_cansleep(dw9714_dev->powerdown_gpio, 1);
+ 
+-	return regulator_disable(dw9714_dev->vcc);
++	return regulator_bulk_disable(dw9714_dev->num_supplies,
++				      dw9714_dev->supplies);
+ }
+ 
+ static int dw9714_probe(struct i2c_client *client)
+@@ -171,9 +175,16 @@ static int dw9714_probe(struct i2c_client *client)
+ 	if (!dw9714_dev)
+ 		return -ENOMEM;
+ 
+-	dw9714_dev->vcc = devm_regulator_get(&client->dev, "vcc");
+-	if (IS_ERR(dw9714_dev->vcc))
+-		return PTR_ERR(dw9714_dev->vcc);
++	dw9714_dev->supplies[0].supply = "vcc";
++	dw9714_dev->num_supplies = 1;
++	if (device_property_present(&client->dev, "vio-supply")) {
++		dw9714_dev->supplies[1].supply = "vio";
++		dw9714_dev->num_supplies++;
++	}
++	rval = devm_regulator_bulk_get(&client->dev, dw9714_dev->num_supplies,
++				       dw9714_dev->supplies);
++	if (rval)
++		return rval;
+ 
+ 	dw9714_dev->powerdown_gpio = devm_gpiod_get_optional(&client->dev,
+ 							     "powerdown",

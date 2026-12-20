@@ -1,0 +1,82 @@
+diff --git a/compositor/src/bin/deniald/output_scheduler/plane_probe.rs b/compositor/src/bin/deniald/output_scheduler/plane_probe.rs
+index a04a40e..55fbacc 100644
+--- a/compositor/src/bin/deniald/output_scheduler/plane_probe.rs
++++ b/compositor/src/bin/deniald/output_scheduler/plane_probe.rs
+@@ -18,6 +18,7 @@ use crate::{AtomicCommitFlags, ControlDevice, DrmDeviceFd, RawResourceHandle};
+ use denial_core::environment::{Planes, planes};
+ use denial_stagecraft::plane_candidates::{self, Cover, Direct, Encoding, PlaneBuffer, Ycbcr};
+ use smithay::backend::allocator::dmabuf::{Dmabuf, WeakDmabuf};
++use smithay::backend::allocator::format::FormatSet;
+ use smithay::backend::allocator::gbm::GbmDevice;
+ use smithay::backend::allocator::{Buffer as _, Format};
+ use smithay::backend::drm::PlaneInfo;
+@@ -294,6 +295,15 @@ impl PlaneProbe {
+         // planes do not scan out) says nothing about other arrangements:
+         // that shape composes, and it does not count toward turning direct
+         // frames off for the session.
++        // Check the actual opaque scanout format before DRM framebuffer import.
++        let planes = scanout.surface.planes();
++        let format = direct.buffer.dmabuf.format();
++        if !planes.primary.iter().any(|info| {
++            info.handle == scanout.surface.plane() && supports_opaque(&info.formats, format)
++        }) {
++            plane_candidates::refuse(&direct.buffer, "unsupported primary format or modifier");
++            return;
++        }
+         let framebuffer = match self.framebuffer(scanout, &direct.buffer.dmabuf) {
+             Ok(framebuffer) => framebuffer,
+             Err(error) => {
+@@ -478,6 +488,14 @@ fn report(
+     }
+ }
+ 
++fn supports_opaque(formats: &FormatSet, format: Format) -> bool {
++    let opaque = Format {
++        code: opaque_fourcc(format.code),
++        ..format
++    };
++    formats.contains(&opaque)
++}
++
+ /// Tries `buffer` alone on `info`'s plane with `TEST_ONLY`: the plane's
+ /// handle when the display accepts it.
+ fn try_on(
+@@ -486,12 +504,7 @@ fn try_on(
+     info: &PlaneInfo,
+     buffer: &PlaneBuffer,
+ ) -> Result<u32, String> {
+-    let format = buffer.dmabuf.format();
+-    let opaque = Format {
+-        code: opaque_fourcc(format.code),
+-        ..format
+-    };
+-    if !info.formats.contains(&opaque) {
++    if !supports_opaque(&info.formats, buffer.dmabuf.format()) {
+         return Err("the plane does not list the format and modifier".into());
+     }
+     let framebuffer = probe.framebuffer(scanout, &buffer.dmabuf)?;
+@@ -694,3 +707,24 @@ fn properties(fd: &DrmDeviceFd, plane: plane::Handle) -> String {
+     }
+     names.join(" ")
+ }
++
++#[test]
++fn primary_requires_the_opaque_format_with_the_same_modifier() {
++    use smithay::backend::allocator::{Fourcc, Modifier};
++
++    let client = Format {
++        code: Fourcc::Abgr16161616f,
++        modifier: Modifier::Linear,
++    };
++    let opaque = Format {
++        code: Fourcc::Xbgr16161616f,
++        ..client
++    };
++    let implicit = Format {
++        modifier: Modifier::Invalid,
++        ..opaque
++    };
++    let unsupported = [client, implicit].into_iter().collect();
++    assert!(!supports_opaque(&unsupported, client));
++    assert!(supports_opaque(&[opaque].into_iter().collect(), client));
++}

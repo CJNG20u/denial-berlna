@@ -2980,3 +2980,162 @@ Kernel on the phone: boot-27 (devices-25). Its patches:
 - 0041: torch 12.5 mA resolution
 
 Boot-26 is the rollback.
+
+## 2026-12-20 · Boot-27 overnight battery drain
+
+- **Verified** on `7.3.7-devices25-berlna` with repository HEAD
+  `2ee26cf7d2769bcc697b94953d383a9d96e423d3`. UPower and the compositor
+  journal show battery operation from 21:57 to 15:23 and the display off
+  from 22:24 to 15:21. The 15 complete screen-off hours from midnight
+  to 15:00 used 10.46 Wh (697 mW average) and dropped from 89% to 38%
+  according to battery-statsd.
+- **Verified** with `journalctl -b _COMM=deniald`, `/sys/power/suspend_stats`
+  and `/sys/power/mem_sleep`. The battery policy logged a 30-second display
+  timeout and no suspend timeout. Deep sleep was selected, with zero
+  successes and zero failures. The earlier boot-24 note conflated the
+  selected sleep action with an enabled timer. The Denial SDK defaults
+  idleSuspendEnabled to false. See [Denial main at bff99b7](https://github.com/denialwm/denial/blob/bff99b71668d78f6d4c0665a8b4d825640a3cf39/packages/denial_flutter_sdk/lib/src/settings/shell_settings.dart).
+- **Verified** live settings change after a private backup. Set only
+  `power.onBattery.idleSuspendEnabled=true` and
+  `power.onBattery.idleSuspendTimeoutSeconds=120` in the desktop settings.
+  Readback preserved other preferences. The compositor accepted the new
+  revision and retained the 30-second display timer and disabled suspend
+  timer on USB. To revert, remove those two overrides. No kernel or image
+  change. No CI run.
+- **Verified** unplugged test on the same boot via the compositor and
+  kernel journals. Battery policy activated at 15:27:29, deep suspend
+  began at 15:29:29 and resume completed at 15:33:05. Suspend stats
+  showed one success and zero failures. BOOTTIME minus MONOTONIC was
+  214.34 seconds. USB restored the plugged-in policy at 15:33:13 and SSH
+  worked. The kernel logged USB and Wi-Fi warnings during the cycle.
+- **Inaccessible** exact wake IRQ. A power button event coincided with
+  resume. No RTC was present under `/sys/class/rtc`. Longer-term drain,
+  scheduled wake and notification delivery during sleep remain unverified.
+
+## 2026-12-20 · Boot-27 networking and host follow-up
+
+- **Verified** on the same kernel and repository HEAD as above. The
+  networkd wait unit timed out at 15:35:05, two minutes after the first
+  wake. The earlier immediate check missed this. `networkctl` showed
+  networkd manages only the optional USB gadget. NetworkManager manages
+  WLAN. Disabled only systemd-networkd-wait-online and cleared that
+  failure. `nm-online -s -q -t 5` passed. `systemctl show network-online.target
+  -p Wants` now lists only NetworkManager-wait-online. Both network
+  daemons stayed active. See the [image notes](../denial/phonewave/devices/berlna/rootfs-extras/power/README.md).
+- **Verified** second battery timer at 15:43:21, deep suspend at 15:45:21
+  and exit at 15:46:59 via the compositor and kernel journals. Two
+  successes, zero failures. USB warnings recurred. SSH recovered and
+  there were no failed units beyond the two-minute mark. The online
+  target was already active, so a fresh activation still needs testing.
+- **Verified** local gateway pings via wlan0. Eight samples per mode
+  averaged 2.41/17.62/3.23 ms with power saving off/on/off. Tried a
+  locked-on-battery service. Post-wake average latency exceeded 97 ms
+  even with the flag off. Re-enabling it lost 2/7 packets. Disabled and
+  removed the trial, restored off and reconnected the existing profile.
+  Initial spikes subsided. Final 25 and 12 packets averaged 4.53 and
+  2.93 ms with zero loss. **Inaccessible** definitive cause of the spikes,
+  exact flag state during disconnection and overnight savings.
+- **Verified on host** [kernel candidates](../kernel/perpetua/standby/README.md)
+  against the boot-27 source. Built both ARM64 device trees, PM8xxx RTC,
+  alarmtimer, ST NCI I2C and DW9714 objects with LLVM 23.1.3 after
+  supplying the missing LLD from the local toolchain. Checked the
+  compiled RTC IRQ against the private stock reference. The base
+  candidate leaves NFC disabled and the lens absent. Only the RTC
+  change was subsequently packaged, as recorded below.
+- **Verified on host** [Denial 0.7.5 primary plane fix](../denial/phonewave/shell/scanout/README.md).
+  Stock logs paired AB4H covers with unsupported XB4H framebuffer
+  attempts. The new format/modifier test passed. The first full suite
+  had 26 failures under socket restrictions. The same executable outside
+  the sandbox passed 698 tests with one ignored. No hosted CI run.
+- **Inaccessible** physical RTC wake, NFC transactions, lens control,
+  image quality and patched ARM64 compositor behavior. No boot or flash.
+  SIM, modem, modem-dependent GPS and call audio deferred per owner.
+
+## 2026-12-20 · Boot-27 background notifications
+
+- **Verified** against repository HEAD `2ee26cf7d2769bcc697b94953d383a9d96e423d3`
+  with local changes. The user bus reported phonewave-pushd enabled and
+  idle with zero registrations. The notification service accepted a
+  local D-Bus Notify request. No external registration was created.
+- **Verified** installed the [Wi-Fi wake hook](../denial/phonewave/devices/berlna/rootfs-extras/power/README.md).
+  The driver accepted an exact connection pattern. Five host tests
+  passed after fixing a tuple/list mismatch in a mock assertion.
+  The first temporary SSH rule armed one pattern, but suspend lasted
+  only from 15:57:04 to 15:57:05. The 15:57:35 notification therefore
+  did not demonstrate wake. A second suspend without patterns lasted
+  from 15:59:05 to 16:00:36. Removed the temporary SSH rule. A separate
+  phone-initiated local test connection timed out before message delivery.
+- **Verified** the RTC-only DTB differs from the DTB inside boot-27 only
+  in the RTC status. The full schema check failed with the same 38
+  findings on both DTBs, none specific to the RTC. The schema generator
+  also reported a vendor-prefix parsing warning and duplicate panel ID.
+  No hosted CI run.
+- **Verified on host** built `7.3.7-berlna-rtc-test` (Perpetua
+  `69978605247c576736d13e81a2416673aad03930` plus 0042 only, LLVM
+  23.1.3, `devices/config berlna`, Image, modules and berlna DTB).
+  No compiler warnings. `devices/check` confirmed the embedded DTB.
+  Cross-device checks skipped absent DTBs and the separate schema
+  comparison above remains a failure. All 958 module paths match
+  boot-27. Retained its ramdisk, firmware, helper and userspace tail.
+  The EROFS round trip, android-gki payload comparisons, unsigned AVB
+  hash verification and six-entry SHA256SUMS check passed.
+- **Host only, NO-GO for installation.** Private output under
+  `p11-perpetua/rtc-only.nwteI04T/rtc-only-host.img`, 100663296 bytes,
+  SHA-256 `29653c4156bb42f54349a247389a9626443e79cd0cc70d20590ccb2c92ad3579`.
+  Known boot-27 template and fallback SHA-256
+  `ea896c6e69da41ca331893cd5148a63a36bb9b9b31ab89c04a21db00ce5a3e45`.
+  **Inaccessible** RTC probe, timed wake and app alarm delivery on
+  hardware. No independent review, operation-specific readiness or
+  owner authorization for a physical boot or write. No boot or flash.
+- **Verified** for the installed rule, the laptop opened a pinned Wi-Fi
+  SSH connection using source port 5228 to simulate an eligible flow.
+  The laptop sent the test at 16:05:17. At 16:05:18 the phone reported
+  five successful suspends, zero failures and a D-Bus notification ID.
+  **Inaccessible** wake attribution and presentation pending USB return.
+  This synthetic test did not exercise an actual external push provider.
+- **Verified after USB return** the owner observed no visible wake.
+  The kernel exited deep sleep at 16:05:03, 14 seconds before the
+  16:05:17 probe. Both packet wake trials are inconclusive. The later
+  16:07:03–16:11:14 sleep cycle brought totals to six successes and
+  zero failures.
+- **Verified screen wake fix** Denial used the default false value of
+  `notifications.wakeScreen`. After a private backup set it true,
+  preserving all other preferences. With USB attached and the session
+  locked, a local D-Bus Notify request changed backlight bl_power from
+  4 to 0 within 0.4 s. The compositor journal recorded display on at
+  16:12:02 and logind still reported LockedHint=yes. This establishes
+  display wake while running. Wake from deep suspend by an incoming
+  notification remains unverified.
+- **Verified** owner saw the local "Hello from Codex!" notification after
+  the screen wake change. A later synthetic Wi-Fi test armed one pattern.
+  Kernel timestamps show deep sleep from 16:15:37.569 to 16:15:42.222,
+  followed by the laptop probe at 16:15:43.375 and phone response at
+  16:15:43.414. Notify returned ID 16 and bl_power was 0 one second
+  later. The owner confirmed the Wi-Fi test notification appeared.
+  Seven successful suspends and zero failures. All three tests
+  with a pattern resumed before the test packet. **Inaccessible** the
+  early wake source and actual deep-sleep push delivery.
+
+### Remaining checks
+
+- **Inaccessible** unattended battery savings. Compare the next
+  unplugged screen-off interval with the 697 mW baseline and check
+  suspend duration alongside battery level.
+- **Inaccessible** whether push traffic itself triggers resume.
+  Compare idle connections with and without a wake pattern, record
+  the actual wake source, then verify delivery with a registered app.
+  Check for excessive wakes from HTTPS keepalives.
+- **Inaccessible** scheduled alarms. Keep the RTC-only image offline
+  pending the [recovery checklist](../docs/recovery-plan.md#7-recovery-readiness-checklist-for-full-recovery-and-modifying-operations)
+  and independent review. The installed boot-27 image is unchanged.
+
+### Pre-push verification
+
+- **Verified** five tests passed with `python3 -I -B tests/test-berlna-push-wake.py`.
+  A single combined patch check failed on the ultrawide config hunk,
+  which needs 0042 applied first. Applying each diff separately in
+  order with `git apply --whitespace=error` passed on clean copies of
+  the affected files at Perpetua `69978605247c576736d13e81a2416673aad03930`.
+  Git's outer whitespace check flags unified-diff context prefixes.
+  The staged privacy scan and private device identifier check passed.
+  Hosted CI status is reported separately for the pushed commit.

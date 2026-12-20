@@ -1,0 +1,28 @@
+diff --git a/arch/arm64/boot/dts/qcom/sm7325-motorola-berlna.dts b/arch/arm64/boot/dts/qcom/sm7325-motorola-berlna.dts
+index 79a152952..0022f1fa0 100644
+--- a/arch/arm64/boot/dts/qcom/sm7325-motorola-berlna.dts
++++ b/arch/arm64/boot/dts/qcom/sm7325-motorola-berlna.dts
+@@ -672,6 +672,11 @@ touchscreen@0 {
+ #include <dt-bindings/iio/qcom,spmi-adc7-pmk8350.h>
+ #include <dt-bindings/thermal/thermal.h>
+ 
++/* Use relative wake alarms without changing the firmware clock. */
++&pmk8350_rtc {
++	status = "okay";
++};
++
+ &pmk8350_vadc {
+ 	status = "okay";
+ 
+diff --git a/devices/berlna/kernel.config b/devices/berlna/kernel.config
+index 9ae1aafe6..a251a286d 100644
+--- a/devices/berlna/kernel.config
++++ b/devices/berlna/kernel.config
+@@ -58,3 +58,7 @@ CONFIG_VIDEO_OV02B1B=m
+ CONFIG_INPUT_AW8697=m
+ CONFIG_NFC_ST_NCI_I2C=m
+ CONFIG_BACKLIGHT_QCOM_WLED=y
++
++# The raw PMIC counter has no verified wall-clock offset.
++# CONFIG_RTC_HCTOSYS is not set
++# CONFIG_RTC_SYSTOHC is not set
