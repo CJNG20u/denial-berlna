@@ -5,7 +5,11 @@ Denial's lock-screen plugin widgets are drawn under `IgnorePointer`, so the
 buttons live in a renamed copy of the built-in `denial_desktop` plugin,
 `berlna_desktop`, built with Denial's own plugin manager (denial 0.7.5).
 
-The flashlight toggles while locked. The camera opens the unlock prompt and
+The flashlight toggles while locked. deniald drops the shell's flashlight
+writes (and app launches) while the session is locked, so the button writes
+`/sys/class/leds/white:flash/brightness` itself (the desktop user is in the
+`video` group), then invalidates `flashlightProvider` so the quick-settings tile
+reads the LED back. The camera opens the unlock prompt and
 starts the Camera app once the session unlocks (up to 60 s); Denial shows only
 the calls app over the lock screen.
 
@@ -20,7 +24,8 @@ the calls app over the lock screen.
      runtime.
 3. Copy `lock_shortcuts.dart` into `lib/src/widgets/lock/`:
    - in `lock_screen_layer.dart`, add `part 'lock_shortcuts.dart';` and
-     `import '../../state/reference_shell_controller.dart';`;
+     `import '../../state/reference_shell_controller.dart';`, and add
+     `FileSystemException` to the `dart:io` show list;
    - in `lock_screen_pane.dart`, right after the `_LockPluginWidgets` block,
      add:
      `if (!widget.desktop && !_authenticationVisible) _AmbientHidden(opacity: _ambientHidden, child: _LockShortcuts(onUnlockRequested: _showAuthentication)),`

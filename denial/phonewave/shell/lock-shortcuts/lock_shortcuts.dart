@@ -30,6 +30,26 @@ class _LockShortcuts extends ConsumerWidget {
     onUnlockRequested();
   }
 
+  static const _torchPath = '/sys/class/leds/white:flash';
+
+  /// deniald drops flashlight writes while the session is locked, so the
+  /// shell writes the LED itself (its user may: the video group) and asks
+  /// the service to read the LED back, which it answers while locked.
+  void _toggleTorch(WidgetRef ref, FlashlightState flashlight) {
+    try {
+      final brightness = File('$_torchPath/brightness');
+      final max =
+          int.tryParse(File('$_torchPath/max_brightness').readAsStringSync().trim()) ??
+          255;
+      final on = (int.tryParse(brightness.readAsStringSync().trim()) ?? 0) > 0;
+      final level = flashlight.level.clamp(0.05, 1.0);
+      brightness.writeAsStringSync(on ? '0' : '${(level * max).round().clamp(1, max)}');
+    } on FileSystemException {
+      ref.read(flashlightProvider.notifier).toggle();
+    }
+    ref.invalidate(flashlightProvider);
+  }
+
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final flashlight = ref.watch(flashlightProvider);
@@ -46,7 +66,7 @@ class _LockShortcuts extends ConsumerWidget {
                   : Icons.flashlight_off_rounded,
               active: flashlight.on,
               enabled: flashlight.available,
-              onTap: () => ref.read(flashlightProvider.notifier).toggle(),
+              onTap: () => _toggleTorch(ref, flashlight),
             ),
             _LockShortcutButton(
               icon: Icons.photo_camera_rounded,
