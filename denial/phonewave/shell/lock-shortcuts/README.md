@@ -1,0 +1,31 @@
+# berlna lock-screen shortcuts
+
+Flashlight (bottom left) and camera (bottom right) on the phone lock screen.
+Denial's lock-screen plugin widgets are drawn under `IgnorePointer`, so the
+buttons live in a renamed copy of the built-in `denial_desktop` plugin,
+`berlna_desktop`, built with Denial's own plugin manager (denial 0.7.5).
+
+The flashlight toggles while locked. The camera opens the unlock prompt and
+starts the Camera app once the session unlocks (up to 60 s); Denial shows only
+the calls app over the lock screen.
+
+## Build on the phone (as the desktop user)
+
+1. `sudo pacman -S denial-plugin-manager` (must match the `denial` version), then
+   `denial-plugins prepare`.
+2. Copy `<kit>/runtime/plugins/denial_desktop` to `~/plugins/berlna_desktop`:
+   - rename the package to `berlna_desktop`, and every `package:denial_desktop/`
+     import to `package:berlna_desktop/`;
+   - make the relative `path:` dependencies absolute, pointing into the kit's
+     runtime.
+3. Copy `lock_shortcuts.dart` into `lib/src/widgets/lock/`:
+   - in `lock_screen_layer.dart`, add `part 'lock_shortcuts.dart';` and
+     `import '../../state/reference_shell_controller.dart';`;
+   - in `lock_screen_pane.dart`, right after the `_LockPluginWidgets` block,
+     add:
+     `if (!widget.desktop && !_authenticationVisible) _AmbientHidden(opacity: _ambientHidden, child: _LockShortcuts(onUnlockRequested: _showAuthentication)),`
+4. Run `denial-plugins add ~/plugins/berlna_desktop`,
+   `denial-plugins remove denial_desktop`, then `denial-plugins apply` from
+   inside the session. To go back: `denial-plugins undo`.
+
+Redo after a `denial` update: the copy is pinned to the kit it came from.
