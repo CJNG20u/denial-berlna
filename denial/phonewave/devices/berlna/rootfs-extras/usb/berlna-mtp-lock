@@ -1,0 +1,12 @@
+#!/bin/bash
+# berlna: MTP storage visible only while the phone is unlocked.
+prev=""
+while true; do
+  s=$(loginctl list-sessions --no-legend | awk "\$3==\"xphone\"{print \$1}" | head -1)
+  h=$( [ -n "$s" ] && loginctl show-session "$s" -p LockedHint --value || echo yes)
+  if [ "$h" != "$prev" ]; then
+    if [ "$h" = no ]; then /usr/local/bin/umtprd -cmd:unlock; else /usr/local/bin/umtprd -cmd:lock; fi
+    prev=$h
+  fi
+  sleep 1
+done

@@ -1,0 +1,11 @@
+[Unit]
+Description=Show MTP storage only while the phone is unlocked
+After=berlna-mtp.service
+BindsTo=berlna-mtp.service
+
+[Service]
+ExecStart=/usr/local/bin/berlna-mtp-lock
+Restart=on-failure
+
+[Install]
+WantedBy=berlna-mtp.service

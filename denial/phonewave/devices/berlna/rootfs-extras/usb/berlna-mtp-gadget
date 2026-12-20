@@ -1,0 +1,16 @@
+#!/bin/bash
+# berlna: add or remove the MTP function in the USB gadget Denial built at
+# boot, then reconnect USB once. The ECM network link stays in place.
+g=/sys/kernel/config/usb_gadget/phone
+udc=$(ls /sys/class/udc | head -1)
+case "$1" in
+  add)
+    for i in $(seq 1 50); do [ -e /dev/ffs-mtp/ep1 ] && break; sleep 0.1; done
+    [ -e /dev/ffs-mtp/ep1 ] || { echo "umtprd did not open its endpoints"; exit 1; }
+    [ -L $g/configs/c.1/ffs.mtp ] && exit 0
+    echo "" > $g/UDC; ln -s $g/functions/ffs.mtp $g/configs/c.1/ffs.mtp
+    echo "$udc" > $g/UDC ;;
+  remove)
+    [ -L $g/configs/c.1/ffs.mtp ] || exit 0
+    echo "" > $g/UDC; rm $g/configs/c.1/ffs.mtp; echo "$udc" > $g/UDC ;;
+esac

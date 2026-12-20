@@ -1,0 +1,12 @@
+[Unit]
+Description=Notify when the phone is connected to a computer over USB
+After=graphical-session.target
+PartOf=graphical-session.target
+
+[Service]
+ExecStart=/usr/local/bin/berlna-usb-notify
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=graphical-session.target

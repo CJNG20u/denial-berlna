@@ -1,0 +1,28 @@
+#!/bin/bash
+# berlna: notify when a computer (not just a charger) sets up the USB link.
+STATE=/sys/class/udc/a600000.usb/state
+notify() {
+  gdbus call --session --dest org.freedesktop.Notifications \
+    --object-path /org/freedesktop/Notifications \
+    --method org.freedesktop.Notifications.Notify \
+    "USB" "$1" "drive-removable-media-usb" "$2" "$3" "[]" "{\"urgency\": <byte 1>}" 0 |
+    grep -oE "[0-9]+" | head -1
+}
+close() {
+  [ -n "$1" ] && gdbus call --session --dest org.freedesktop.Notifications \
+    --object-path /org/freedesktop/Notifications \
+    --method org.freedesktop.Notifications.CloseNotification "$1" >/dev/null 2>&1
+}
+prev=""; id=0
+while true; do
+  s=$(cat "$STATE" 2>/dev/null)
+  if [ "$s" != "$prev" ]; then
+    if [ "$s" = configured ]; then
+      id=$(notify "$id" "Connected to a computer" "USB link active. Only your paired laptop key can log in.")
+    elif [ "$prev" = configured ]; then
+      close "$id"; id=0
+    fi
+    prev=$s
+  fi
+  sleep 2
+done

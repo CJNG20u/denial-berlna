@@ -1,0 +1,19 @@
+#!/bin/bash
+# berlna: better quality for Denial screen recordings only. screen-record
+# runs "ffmpeg -f rawvideo -pixel_format rgb0 ... -c:v libx264 -preset
+# ultrafast -crf 20 -threads 1"; one thread cannot keep up with 60 fps at
+# 1080x2460, so frames repeat. Other ffmpeg uses pass straight through.
+case " $* " in
+  *" -f rawvideo -pixel_format rgb0 "*" -c:v libx264 "*) ;;
+  *) exec /usr/bin/ffmpeg "$@" ;;
+esac
+args=()
+while [ $# -gt 0 ]; do
+  case "$1" in
+    -threads) args+=(-threads 4); shift 2 ;;
+    -crf) args+=(-crf 16); shift 2 ;;
+    -preset) args+=(-preset ultrafast); shift 2 ;;
+    *) args+=("$1"); shift ;;
+  esac
+done
+exec /usr/bin/ffmpeg "${args[@]}"
