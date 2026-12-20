@@ -91,6 +91,9 @@ Don't add proprietary firmware or vendor binaries to this repo. Reference them b
 | ChatGPT | Architecture, feasibility, and repository audit |
 | Others | Optional independent review |
 
+To reach the phone (USB SSH at 10.77.71.2, Wi-Fi fallback, desktop-session commands,
+flashing gates), read `docs/phone-access.md`.
+
 Each reviewing agent should challenge the claims in `docs/` and add findings under
 `reports/`. Unresolved questions are tracked in `docs/risk-assessment.md`.
 
