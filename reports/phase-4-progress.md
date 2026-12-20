@@ -2922,3 +2922,61 @@ Fingerprint: `modem_a` carries both Egis (`egtzappf`) and Goodix
   light the LED. Only difference: torch's 5 mA IRES; stock torch uses 12.5 mA. Patch 0041 adds
   qcom,torch-ires-12p5ma to leds-qcom-flash and sets it on berlna. devices-25, boot-27
   (sha256 ea896c6e...3e45) flashed 2026-12-19: owner confirms the flashlight works.
+
+## Userspace on boot-27 (2026-12-19), installed by hand: carry into the final image
+
+Lock screen (`berlna_desktop`, a renamed copy of Denial 0.7.5's `denial_desktop` built with
+`denial-plugin-manager`; source and steps in `denial/phonewave/shell/lock-shortcuts/`):
+- **Shortcuts:**
+  - Flashlight (bottom left) toggles while locked. deniald drops flashlight writes and app
+    launches while locked, so the shell writes sysfs itself.
+  - Camera (bottom right) opens after unlock.
+- **Clock:** the battery line is hidden. Keep `lockScreen.showSystemStatus` on: it also hides the
+  status bar.
+- **PIN keys:** about 20% larger.
+- Owner confirmed all of it works. Rebuild the copy whenever `denial` updates.
+
+Owner settings (`~/.config/denial/settings.json`):
+- weather manual, US / Bartow (FL)
+- `localization.temperatureUnit` fahrenheit
+
+Quick tiles, verified with the owner:
+
+| Tile | Result |
+|---|---|
+| Flashlight, DND, airplane (Wi-Fi + Bluetooth off and on) | work |
+| Rotation lock / auto-rotate | works |
+| Screen recording | encodes after the x265 fix, but freezes (see below) |
+
+Screen recording:
+- **Encoder fix:** ffmpeg-denial 2:9.1-4 links `libx265.so.217`, while the system has x265 4.4
+  (`.so.224`). x265 4.3 (GitHub Multicorewareinc/x265 tag 4.3, `X265_BUILD 217`, tarball sha256
+  fb157f80...f7ac) was built on the phone, and only `/usr/local/lib/libx265.so.217` was installed,
+  plus `/etc/ld.so.conf.d/berlna-x265-compat.conf`.
+- **Quality wrapper:** `/usr/local/bin/ffmpeg` touches only screen-record's call: 4 threads,
+  CRF 16.
+- **OPEN: capture delivers only ~1.7 fps.** Test: a 60 fps mpv test pattern, about 8 s.
+  - Original settings: 14 frames captured, 485 written.
+  - Wrapper: 12 captured.
+  - So the bottleneck is the screen-record/deniald capture path, not the encoder. Next session.
+
+USB (`denial/phonewave/devices/berlna/rootfs-extras/usb/`):
+- **USB link:** the ECM link, with SSH key-only and no passwords, is kept by owner choice. No
+  getty runs on the ACM serial port.
+- **Notification:** "Connected to a computer" while the UDC state is `configured`.
+- **MTP:** uMTP-Responder sits beside the gadget. `/home/xphone` is visible to the computer only
+  while the phone is unlocked (logind LockedHint). Verified from the laptop, locked and unlocked.
+
+Apps and packages:
+- **Apps:** `mpv` is the default for `video/*`, with a light profile in `rootfs-extras/mpv.conf`
+  (`~/.config/mpv/`). `nautilus` is the default for `inode/directory`; the Android Files app
+  cannot open Linux apps.
+- **Build tools to remove before the final image:** `cmake` and `denial-plugin-manager`, along
+  with gcc, meson, ninja, pkgconf and glib2-devel.
+
+Kernel on the phone: boot-27 (devices-25). Its patches:
+- 0039: GPU 550 MHz
+- 0040: BOB 3.296 V
+- 0041: torch 12.5 mA resolution
+
+Boot-26 is the rollback.
