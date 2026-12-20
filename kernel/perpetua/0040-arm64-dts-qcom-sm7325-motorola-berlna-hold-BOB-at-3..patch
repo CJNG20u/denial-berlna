@@ -1,0 +1,41 @@
+From 3b62ed4c484e4664e8372314abe4157ed3031adc Mon Sep 17 00:00:00 2001
+From: Ulises Sierra <noreply@denial-berlna.invalid>
+Date: Sat, 19 Dec 2026 19:36:01 -0500
+Subject: [PATCH] arm64: dts: qcom: sm7325-motorola-berlna: hold BOB at 3.296 V
+ for the flash LED
+
+The PM8350C flash LED is supplied by BOB, and the upstream flash driver
+votes no voltage. BOB idled at its 3.008 V minimum: the torch channels
+enabled with no fault, but the LED stayed dark. Stock starts BOB at
+3.296 V; make that the minimum.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ arch/arm64/boot/dts/qcom/sm7325-motorola-berlna.dts | 9 +++++++--
+ 1 file changed, 7 insertions(+), 2 deletions(-)
+
+diff --git a/arch/arm64/boot/dts/qcom/sm7325-motorola-berlna.dts b/arch/arm64/boot/dts/qcom/sm7325-motorola-berlna.dts
+index ff414324a..8585bffc1 100644
+--- a/arch/arm64/boot/dts/qcom/sm7325-motorola-berlna.dts
++++ b/arch/arm64/boot/dts/qcom/sm7325-motorola-berlna.dts
+@@ -1391,10 +1391,15 @@ vreg_l9c: ldo9 {
+ 			regulator-initial-mode = <RPMH_REGULATOR_MODE_HPM>;
+ 		};
+ 
+-		/* yupik pm8350c_bob: 3.008-3.960 V */
++		/*
++		 * yupik pm8350c_bob: 3.008-3.960 V, started at 3.296 V
++		 * (qcom,init-voltage). The PM8350C flash LED runs from BOB and
++		 * the upstream flash driver votes no voltage: at 3.008 V the
++		 * torch is enabled but stays dark. Hold stock's 3.296 V.
++		 */
+ 		vreg_bob: bob {
+ 			regulator-name = "vreg_bob";
+-			regulator-min-microvolt = <3008000>;
++			regulator-min-microvolt = <3296000>;
+ 			regulator-max-microvolt = <3960000>;
+ 			regulator-initial-mode = <RPMH_REGULATOR_MODE_AUTO>;
+ 		};
+-- 
+2.56.0
+

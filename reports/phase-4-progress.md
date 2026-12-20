@@ -2914,3 +2914,7 @@ Fingerprint: `modem_a` carries both Egis (`egtzappf`) and Goodix
   opp-550000000-0 at SVS_L1 (stock level 192); qfprom stays disabled. Built devices-23,
   boot-25 (sha256 a966c34b...4cf0) flashed 2026-12-19: devfreq lists 315/450/550, the GPU
   reached 550 MHz under the desktop at 39 C max, no GPU faults, no failed units.
+- Flash LED dark (2026-12-19): torch enabled cleanly (MODULE_EN 0x80, CHAN_EN 0x03, ITARGET
+  0x31 x2, no faults) but no light. BOB idled at 3.032 V; stock starts it at 3.296 V and the
+  upstream flash driver votes none. Patch 0040 makes 3.296 V BOB's minimum. devices-24,
+  boot-26 (sha256 127ef060...452f), not yet flashed.
