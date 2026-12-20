@@ -29,6 +29,11 @@ the calls app over the lock screen.
    - in `lock_screen_pane.dart`, right after the `_LockPluginWidgets` block,
      add:
      `if (!widget.desktop && !_authenticationVisible) _AmbientHidden(opacity: _ambientHidden, child: _LockShortcuts(onUnlockRequested: _showAuthentication)),`
+   - also in `lock_screen_pane.dart`, replace the three
+     `showSystemStatus: lockSettings.showSystemStatus,` arguments of the clock
+     blocks with `showSystemStatus: false,`. That hides the battery/charging
+     line under the clock, while `if (lockSettings.showSystemStatus)` keeps the
+     status bar. The `lockScreen.showSystemStatus` setting hides both.
 4. Run `denial-plugins add ~/plugins/berlna_desktop`,
    `denial-plugins remove denial_desktop`, then `denial-plugins apply` from
    inside the session. To go back: `denial-plugins undo`.
