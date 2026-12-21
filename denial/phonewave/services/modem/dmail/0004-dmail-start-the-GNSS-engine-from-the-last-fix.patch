@@ -1,0 +1,300 @@
+From ccb5858c45664a7c557bb356a5720b7edca30a29 Mon Sep 17 00:00:00 2001
+From: Ulises Sierra <sierraucj@gmail.com>
+Date: Mon, 21 Dec 2026 18:59:21 -0500
+Subject: [PATCH] dmail: start the GNSS engine from the last fix
+
+After a boot the modem's engine knows the time and the predicted orbits
+but not where it is, so it searches the whole sky and the first fix takes
+about 100 s outdoors; Android drops the request after about 40 s, and
+Maps never finds the phone.
+
+Keep each session's first and last fix in the state directory
+(last-position, root-only) and give the next session it with
+QMI_LOC_INJECT_POSITION, reliability low, its radius widened by 30 m/s
+since the fix was taken; past 1500 km it is not given.
+---
+ src/daemon.rs   |  67 +++++++++++++++++++++++++++++-
+ src/location.rs | 105 ++++++++++++++++++++++++++++++++++++++++++++++++
+ 2 files changed, 171 insertions(+), 1 deletion(-)
+
+diff --git a/src/daemon.rs b/src/daemon.rs
+index a1fbc30..a040ad3 100644
+--- a/src/daemon.rs
++++ b/src/daemon.rs
+@@ -995,6 +995,11 @@ struct Gnss {
+     /// The running XTRA refresh, and when the last one failed.
+     xtra: Option<Task<()>>,
+     xtra_failed: Rc<Cell<Option<Instant>>>,
++    /// The session's last fix, kept when the session ends; and whether the
++    /// session has kept one yet.
++    last: Option<location::Kept>,
++    kept: bool,
++    state_dir: PathBuf,
+ }
+ 
+ impl Gnss {
+@@ -2138,6 +2143,9 @@ impl Life {
+             used: Vec::new(),
+             xtra: None,
+             xtra_failed: Rc::default(),
++            last: None,
++            kept: false,
++            state_dir: d.state_dir.clone(),
+         });
+         d.bus
+             .update_location(|p| *p = LocationProps::with_state("off"));
+@@ -2159,7 +2167,7 @@ impl Life {
+         };
+         match (wanted, g.session.is_some()) {
+             (true, false) => {
+-                let session = start_gnss(d.ex, g.addr, self.events.clone())
++                let session = start_gnss(d.ex, g.addr, &g.state_dir, self.events.clone())
+                     .await
+                     .map_err(|e| {
+                         log(format!("location: {e}"));
+@@ -2169,6 +2177,8 @@ impl Life {
+                 g.status = None;
+                 g.satellites.clear();
+                 g.used.clear();
++                g.last = None;
++                g.kept = false;
+                 log("location: engine on");
+                 g.refresh_xtra(d);
+                 d.bus
+@@ -2198,6 +2208,9 @@ impl Life {
+         }
+         // Closing the client ends whatever the stop left.
+         drop(session);
++        if let Some(last) = g.last.take() {
++            keep_position(&g.state_dir, &last);
++        }
+         lock_gnss(g.addr, false).await;
+         log("location: engine off");
+     }
+@@ -2217,6 +2230,15 @@ impl Life {
+                 }
+                 d.nmea.send(&r);
+                 if let Some(fix) = bus_fix(&r) {
++                    if let Some(kept) = kept_fix(&fix) {
++                        // The first fix is kept at once, in case the session
++                        // never ends cleanly; the last when it ends.
++                        if !g.kept {
++                            keep_position(&g.state_dir, &kept);
++                            g.kept = true;
++                        }
++                        g.last = Some(kept);
++                    }
+                     g.used = r.used_signals;
+                     let satellites = bus_satellites(&g.satellites, &g.used);
+                     d.bus.update_location(|p| {
+@@ -2278,6 +2300,25 @@ pub(crate) fn bus_fix(r: &location::Report) -> Option<bus::Fix> {
+     })
+ }
+ 
++/// A fix as the next session may start from, if it says how accurate it is.
++fn kept_fix(fix: &bus::Fix) -> Option<location::Kept> {
++    if !fix.accuracy.is_finite() {
++        return None;
++    }
++    Some(location::Kept {
++        latitude: fix.latitude,
++        longitude: fix.longitude,
++        accuracy: fix.accuracy,
++        time_ms: u64::try_from(fix.time).ok()?,
++    })
++}
++
++fn keep_position(state_dir: &Path, kept: &location::Kept) {
++    if let Err(e) = kept.save(state_dir) {
++        log(format!("location: keeping the last fix: {e}"));
++    }
++}
++
+ /// What turns a horizontal radius of `confidence` percent into the radius
+ /// of 68%, for a circular normal error: r(p) grows as sqrt(-ln(1 - p)).
+ fn to_68(confidence: Option<u8>) -> f64 {
+@@ -2320,6 +2361,7 @@ fn bus_satellites(list: &[location::Satellite], used: &[(u16, u64)]) -> Vec<bus:
+ async fn start_gnss(
+     ex: &LocalExecutor<'static>,
+     addr: Addr,
++    state_dir: &Path,
+     tx: Sender<Event>,
+ ) -> Result<(Rc<Client>, Task<()>), String> {
+     let ctl = Client::new(addr).map_err(|e| format!("QMI client: {e}"))?;
+@@ -2336,6 +2378,7 @@ async fn start_gnss(
+             Ok(false) => log("location: the clock is not synchronized, no time for the engine"),
+             Err(e) => log(format!("location: injecting time: {e}")),
+         }
++        inject_kept(&ctl, state_dir).await;
+         location::start(&session, GNSS_SESSION)
+             .await
+             .map_err(|e| format!("starting the session: {e}"))?;
+@@ -2352,6 +2395,28 @@ async fn start_gnss(
+     Ok((session, task))
+ }
+ 
++/// Starts the engine from the last fix, when one is kept and still says
++/// roughly where the phone is. Needs the synchronized clock to age it.
++async fn inject_kept(ctl: &Client, state_dir: &Path) {
++    let Some(kept) = location::Kept::load(state_dir) else {
++        return;
++    };
++    let Some((now_ms, _)) = location::synced_time() else {
++        return;
++    };
++    let Some(radius) = kept.uncertainty(now_ms) else {
++        log("location: the last fix is too old to start from");
++        return;
++    };
++    match location::inject_position(ctl, &kept, radius).await {
++        Ok(()) => log(format!(
++            "location: started from the last fix, within {:.1} km",
++            f64::from(radius) / 1000.0
++        )),
++        Err(e) => log(format!("location: injecting the last fix: {e}")),
++    }
++}
++
+ /// Locks the engine: nobody may start a session. `if_needed` asks first and
+ /// leaves an engine that is already locked alone.
+ async fn lock_gnss(addr: Addr, if_needed: bool) {
+diff --git a/src/location.rs b/src/location.rs
+index 610b5c4..38ca9e4 100644
+--- a/src/location.rs
++++ b/src/location.rs
+@@ -6,6 +6,7 @@
+ //! reads. Position and satellite reports go to the client that started the
+ //! session; the modem ends that session when the client's socket closes.
+ 
++use std::path::Path;
+ use std::time::Duration;
+ 
+ use async_io::Timer;
+@@ -29,6 +30,7 @@ const INJECT_XTRA: u16 = 0xa7;
+ const NOT_SUPPORTED: u16 = 0x5e;
+ const GET_XTRA_VALIDITY: u16 = 0x37;
+ const INJECT_UTC_TIME: u16 = 0x38;
++const INJECT_POSITION: u16 = 0x39;
+ const SET_ENGINE_LOCK: u16 = 0x3a;
+ const GET_ENGINE_LOCK: u16 = 0x3b;
+ const GET_OPERATION_MODE: u16 = 0x4b;
+@@ -216,6 +218,82 @@ pub async fn inject_time(loc: &Client) -> Result<bool, Error> {
+     ask(loc, msg).await.map(|_| true)
+ }
+ 
++/// QMI LOC reliability: low, so the engine checks the position before it
++/// relies on it.
++const RELIABILITY_LOW: u32 = 2;
++
++/// Gives the engine a rough position to start from: without one, after a
++/// boot it searches the whole sky and the first fix takes minutes.
++/// `uncertainty` is a radius in metres at 68% confidence.
++pub async fn inject_position(loc: &Client, kept: &Kept, uncertainty: f32) -> Result<(), Error> {
++    let msg = Message::request(INJECT_POSITION)
++        .with(0x10, kept.latitude.to_le_bytes())
++        .with(0x11, kept.longitude.to_le_bytes())
++        .with(0x12, uncertainty.to_le_bytes())
++        .with(0x13, [68u8])
++        .with(0x14, RELIABILITY_LOW.to_le_bytes())
++        .with(0x1b, kept.time_ms.to_le_bytes());
++    ask(loc, msg).await.map(|_| ())
++}
++
++/// The last fix, kept in dmail's state directory across sessions and boots
++/// to start the next session from.
++#[derive(Clone, Copy, Debug, PartialEq)]
++pub struct Kept {
++    pub latitude: f64,
++    pub longitude: f64,
++    /// Radius in metres at 68% confidence.
++    pub accuracy: f64,
++    /// Unix milliseconds.
++    pub time_ms: u64,
++}
++
++const KEPT_FILE: &str = "last-position";
++/// How fast the phone may have moved since: a car on a highway.
++const DRIFT_M_PER_S: f64 = 30.0;
++/// Past this the kept fix says too little to help.
++const KEPT_MAX_UNCERTAINTY: f64 = 1_500_000.0;
++
++impl Kept {
++    pub fn load(state_dir: &Path) -> Option<Self> {
++        let text = std::fs::read_to_string(state_dir.join(KEPT_FILE)).ok()?;
++        let mut f = text.split_whitespace();
++        let kept = Self {
++            latitude: f.next()?.parse().ok()?,
++            longitude: f.next()?.parse().ok()?,
++            accuracy: f.next()?.parse().ok()?,
++            time_ms: f.next()?.parse().ok()?,
++        };
++        let valid = (-90.0..=90.0).contains(&kept.latitude)
++            && (-180.0..=180.0).contains(&kept.longitude)
++            && kept.accuracy.is_finite()
++            && kept.accuracy >= 0.0;
++        valid.then_some(kept)
++    }
++
++    /// Writes the file whole or not at all; it stays readable by root only,
++    /// like the state directory.
++    pub fn save(&self, state_dir: &Path) -> std::io::Result<()> {
++        let part = state_dir.join(format!("{KEPT_FILE}.part"));
++        std::fs::write(
++            &part,
++            format!(
++                "{} {} {} {}\n",
++                self.latitude, self.longitude, self.accuracy, self.time_ms
++            ),
++        )?;
++        std::fs::rename(&part, state_dir.join(KEPT_FILE))
++    }
++
++    /// The radius the phone can be in now, `now_ms` being Unix
++    /// milliseconds; None once that is too wide to help.
++    pub fn uncertainty(&self, now_ms: u64) -> Option<f32> {
++        let age = now_ms.saturating_sub(self.time_ms) as f64 / 1000.0;
++        let radius = self.accuracy.max(100.0) + age * DRIFT_M_PER_S;
++        (radius <= KEPT_MAX_UNCERTAINTY).then_some(radius as f32)
++    }
++}
++
+ /// The time in Unix milliseconds and its uncertainty in milliseconds, if the
+ /// kernel says the clock is synchronized.
+ pub(crate) fn synced_time() -> Option<(u64, u32)> {
+@@ -587,6 +665,33 @@ pub fn signal(s: &Satellite) -> Option<(&'static str, f64)> {
+ mod tests {
+     use super::*;
+ 
++    fn kept() -> Kept {
++        Kept { latitude: 27.5, longitude: -81.5, accuracy: 12.5, time_ms: 1_000_000 }
++    }
++
++    #[test]
++    fn kept_position_round_trips() {
++        let dir = std::env::temp_dir().join(format!("dmail-kept-{}", std::process::id()));
++        std::fs::create_dir_all(&dir).unwrap();
++        kept().save(&dir).unwrap();
++        assert_eq!(Kept::load(&dir), Some(kept()));
++        std::fs::write(dir.join(KEPT_FILE), "91 0 10 1\n").unwrap();
++        assert_eq!(Kept::load(&dir), None);
++        std::fs::write(dir.join(KEPT_FILE), "1 2 NaN 1\n").unwrap();
++        assert_eq!(Kept::load(&dir), None);
++        std::fs::remove_dir_all(&dir).unwrap();
++    }
++
++    #[test]
++    fn kept_position_widens_with_age() {
++        let k = kept();
++        assert_eq!(k.uncertainty(k.time_ms), Some(100.0));
++        assert_eq!(k.uncertainty(k.time_ms + 60_000), Some(1900.0));
++        // Older than the clock: no younger than it was.
++        assert_eq!(k.uncertainty(0), Some(100.0));
++        assert_eq!(k.uncertainty(k.time_ms + 50_000_000), None);
++    }
++
+     fn indication(id: u16, tlvs: &[(u8, Vec<u8>)]) -> Message {
+         let mut bytes = vec![4, 0, 0];
+         bytes.extend_from_slice(&id.to_le_bytes());
+-- 
+2.56.0
+
