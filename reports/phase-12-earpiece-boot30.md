@@ -77,3 +77,5 @@ report; flashing boot-29 back restores the previous behaviour.
 - Call volume set to 2 of 7 (callaudio `Volume`, -15 dB) at the owner's request.
   A single-mic ECNS TX topology (0x00010F71) tried for the far side's echo sounded worse
   and was reverted to `NONE`.
+- Owner, next call: no echo for the far side any more (call volume 2 of 7, class-H port on,
+  TX topology `NONE`). No echo canceller needed for now.
