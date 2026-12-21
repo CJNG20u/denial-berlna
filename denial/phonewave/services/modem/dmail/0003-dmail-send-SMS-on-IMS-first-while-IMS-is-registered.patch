@@ -1,0 +1,87 @@
+From 2846c33a5175c62fbf946299f6652667859c8f29 Mon Sep 17 00:00:00 2001
+From: Ulises Sierra <sierraucj@gmail.com>
+Date: Mon, 21 Dec 2026 13:39:30 -0500
+Subject: [PATCH] dmail: send SMS on IMS first while IMS is registered
+
+On Verizon the modem took 38 s to refuse a send not on IMS before
+0002 sent it again on IMS. While IMS is registered, send on IMS first
+and fall back to not on IMS; otherwise the other way round.
+
+Base: phonewave 3567e4b plus 0001, 0002.
+---
+ src/daemon.rs  |  5 +++++
+ src/sms/wms.rs | 19 +++++++++++++------
+ 2 files changed, 18 insertions(+), 6 deletions(-)
+
+diff --git a/src/daemon.rs b/src/daemon.rs
+index f8a5681..a1fbc30 100644
+--- a/src/daemon.rs
++++ b/src/daemon.rs
+@@ -1329,6 +1329,10 @@ impl Life {
+             return;
+         }
+         self.ims = r;
++        crate::sms::wms::IMS_REGISTERED.store(
++            r == Registration::Registered,
++            std::sync::atomic::Ordering::Relaxed,
++        );
+         props.ims = r.as_str().into();
+         d.publish_modem(props);
+         self.hold_voice_preference().await;
+@@ -1789,6 +1793,7 @@ impl Life {
+             props.roaming = false;
+             props.attached = false;
+             props.ims = "off".into();
++            crate::sms::wms::IMS_REGISTERED.store(false, std::sync::atomic::Ordering::Relaxed);
+             self.attached = false;
+             self.ims = Registration::Off;
+             d.publish_modem(props);
+diff --git a/src/sms/wms.rs b/src/sms/wms.rs
+index 613b3b7..d641fb3 100644
+--- a/src/sms/wms.rs
++++ b/src/sms/wms.rs
+@@ -1,6 +1,7 @@
+ //! The modem's SMS service (WMS): new-message events, acks, raw send, raw
+ //! read, routes.
+ 
++use std::sync::atomic::{AtomicBool, Ordering};
+ use std::time::Duration;
+ 
+ use crate::qmi::{Client, Error, Message};
+@@ -80,21 +81,27 @@ pub async fn ack(wms: &Client, transaction: u32, on_ims: bool) -> Result<(), Err
+ /// outcome, the message reference on success, and the RP and TP causes the
+ /// modem reports on failure.
+ ///
+-/// Not on IMS first, as proven on Iliad. A network with no circuit-switched
+-/// domain, such as Verizon's, takes SMS over IMS only: the modem refuses the
+-/// first send with no RP or TP cause, so nothing went out, and the message
+-/// goes again on IMS (berlna, 2026-12-21).
++/// On IMS first while IMS is registered (IMS_REGISTERED), else not on IMS,
++/// as proven on Iliad. When the modem refuses the first with no RP or TP
++/// cause, nothing went out, and the message goes again the other way. A
++/// network with no circuit-switched domain, such as Verizon's, takes SMS over
++/// IMS only; the modem took 38 s to refuse a send not on IMS there (berlna,
++/// 2026-12-21).
+ pub async fn raw_send(
+     wms: &Client,
+     pdu: &[u8],
+ ) -> Result<(Result<u16, Error>, Option<(u16, u8)>), Error> {
+-    let first = raw_send_on(wms, pdu, false).await?;
++    let ims_first = IMS_REGISTERED.load(Ordering::Relaxed);
++    let first = raw_send_on(wms, pdu, ims_first).await?;
+     match first {
+-        (Err(_), None) => raw_send_on(wms, pdu, true).await,
++        (Err(_), None) => raw_send_on(wms, pdu, !ims_first).await,
+         sent => Ok(sent),
+     }
+ }
+ 
++/// Whether the modem's IMS is registered: the daemon keeps it.
++pub static IMS_REGISTERED: AtomicBool = AtomicBool::new(false);
++
+ async fn raw_send_on(
+     wms: &Client,
+     pdu: &[u8],
+-- 
+2.56.0
+

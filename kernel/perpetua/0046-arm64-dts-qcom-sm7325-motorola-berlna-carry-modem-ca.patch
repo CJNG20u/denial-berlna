@@ -1,0 +1,88 @@
+From 2fbe60cd5f41fe45258ddd8f4a5191eaf526bb35 Mon Sep 17 00:00:00 2001
+From: Ulises Sierra <sierraucj@gmail.com>
+Date: Mon, 21 Dec 2026 13:54:11 -0500
+Subject: [PATCH 46/46] arm64: dts: qcom: sm7325-motorola-berlna: carry modem
+ calls' speech
+
+Declare the ADSP's voice services (MVM, CVS, CVP) and a VoiceMMode1
+link, last so the media PCMs keep their numbers, and build q6voice.
+Stock routes calls the same way: VoiceMMode1 to RX_CDC_DMA_RX_0 (the
+earpiece) or SEN_MI2S_RX (the speaker), and from TX_CDC_DMA_TX_3.
+---
+ .../boot/dts/qcom/sm7325-motorola-berlna.dts  | 42 +++++++++++++++++++
+ devices/berlna/kernel.config                  |  2 +
+ 2 files changed, 44 insertions(+)
+
+diff --git a/arch/arm64/boot/dts/qcom/sm7325-motorola-berlna.dts b/arch/arm64/boot/dts/qcom/sm7325-motorola-berlna.dts
+index 3a83e901e..313027e8b 100644
+--- a/arch/arm64/boot/dts/qcom/sm7325-motorola-berlna.dts
++++ b/arch/arm64/boot/dts/qcom/sm7325-motorola-berlna.dts
+@@ -69,6 +69,7 @@
+ #include <dt-bindings/regulator/qcom,rpmh-regulator.h>
+ #include <dt-bindings/sound/qcom,q6afe.h>
+ #include <dt-bindings/sound/qcom,q6asm.h>
++#include <dt-bindings/sound/qcom,q6voice.h>
+ #include "sm7325.dtsi"
+ #include "pm7325.dtsi"
+ #include "pmk8350.dtsi" /* PMK7325 */
+@@ -1584,6 +1585,47 @@ codec {
+ 			sound-dai = <&wcd9370 1>, <&swr1 0>, <&lpass_tx_macro 0>;
+ 		};
+ 	};
++
++	/*
++	 * Modem calls: the DSP carries their speech between the modem and
++	 * the AFE ports, as stock's voicemmode1-call paths do; no data
++	 * passes this PCM. Last, so the media PCMs keep their numbers.
++	 */
++	voice-dai-link {
++		link-name = "VoiceMMode1";
++
++		cpu {
++			sound-dai = <&q6voicedai VOICEMMODE1>;
++		};
++	};
++};
++
++/* The ADSP's voice services, for modem calls */
++&remoteproc_adsp_glink {
++	apr {
++		q6mvm: service@9 {
++			compatible = "qcom,q6mvm";
++			reg = <APR_SVC_ADSP_MVM>;
++			qcom,protection-domain = "avs/audio", "msm/adsp/audio_pd";
++
++			q6voicedai: dais {
++				compatible = "qcom,q6voice-dais";
++				#sound-dai-cells = <1>;
++			};
++		};
++
++		q6cvs: service@a {
++			compatible = "qcom,q6cvs";
++			reg = <APR_SVC_ADSP_CVS>;
++			qcom,protection-domain = "avs/audio", "msm/adsp/audio_pd";
++		};
++
++		q6cvp: service@b {
++			compatible = "qcom,q6cvp";
++			reg = <APR_SVC_ADSP_CVP>;
++			qcom,protection-domain = "avs/audio", "msm/adsp/audio_pd";
++		};
++	};
+ };
+ 
+ &swr0 {
+diff --git a/devices/berlna/kernel.config b/devices/berlna/kernel.config
+index 9ae1aafe6..f925a80cb 100644
+--- a/devices/berlna/kernel.config
++++ b/devices/berlna/kernel.config
+@@ -58,3 +58,5 @@ CONFIG_VIDEO_OV02B1B=m
+ CONFIG_INPUT_AW8697=m
+ CONFIG_NFC_ST_NCI_I2C=m
+ CONFIG_BACKLIGHT_QCOM_WLED=y
++# Modem calls between the modem and the DSP audio ports
++CONFIG_SND_SOC_QDSP6_Q6VOICE=m
+-- 
+2.56.0
+

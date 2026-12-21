@@ -1,0 +1,50 @@
+From 8ad8552f4bb573838641b8dde7a6905584cdb276 Mon Sep 17 00:00:00 2001
+From: Ulises Sierra <sierraucj@gmail.com>
+Date: Mon, 21 Dec 2026 13:53:50 -0500
+Subject: [PATCH 45/46] ASoC: qdsp6: q6voice: route calls to the senary MI2S
+
+The Motorola edge 2021 (berlna) has its loudspeaker amplifier on the
+senary MI2S; its stock speakerphone path routes VoiceMMode1 there
+(SEN_MI2S_RX_Voice Mixer VoiceMMode1).
+---
+ sound/soc/qcom/qdsp6/q6voice-dai.c | 10 ++++++++++
+ 1 file changed, 10 insertions(+)
+
+diff --git a/sound/soc/qcom/qdsp6/q6voice-dai.c b/sound/soc/qcom/qdsp6/q6voice-dai.c
+index 951ce01cf..f338bf8d7 100644
+--- a/sound/soc/qcom/qdsp6/q6voice-dai.c
++++ b/sound/soc/qcom/qdsp6/q6voice-dai.c
+@@ -336,6 +336,11 @@ static const struct snd_kcontrol_new rx_codec_dma_rx_0_mixer[] = {
+ 	Q6VOICE_SWITCH("VoiceMMode1"),
+ };
+ 
++static const struct snd_kcontrol_new sen_mi2s_rx_mixer[] = {
++	Q6VOICE_SWITCH("CS-Voice"),
++	Q6VOICE_SWITCH("VoiceMMode1"),
++};
++
+ static const struct snd_kcontrol_new tert_tdm_rx_0_mixer[] = {
+ 	Q6VOICE_SWITCH("CS-Voice"),
+ 	Q6VOICE_SWITCH("VoiceMMode1"),
+@@ -355,6 +360,8 @@ static const struct snd_soc_dapm_widget q6voice_dapm_widgets[] = {
+ 			   pri_mi2s_rx_mixer, ARRAY_SIZE(pri_mi2s_rx_mixer)),
+ 	SND_SOC_DAPM_MIXER("RX_CODEC_DMA_RX_0 Voice Mixer", SND_SOC_NOPM, 0, 0,
+ 			   rx_codec_dma_rx_0_mixer, ARRAY_SIZE(rx_codec_dma_rx_0_mixer)),
++	SND_SOC_DAPM_MIXER("SEN_MI2S_RX Voice Mixer", SND_SOC_NOPM, 0, 0,
++			   sen_mi2s_rx_mixer, ARRAY_SIZE(sen_mi2s_rx_mixer)),
+ 	SND_SOC_DAPM_MIXER("TERT_TDM_RX_0 Voice Mixer", SND_SOC_NOPM, 0, 0,
+ 			   tert_tdm_rx_0_mixer, ARRAY_SIZE(tert_tdm_rx_0_mixer)),
+ };
+@@ -380,6 +387,9 @@ static const struct snd_soc_dapm_route q6voice_dapm_routes[] = {
+ 	{ "RX_CODEC_DMA_RX_0 Voice Mixer", "CS-Voice", "CS-VOICE_DL1" },
+ 	{ "RX_CODEC_DMA_RX_0 Voice Mixer", "VoiceMMode1", "VOICEMMODE1_DL1" },
+ 	{ "RX_CODEC_DMA_RX_0", NULL, "RX_CODEC_DMA_RX_0 Voice Mixer" },
++	{ "SEN_MI2S_RX Voice Mixer", "CS-Voice", "CS-VOICE_DL1" },
++	{ "SEN_MI2S_RX Voice Mixer", "VoiceMMode1", "VOICEMMODE1_DL1" },
++	{ "SEN_MI2S_RX", NULL, "SEN_MI2S_RX Voice Mixer" },
+ 	{ "TERT_TDM_RX_0 Voice Mixer", "CS-Voice", "CS-VOICE_DL1" },
+ 	{ "TERT_TDM_RX_0 Voice Mixer", "VoiceMMode1", "VOICEMMODE1_DL1" },
+ 	{ "TERT_TDM_RX_0", NULL, "TERT_TDM_RX_0 Voice Mixer" },
+-- 
+2.56.0
+
