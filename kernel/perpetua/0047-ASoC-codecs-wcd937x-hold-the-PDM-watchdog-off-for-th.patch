@@ -1,0 +1,44 @@
+From 8c016feabd0b377b49dfcadac3aa6e0423e1477c Mon Sep 17 00:00:00 2001
+From: Ulises Sierra <sierraucj@gmail.com>
+Date: Mon, 21 Dec 2026 14:47:34 -0500
+Subject: [PATCH] ASoC: codecs: wcd937x: hold the PDM watchdog off for the
+ earpiece
+
+The earpiece PA armed the HPHL PDM watchdog without HOLD_OFF (BIT(4) of
+PDM_WD_CTL0), unlike the HPHL PA here and downstream's EAR PA, which
+both write 0x13 under mask 0x17. On the Motorola edge 2021 (WCD9370) the
+watchdog fired within a second of every earpiece start, with the PA,
+the RX path and the stream all up, and the earpiece stayed silent. Arm
+and clear it as the HPHL PA does.
+---
+ sound/soc/codecs/wcd937x.c | 5 +++--
+ 1 file changed, 3 insertions(+), 2 deletions(-)
+
+diff --git a/sound/soc/codecs/wcd937x.c b/sound/soc/codecs/wcd937x.c
+index 290b77a00..0ac188f53 100644
+--- a/sound/soc/codecs/wcd937x.c
++++ b/sound/soc/codecs/wcd937x.c
+@@ -796,9 +796,10 @@ static int wcd937x_codec_enable_ear_pa(struct snd_soc_dapm_widget *w,
+ 						      WCD937X_DIGITAL_PDM_WD_CTL2,
+ 						      BIT(0), BIT(0));
+ 		else
++			/* Watchdog on with HOLD_OFF (BIT(4)), as downstream */
+ 			snd_soc_component_update_bits(component,
+ 						      WCD937X_DIGITAL_PDM_WD_CTL0,
+-						      0x07, 0x03);
++						      0x17, 0x13);
+ 		if (!wcd937x->comp1_enable)
+ 			snd_soc_component_update_bits(component,
+ 						      WCD937X_ANA_EAR_COMPANDER_CTL,
+@@ -842,7 +843,7 @@ static int wcd937x_codec_enable_ear_pa(struct snd_soc_dapm_widget *w,
+ 		else
+ 			snd_soc_component_update_bits(component,
+ 						      WCD937X_DIGITAL_PDM_WD_CTL0,
+-						      0x07, 0x00);
++						      0x17, 0x00);
+ 		break;
+ 	}
+ 
+-- 
+2.56.0
+
