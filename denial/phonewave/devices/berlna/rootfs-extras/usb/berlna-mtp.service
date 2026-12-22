@@ -9,6 +9,10 @@ ExecStartPost=/usr/local/bin/berlna-mtp-gadget add
 ExecStopPost=/usr/local/bin/berlna-mtp-gadget remove
 Restart=on-failure
 RestartSec=5
+# umtprd can sit in a read on the USB function after SIGTERM (seen at a
+# power-off on 2026-12-21: shutdown waited on it). It keeps no state to save:
+# 5 s, then SIGKILL.
+TimeoutStopSec=5
 
 [Install]
 WantedBy=multi-user.target

@@ -1,0 +1,46 @@
+From 3ca482126ed24778418b45999b533e854bcb29e9 Mon Sep 17 00:00:00 2001
+From: Ulises Sierra <sierraucj@gmail.com>
+Date: Mon, 21 Dec 2026 20:07:41 -0500
+Subject: [PATCH] arm64: dts: qcom: sm7325-motorola-berlna: a quiet boot
+ console
+
+The boot console printed every kernel message (loglevel=7) on the
+screen, so a second of text showed between the bootloader's logo and the
+boot animation the early userspace starts. Print errors only
+(loglevel=3; the log keeps everything), defer the framebuffer console's
+takeover until there is text to show, and drop the boot logo.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ arch/arm64/boot/dts/qcom/sm7325-motorola-berlna.dts | 2 +-
+ devices/berlna/kernel.config                        | 4 ++++
+ 2 files changed, 5 insertions(+), 1 deletion(-)
+
+diff --git a/arch/arm64/boot/dts/qcom/sm7325-motorola-berlna.dts b/arch/arm64/boot/dts/qcom/sm7325-motorola-berlna.dts
+index 313027e8b..7f7ff69ae 100644
+--- a/arch/arm64/boot/dts/qcom/sm7325-motorola-berlna.dts
++++ b/arch/arm64/boot/dts/qcom/sm7325-motorola-berlna.dts
+@@ -95,7 +95,7 @@ chosen {
+ 		#size-cells = <2>;
+ 		ranges;
+ 
+-		bootargs = "rdinit=/init panic=10 loglevel=7 log_buf_len=2M clk_ignore_unused pd_ignore_unused console=tty0 msm.separate_gpu_kms=1";
++		bootargs = "rdinit=/init panic=10 loglevel=3 log_buf_len=2M clk_ignore_unused pd_ignore_unused console=tty0 msm.separate_gpu_kms=1";
+ 
+ 		fdt-handoff {
+ 			stock-compatible = "qcom,yupik";
+diff --git a/devices/berlna/kernel.config b/devices/berlna/kernel.config
+index f925a80cb..95c24a985 100644
+--- a/devices/berlna/kernel.config
++++ b/devices/berlna/kernel.config
+@@ -60,3 +60,7 @@ CONFIG_NFC_ST_NCI_I2C=m
+ CONFIG_BACKLIGHT_QCOM_WLED=y
+ # Modem calls between the modem and the DSP audio ports
+ CONFIG_SND_SOC_QDSP6_Q6VOICE=m
++# A quiet boot: the bootloader's logo stays until the boot animation draws,
++# the console takes the screen only for text (errors, at loglevel=3), no penguin
++CONFIG_FRAMEBUFFER_CONSOLE_DEFERRED_TAKEOVER=y
++# CONFIG_LOGO is not set
+-- 
+2.56.0
+
