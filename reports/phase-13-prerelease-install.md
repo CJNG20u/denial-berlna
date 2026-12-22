@@ -1227,3 +1227,45 @@ The owner asked to publish. The draft became the public release `edge2021-v1`, "
   where it reports that a WebView is selected.
 - Both fixes are in the repo. The published v1 release files don't have
   them yet: they need a rebuilt image (a v1.1).
+
+## Release v1.1 image (2026-12-22)
+
+Built from commit aad703c (clean tree) with the same command; boot stays
+**boot-35**. It contains the berlna-sounds Notify filter and
+berlna-webview (8c), both byte for byte the repo's, with the WebView
+service enabled. No root key, empty machine-id, empty /home. "ulises",
+"CJNG20u" and "sierraucj" don't occur; "xadmin" occurs only in the public
+service lists. `userdata.img` 46d8bfb6659b329440b7c179ff30ea15a9b620d2e0f31fc4b42597ce249f59e9,
+expanding to 6,804,209,664 bytes with SHA-256
+`a0a0f96f5470d3240bfcbf02d76e1fa4c2eba902601ef1a184a9c1077d7f0f20`
+(`simg2img` and the sparse-harness replay of the 6 pieces agree). The
+installer was dry-run against the rescue stand-in: exit 0, all 6 pieces
+sent byte for byte.
+
+| Piece | Bytes | SHA-256 |
+|---|---:|---|
+| 000.bin | 1,038,451,548 | `83827cf790ec0b71884f80d4f504eb9ada856f62345d59e93e98df652f01e462` |
+| 001.bin | 1,049,747,964 | `f99bd48a5d049d81b29d8ce0d89aba88a1bb0c60e2fe6686a91e7ecb70326c61` |
+| 002.bin | 1,065,480,756 | `8ffa61fdc1d949279b502113636a3b6dd0dd0a190cacf6058d1882ee6e29c947` |
+| 003.bin | 1,030,243,064 | `668f7fc7de37e465febc4b853376006a0a72e8158c65ba0278ab8d7a7465874c` |
+| 004.bin | 1,033,352,032 | `28398fa9a89a697e5acd2b338ad5d79c97b7d97e30e8894d33bd2fee8d83306f` |
+| 005.bin | 849,072,396 | `dca974c37bbf7ade9375219bbb30e7c2444968333ad87c3d6c92c015fe07dd64` |
+
+**r24: NOT READY.** Blocking: a notification with a multi-line body was
+skipped. `dbus-monitor` prints string newlines as is, and the parser
+treated an unindented line as the end of the message. Non-blocking:
+berlna-webview could match a "NOT installed/enabled" line, reported success
+without checking it, and had an unbounded `adb connect`. Fixed: a message
+ends only at a new `method call`/`method return`/`signal`/`error` header.
+Arguments are the lines that match `^   (string|uint32|int32|array \[)`,
+and everything else (nested values, continuation lines) is nested text.
+berlna-webview drops "NOT installed" lines, matches `^ *Valid package
+... is installed/enabled`, verifies the selection with `dumpsys` (exit 75
+to retry if it didn't take), and bounds `adb connect` (20 s). Tested with
+stand-ins: a multi-line body (chime); a signal, then a multi-line one
+(chime); a new notification plus 5 multi-line progress updates (1 chime);
+the same app within 10 s (none); suppress-sound (none); another app
+(chime); the same app after 10 s (chime). The WebView parser gives
+`com.android.webview` on the phone's real dumpsys text and nothing for a
+"NOT installed/enabled" line. Both are installed on the phone. The image
+was rebuilt (see below).

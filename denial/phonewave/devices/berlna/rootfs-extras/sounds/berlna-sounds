@@ -133,6 +133,7 @@ class Sounds:
 
 
 CALL_STATES = {"active", "held", "dialing", "alerting", "conversation", "waiting", "ending", "setup"}
+TOP_ARG = re.compile(r"^   (string|uint32|int32|array \[)")  # a Notify argument line
 APP_QUIET = 10  # seconds between chimes from one app
 RING_MAX = 60  # seconds; the network sends an unanswered call to voicemail well before
 
@@ -195,16 +196,16 @@ def watch_notifications():
             if line.startswith("method call") and "member=Notify" in line:
                 args, nested = [], ""
                 continue
-            if args is None or not line.strip():
-                continue
-            if not line.startswith("   "):
+            if line.startswith(("method call", "method return", "signal ", "error ")):
                 args = None  # another message
                 continue
-            if line.startswith("    "):
+            if args is None:
+                continue
+            if not TOP_ARG.match(line):
+                # nested values, and the raw continuation lines of a
+                # multi-line string (dbus-monitor prints newlines as is)
                 nested += " ".join(line.split()) + "\n"
                 continue
-            if line.strip() in ("]", ")"):
-                continue  # the end of an array printed at the argument's indent
             args.append(line.strip())
             if len(args) < 8:
                 continue

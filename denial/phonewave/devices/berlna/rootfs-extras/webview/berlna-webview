@@ -14,13 +14,18 @@ for _ in $(seq 1 40); do            # wait up to 10 minutes for Android
 	sleep 15
 done
 [ "$ready" = 1 ] || { echo "berlna-webview: Android is not running; later"; exit 75; }
-adb connect "$cell" >/dev/null 2>&1 || true
+timeout 20 adb connect "$cell" >/dev/null 2>&1 || true
 state=$(timeout 30 adb -s "$cell" shell dumpsys webviewupdate 2>/dev/null) || { echo "berlna-webview: Android did not answer; later"; exit 75; }
 if printf '%s\n' "$state" | grep -q "Current WebView package is null"; then
-	pkg=$(printf '%s\n' "$state" | sed -n 's/.*Valid package \([a-z0-9_.]*\) .*installed\/enabled.*/\1/p' | head -n 1)
+	pkg=$(printf '%s\n' "$state" | grep -v "NOT installed" |
+		sed -n 's/^ *Valid package \([a-z0-9_.]*\) .* is *installed\/enabled.*/\1/p' | head -n 1)
 	[ -n "$pkg" ] || { echo "berlna-webview: no WebView installed in Android"; exit 0; }
-	timeout 30 adb -s "$cell" shell cmd webviewupdate set-webview-implementation "$pkg"
-	echo "berlna-webview: selected $pkg"
+	timeout 30 adb -s "$cell" shell cmd webviewupdate set-webview-implementation "$pkg" >/dev/null 2>&1
+	if timeout 30 adb -s "$cell" shell dumpsys webviewupdate 2>/dev/null | grep -q "Current WebView package (name, version): ($pkg,"; then
+		echo "berlna-webview: selected $pkg"
+	else
+		echo "berlna-webview: could not select $pkg; later"; exit 75
+	fi
 else
 	echo "berlna-webview: a WebView is selected"
 fi

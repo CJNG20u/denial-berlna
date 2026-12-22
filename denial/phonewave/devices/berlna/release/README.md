@@ -16,6 +16,18 @@ flashlight and camera shortcuts.
 
 This project isn't affiliated with Motorola, Qualcomm or the Denial project.
 
+## What's new in v1.1
+
+- **Google sign-in works:** the Play Store no longer loops on the sign-in
+  page, and Google Play services installs. (Android's WebView is now
+  switched on automatically.)
+- **No beeping during downloads:** notifications chime only when they're
+  new, not for each progress update, and at most once every 10 seconds
+  per app.
+
+If you installed v1, you can install v1.1 the same way. It erases the
+phone again, so back up first.
+
 ## Supported phone: check yours first
 
 This release supports **exactly one phone**. It was built and tested on it:
