@@ -1,0 +1,219 @@
+#!/usr/bin/env bash
+# berlna-update: update the phone without losing its fixes.
+#
+#   berlna-update            show the plan, ask, update, rebuild, check
+#   berlna-update --check    show the plan only; changes nothing
+#   berlna-update --rebuild  rebuild the held packages only (no system update)
+#   berlna-update --health   run the after-update checks only
+#   --yes                    do not ask
+#   --allow-denial           go on when the update includes the denial shell
+#
+# dmail and callaudio are held (/etc/pacman.d/berlna-hold.conf). When Denial
+# publishes a newer build of one, this checks out the phonewave commit that
+# build came from, applies /usr/local/share/berlna/patches/<package>/*.patch,
+# runs its tests and installs it as a package. A patch that no longer
+# applies, or a failing test, keeps the installed build and says so.
+set -euo pipefail
+
+REPO=https://github.com/denialwm/phonewave
+WORK=/var/cache/berlna-update
+PATCHES=/usr/local/share/berlna/patches
+CARGO_ENV=/root/.cargo/env
+DESKTOP_USER=xphone
+declare -A DIR=([dmail]=services/modem/dmail [callaudio]=services/audio/callaudio)
+HELD=(dmail callaudio)
+
+mode=update yes= allow_denial=
+for a; do
+  case $a in
+    --check) mode=check ;; --rebuild) mode=rebuild ;; --health) mode=health ;;
+    --yes) yes=1 ;; --allow-denial) allow_denial=1 ;;
+    -h|--help) sed -n '2,19p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    *) echo "unknown option: $a" >&2; exit 2 ;;
+  esac
+done
+[ "$(id -u)" = 0 ] || { echo "run as root" >&2; exit 1; }
+
+say() { printf '\n== %s\n' "$*"; }
+ask() { [ -n "$yes" ] && return 0; read -r -p "$1 [y/N] " r; [[ $r == [yY]* ]]; }
+user_run() { local uid; uid=$(id -u "$DESKTOP_USER")
+  runuser -u "$DESKTOP_USER" -- env XDG_RUNTIME_DIR=/run/user/$uid \
+    DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/$uid/bus "$@"; }
+
+# The newer repository version of a held package, if any.
+upstream_newer() {
+  local pkg=$1 local_v repo_v
+  local_v=$(pacman -Q "$pkg" | cut -d' ' -f2)
+  repo_v=$(pacman -Si "$pkg" 2>/dev/null | sed -n 's/^Version *: //p' | head -1)
+  [ -n "$repo_v" ] || return 1
+  # A berlna build carries the upstream version with pkgrel 1.1.
+  [ "${local_v%-*}" = "${repo_v%-*}" ] && return 1
+  [ "$(vercmp "$repo_v" "$local_v")" -gt 0 ] || return 1
+  echo "$repo_v"
+}
+
+plan() {
+  say "Checking the repositories"
+  pacman -Sy
+  mapfile -t pending < <(pacman -Qu 2>/dev/null | grep -v '\[ignored\]' || true)
+  echo "${#pending[@]} package(s) to update:"
+  printf '  %s\n' "${pending[@]}"
+  denial_changes=
+  printf '%s\n' "${pending[@]}" | grep -q -E '^denial(-plugin-manager|-flutter-engine)? ' && denial_changes=1
+  rebuilds=()
+  for p in "${HELD[@]}"; do
+    if v=$(upstream_newer "$p"); then
+      echo "  held: $p $(pacman -Q "$p" | cut -d' ' -f2) -> rebuild on $v with berlna patches"
+      rebuilds+=("$p=$v")
+    fi
+  done
+  if [ -n "$denial_changes" ]; then
+    echo
+    echo "!! The denial shell updates. The lock-screen shortcuts plugin (berlna_desktop)"
+    echo "!! is pinned to the old kit and must be rebuilt by hand afterwards"
+    echo "!! (denial/phonewave/shell/lock-shortcuts/README.md)."
+  fi
+}
+
+# Checks out the phonewave commit a published version came from.
+checkout() {
+  local pkg=$1 version=$2 dir=${DIR[$1]} want_date want_n commits n idx commit
+  want_date=${version%%.r*}; want_n=${version#*.r}; want_n=${want_n%-*}
+  if [ -d "$WORK/phonewave/.git" ]; then
+    git -C "$WORK/phonewave" fetch -q --filter=blob:none origin
+    git -C "$WORK/phonewave" reset -q --hard origin/HEAD
+  else
+    mkdir -p "$WORK"; git clone -q --filter=blob:none "$REPO" "$WORK/phonewave"
+  fi
+  mapfile -t commits < <(git -C "$WORK/phonewave" rev-list HEAD -- "$dir")
+  n=${#commits[@]}; idx=$((n - want_n))
+  [ "$idx" -ge 0 ] && [ "$idx" -lt "$n" ] || { echo "no commit $want_n of $dir upstream" >&2; return 1; }
+  commit=${commits[$idx]}
+  [ "$(git -C "$WORK/phonewave" log -1 --format=%cd --date=format:%Y.%m.%d "$commit")" = "$want_date" ] \
+    || { echo "upstream commit $commit does not match $version" >&2; return 1; }
+  rm -rf "$WORK/src-$pkg"
+  git -C "$WORK/phonewave" worktree prune
+  git -C "$WORK/phonewave" worktree add -q --detach "$WORK/src-$pkg" "$commit"
+  echo "$pkg $version is phonewave ${commit:0:12}"
+}
+
+rebuild() {
+  local pkg=$1 version=$2 src pkgdir_root depends
+  checkout "$pkg" "$version" || return 1
+  src=$WORK/src-$pkg/${DIR[$pkg]}
+  # The patches are relative to the service's directory.
+  git -C "$WORK/src-$pkg" -c user.name=berlna -c user.email=berlna@localhost \
+    am -q --3way --directory="${DIR[$pkg]}" "$PATCHES/$pkg"/*.patch || {
+      git -C "$WORK/src-$pkg" am --abort 2>/dev/null || true
+      echo "!! $pkg: the berlna patches no longer apply on $version; keeping the installed build" >&2
+      return 1; }
+  # shellcheck disable=SC1090
+  . "$CARGO_ENV"
+  (cd "$src" && nice cargo test --release --locked -q) \
+    || { echo "!! $pkg: tests fail on $version; keeping the installed build" >&2; return 1; }
+  (cd "$src" && nice cargo build --release --locked -q)
+  depends=$(sed -n 's/^depends=//p' "$WORK/phonewave/image/recipes/$pkg/PKGBUILD")
+  pkgdir_root=$WORK/pkg-$pkg; rm -rf "$pkgdir_root"; mkdir -p "$pkgdir_root"
+  cat > "$pkgdir_root/PKGBUILD" <<EOF
+pkgname=$pkg
+pkgver=${version%-*}
+pkgrel=1.1
+pkgdesc='Phonewave $pkg with the berlna patches'
+arch=(aarch64)
+license=(MIT)
+options=(!strip !debug)
+depends=$depends
+package() { make -C '$src' install DESTDIR="\$pkgdir"; }
+EOF
+  chown -R nobody: "$pkgdir_root"; chmod -R a+rX "$WORK"
+  (cd "$pkgdir_root" && runuser -u nobody -- env HOME="$pkgdir_root" PKGDEST="$pkgdir_root" \
+     makepkg -f --nodeps --noconfirm >/dev/null)
+  pacman -U --noconfirm "$pkgdir_root"/"$pkg"-*.pkg.tar.zst
+}
+
+in_call() {
+  [ "$(user_run busctl --user get-property org.callaudio /org/callaudio \
+        org.callaudio.CallAudio1 Active 2>/dev/null)" = "b true" ]
+}
+
+restart_services() {
+  if in_call; then
+    echo "a call is on: restart dmail and callaudio after it (or reboot)"; return
+  fi
+  systemctl restart dmail
+  user_run systemctl --user restart callaudio messages-notifier
+}
+
+health() {
+  say "Checking the phone"
+  local bad=0
+  ok() { printf '  ok    %s\n' "$1"; }
+  no() { printf '  FAIL  %s\n' "$1"; bad=1; }
+  systemctl is-active -q dmail && ok "dmail running" || no "dmail not running"
+  # This run of dmail only: up to a minute for the network.
+  log() { journalctl -q -o cat \
+    _SYSTEMD_INVOCATION_ID="$(systemctl show dmail -p InvocationID --value)"; }
+  for _ in $(seq 1 60); do
+    log | grep -q 'VoLTE: registered' && log | grep -q 'data session up' && break
+    sleep 1
+  done
+  log | grep -q 'VoLTE: registered' && ok "VoLTE registered" || no "VoLTE not registered"
+  log | grep -q 'data session up' && ok "mobile data up" || no "mobile data not up"
+  user_run systemctl --user is-active -q callaudio && ok "callaudio running" || no "callaudio not running"
+  alsaucm -c 0 list _verbs 2>/dev/null | grep -q 'Voice Call' \
+    && ok "Voice Call audio profile loads" || no "Voice Call audio profile missing"
+  for f in /usr/share/alsa/ucm2/Qualcomm/sm7325/berlna/VoiceCall.conf \
+           /etc/wireplumber/wireplumber.conf.d/61-berlna-call-sink-running.conf \
+           /etc/systemd/system/dmail.service.d/berlna-stop-before-rmtfs.conf \
+           /usr/lib/systemd/system-sleep/berlna-0wifi-unstick \
+           /usr/lib/systemd/system-sleep/berlna-push-wake \
+           /etc/pacman.d/berlna-hold.conf; do
+    [ -e "$f" ] && ok "$f" || no "$f missing"
+  done
+  grep -q 'HPHL Switch' /usr/share/alsa/ucm2/Qualcomm/sm7325/berlna/HiFi.conf \
+    && ok "earpiece audio settings" || no "earpiece settings lost from HiFi.conf"
+  [ "$(pacman-conf IgnorePkg | sort | tr '\n' ' ')" = "callaudio dmail " ] \
+    && ok "dmail and callaudio held" || no "hold not active (pacman-conf IgnorePkg)"
+  for p in "${HELD[@]}"; do
+    pacman -Qkk "$p" 2>/dev/null | grep -q -E '[1-9][0-9]* altered' \
+      && echo "  note  $p: hand-installed binary (pacman -Qkk shows it altered)"
+  done
+  [ "$(systemctl --failed --no-legend | wc -l)" = 0 ] && ok "no failed system units" \
+    || { no "failed units:"; systemctl --failed --no-legend | sed 's/^/        /'; }
+  mapfile -t pacnew < <(find /etc -name '*.pacnew' 2>/dev/null)
+  [ ${#pacnew[@]} = 0 ] || { echo "  note  new default configs to merge:"; printf '        %s\n' "${pacnew[@]}"; }
+  [ $bad = 0 ] && say "All checks passed" || say "Some checks FAILED"
+  return $bad
+}
+
+case $mode in
+  health) health; exit ;;
+  check) plan; exit 0 ;;
+esac
+
+plan
+if [ "$mode" = update ]; then
+  if [ -n "$denial_changes" ] && [ -z "$allow_denial" ]; then
+    echo; echo "Stopping: rerun with --allow-denial to take the denial update."; exit 1
+  fi
+  [ ${#pending[@]} -gt 0 ] || [ ${#rebuilds[@]} -gt 0 ] || { echo "Nothing to do."; health; exit; }
+  ask "Update now?" || exit 1
+  say "Updating"
+  if [ ${#pending[@]} -gt 0 ]; then
+    if [ -n "$yes" ]; then pacman -Su --noconfirm; else pacman -Su; fi
+  fi
+else
+  [ ${#rebuilds[@]} -gt 0 ] || { echo "No held package has a newer build."; exit 0; }
+  ask "Rebuild now?" || exit 1
+fi
+
+failed=
+for r in "${rebuilds[@]}"; do
+  say "Rebuilding ${r%%=*}"
+  rebuild "${r%%=*}" "${r#*=}" || failed=1
+done
+say "Restarting the phone services"
+restart_services
+health || failed=1
+[ -z "$denial_changes" ] || echo "Reminder: rebuild the lock-screen shortcuts plugin (berlna_desktop)."
+[ -z "$failed" ]

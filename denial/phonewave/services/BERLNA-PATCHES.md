@@ -35,7 +35,8 @@ natively (aarch64) with rustup's stable toolchain.
 - State, owner data, not to ship in an image: `/var/lib/dmail/last-position`,
   `~xphone/.local/state/callaudio/volume`.
 
-Before taking an update of either package: rebuild it on the new upstream
+`berlna-update` (devices/berlna/rootfs-extras/update/) does this. By hand:
+before taking an update of either package, rebuild it on the new upstream
 with the patches, install, then test calls (earpiece, speaker), SMS, data and
 a GPS fix.
 
