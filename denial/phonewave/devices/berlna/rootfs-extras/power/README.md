@@ -58,3 +58,19 @@ service response. An early exit makes the wake test inconclusive.
 to light the locked display for alerting banners. Preserve lock preview
 privacy and Do Not Disturb. Remove this override to restore the previous
 default. This setting takes effect once the compositor is running.
+
+## Wi-Fi stuck transmit blocks suspend
+
+**Seen** on 2026-12-21 (boot-29 kernel): ath11k lost one transmit completion
+at 14:53, and all 43 suspend attempts until 16:07 failed after a 5 s wait
+("failed to flush transmit queue, data pkts pending 1", wiphy_suspend -110);
+the phone stayed awake and warm. `nmcli radio wifi off/on` cleared it.
+
+`berlna-0wifi-unstick` goes in `/usr/lib/systemd/system-sleep/` as root, mode
+0755. Before each suspend it looks for that kernel message since its last
+look (this boot only); when found, it restarts the radio and waits up to 15 s
+for wlan0 to reconnect. Its name sorts before `berlna-push-wake`, so the wake
+patterns are armed on the new connections. **Tested** by hand with a marked
+test line in the kernel log: radio restarted and reconnected; runs without the
+message do nothing. A real occurrence still has to be seen; the kernel-side
+cause (the lost completion) is not fixed.

@@ -1,0 +1,36 @@
+#!/bin/sh
+# The WCN6750's firmware (ath11k) now and then never completes one transmit.
+# ath11k's pending count then stays at 1, and every later suspend waits 5 s
+# for it and fails ("failed to flush transmit queue"): the phone stays awake
+# and warm until the Wi-Fi radio restarts.
+#
+# Before each suspend: if the kernel logged that failure since the last look,
+# restart the radio and wait for NetworkManager to reconnect. The name sorts
+# before berlna-push-wake, which arms wake patterns on the live connections.
+
+[ "$1" = pre ] || exit 0
+
+stamp=/run/berlna-wifi-unstick.since
+since=$(cat "$stamp" 2>/dev/null)
+date +%s > "$stamp"
+case "$since" in
+  ''|*[!0-9]*) exit 0 ;;
+esac
+
+journalctl -k -q --no-pager --since "@$since" 2>/dev/null |
+  grep -q 'ath11k.*failed to flush transmit queue' || exit 0
+
+logger -t berlna-wifi-unstick \
+  "Wi-Fi left a transmit unfinished and failed suspend: restarting the radio"
+nmcli radio wifi off || exit 0
+sleep 1
+nmcli radio wifi on
+# Up to 15 s for a connection, so the wake patterns have one to match.
+i=0
+while [ $i -lt 15 ]; do
+  nmcli -t -f DEVICE,STATE device 2>/dev/null | grep -q '^wlan0:connected$' && break
+  sleep 1
+  i=$((i + 1))
+done
+date +%s > "$stamp"
+exit 0
