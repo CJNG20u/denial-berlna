@@ -1298,3 +1298,21 @@ header format of the image's own `dbus-monitor` (format string
 (chime); a new notification plus 5 multi-line updates (1 chime); the same
 app within 10 s (none); suppress-sound (none); the same app after 10 s
 (chime). The image was rebuilt (see below).
+
+**Rebuilt v1.1 (after r25), the one to publish:** it supersedes both v1.1
+tables above. Built from commit 0ee9942, `userdata.img` b85a3a3e0c5c92265ec2286b0d9339ac7ede84e2a78aad2b254a55fb4f1d67ab,
+expanding to 6,804,209,664 bytes with SHA-256 `0b040c9a638c619aef10799012b9e2add5bbedc7e7f9a824da46ff1e6c788276` (`simg2img` and
+the replay agree). berlna-sounds and berlna-webview are byte for byte the
+repo's. No root key, empty machine-id, none of the owner's names. The
+installer dry run sent all 6 pieces byte for byte.
+
+| Piece | Bytes | SHA-256 |
+|---|---:|---|
+| 000.bin | 1,038,451,548 | `84cb29fd6b57eaeb4b6f8ed4404bfcb6652bcf12fd7205107711fed4f806f9f5` |
+| 001.bin | 1,049,747,964 | `6dd52470764ba649af7fbbaeed3a4b03cda8f0a9bc618e80da87369ae9934c24` |
+| 002.bin | 1,065,480,756 | `8ab582bf6fc95c09f0ef6f3ed70163392e38a81760474e9fb84f65eb966f526d` |
+| 003.bin | 1,030,243,064 | `b0efa2dcaf33d95e726de36a45c9ebbcda798b92d84bd03cca7f19bacaa461a3` |
+| 004.bin | 1,033,352,032 | `e4579c790d0390cfbde2742cf7ffbbcc7bb41d74d495baa1863e9e35aba7770d` |
+| 005.bin | 849,072,396 | `f8960d35453bdeadd47c1df920b1fe001ba643510940abd496d9f0a8e140005f` |
+
+**r26: READY** for publishing v1.1. No blocking findings.

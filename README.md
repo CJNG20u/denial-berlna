@@ -7,7 +7,7 @@ kernel. You can use it as a daily phone: calls, texts, mobile data, GPS,
 the fingerprint reader and the camera work, with the Play Store for Android
 apps.
 
-**[⬇ Download and install: release v1](https://github.com/CJNG20u/denial-berlna/releases/tag/edge2021-v1)**
+**[⬇ Download and install: release v1](https://github.com/CJNG20u/denial-berlna/releases/tag/edge2021-v1.1)**
 
 This project isn't affiliated with Motorola, Qualcomm or the Denial
 project.
@@ -32,12 +32,12 @@ project.
 edge 20 / edge (2022) / edge+, locked bootloaders, and other Android builds.
 (T1RMS33.1-110-17-12 is accepted by the installer but not tested.) Check
 your model and build in Settings > About phone before installing. The
-[release page](https://github.com/CJNG20u/denial-berlna/releases/tag/edge2021-v1)
+[release page](https://github.com/CJNG20u/denial-berlna/releases/tag/edge2021-v1.1)
 explains how.
 
 ## Install
 
-Everything is on the [release page](https://github.com/CJNG20u/denial-berlna/releases/tag/edge2021-v1):
+Everything is on the [release page](https://github.com/CJNG20u/denial-berlna/releases/tag/edge2021-v1.1):
 download the 12 files and Google's platform-tools, and run `install.bat` on
 Windows (or `./install.sh` on Linux or macOS) twice. It takes about 15
 minutes and **erases the phone**. The installer checks the phone and the
