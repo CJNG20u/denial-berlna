@@ -7,7 +7,7 @@ kernel. You can use it as a daily phone: calls, texts, mobile data, GPS,
 the fingerprint reader and the camera work, with the Play Store for Android
 apps.
 
-**[⬇ Download and install: release v1](https://github.com/CJNG20u/denial-berlna/releases/tag/edge2021-v1.1)**
+**[⬇ Download and install: release v1.1](https://github.com/CJNG20u/denial-berlna/releases/tag/edge2021-v1.1)**
 
 This project isn't affiliated with Motorola, Qualcomm or the Denial
 project.
