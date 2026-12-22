@@ -14,7 +14,7 @@ run on the phone.
 | Storage | Not enabled. Installing to `userdata` erases Android's data and needs the owner's approval after recovery readiness |
 | Wi-Fi, Bluetooth, audio, modem, sensors, camera, charging | Not started. See the denial-berlna hardware roadmap |
 
-`rootfs/usr/share/berlna/outputs.conf` uses scale 2.75 for about 395 ppi. That
+`rootfs/usr/share/berlna/outputs.conf` uses scale 2 (200%, the owner's choice; 395 ppi). That
 value is an **Assumption** until the panel's size is measured on the device.
 `boot/tail/denial/outputs.conf` is the same panel selection for Phonewave's boot
 tail.

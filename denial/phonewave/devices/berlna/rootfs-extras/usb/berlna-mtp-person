@@ -1,0 +1,6 @@
+#!/bin/sh
+# The phone's person, as Denial runs it: "USER UID GID HOME", or nothing
+# before setup has made an account (Denial then runs as denial-setup).
+u=$(sed -n 's/^User=//p' /etc/systemd/system/denial.service.d/user.conf 2>/dev/null | tail -1)
+[ -n "$u" ] && [ "$u" != denial-setup ] || exit 0
+getent passwd "$u" | awk -F: '{ print $1, $3, $4, $6 }'

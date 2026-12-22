@@ -1,7 +1,9 @@
 #!/usr/bin/env bash
 # Build the Motorola edge 2021's boot image: the kernel, the early userspace,
-# then the filesystem image/boot-tail packs with the kernel's modules, the
-# firmware no partition holds and tail/. The phone has no init_boot
+# then the filesystem image/boot-tail packs with the kernel's modules and
+# tail/. No firmware of the phone's: at every start the early userspace binds
+# it in from the phone's own partitions (tail/stock-firmware.conf, through
+# this folder's stock-firmware, Phonewave's image/stock-firmware with joins). The phone has no init_boot
 # partition, so the ramdisk image/init-boot packs rides in boot, behind the
 # kernel. devices/boot/android-gki in linux-perpetua writes the image from the
 # phone's own boot image (Android boot header v3); no device access.
@@ -30,17 +32,12 @@ trap 'rm -rf "$work"' EXIT
 device=$work/device
 mkdir "$device"
 cp -a "$here/tail/." "$device/"
-# Firmware no partition of the phone holds: the touch controller's, which
-# the driver loads into it at every start (novatek/), and the loudspeaker
-# amplifier's register list (aw882xx_spk_reg.bin, stock vendor/firmware).
-# Without them touch and sound do not work: stop.
-fw=$vault/firmware
-[ -d "$fw/tail" ] || { echo "the device firmware is missing from $fw/tail" >&2; exit 1; }
-(cd "$fw/tail" && sha256sum -c --quiet ../tail.sha256)
-mkdir -p "$device/firmware"
-cp -a "$fw/tail/." "$device/firmware/"
-
-"$top/image/boot-tail" "$release" "$device" "$work/tail.erofs"
+# image/boot-tail installs the stock-firmware beside it: run it from a copy
+# beside berlna's, which joins split images (the fingerprint's trusted app).
+mkdir "$work/image"
+cp "$top/image/boot-tail" "$work/image/"
+install -m755 "$here/stock-firmware" "$work/image/stock-firmware"
+"$work/image/boot-tail" "$release" "$device" "$work/tail.erofs"
 if [ -n "${PHONEWAVE_RAMDISK:-}" ]; then
   cp "$PHONEWAVE_RAMDISK" "$work/ramdisk.lz4"
 else

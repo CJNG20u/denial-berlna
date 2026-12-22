@@ -1,0 +1,55 @@
+#!/usr/bin/env bash
+# Build the berlna install image: Phonewave's image/build (published Denial,
+# Droidloom), plus berlna-layer's fixes, packed as image/build packs it.
+#
+# Usage: build-image PHONEWAVE OUT [--pre-release KEY.pub] [--no-gapps]
+#   PHONEWAVE      a checkout of github.com/denialwm/phonewave
+#   OUT            where userdata.img and its log go
+#   --pre-release  root may log in with KEY.pub over SSH (never published)
+#   --no-gapps     leave out droidloom-gapps (Google's apps and the Play
+#                  Store, which Denial's own image includes)
+#
+# Environment: BERLNA_PKGS (dmail and callaudio built by
+# `berlna-update --package ... --out DIR`), BERLNA_BIN (umtprd and the
+# berlna-fingerprint/ stash), PHONEWAVE_CACHE (image/build's cache).
+#
+# image/build is run from a copy with three changes, checked below: no shared
+# init_boot (berlna's boot image carries its own early userspace),
+# berlna-layer just before the root is packed, and a filesystem with 5 %
+# headroom instead of 25 %: the install writes the whole filesystem, empty
+# space included, and berlna's root grows to the partition at first start
+# (x-systemd.growfs), so the headroom only has to last until then.
+set -euo pipefail
+here=$(cd "$(dirname "$0")" && pwd)
+pw=$(cd "${1:?usage: build-image PHONEWAVE OUT}" && pwd); out=${2:?usage: build-image PHONEWAVE OUT}
+shift 2
+key= gapps=1
+while [ $# -gt 0 ]; do
+  case $1 in
+    --pre-release) key=$(cat "${2:?--pre-release KEY.pub}"); shift 2 ;;
+    --no-gapps) gapps=0; shift ;;
+    *) echo "unknown option $1" >&2; exit 2 ;;
+  esac
+done
+: "${BERLNA_PKGS:?}" "${BERLNA_BIN:?}" "${PHONEWAVE_CACHE:?}"
+mkdir -p "$out"
+
+b=$pw/image/build-berlna
+sed -e 's|^  "\$here/init-boot" --check$|  : # berlna: no shared init_boot|' \
+    -e 's|^  "\$here/init-boot" "\$out/init_boot.img" \${dev_access:+--dev-access}$|  : # berlna: no shared init_boot|' \
+    -e 's|^  umount -R "\$root/dev" "\$root/proc" "\$root/run" "\$root/tmp"$|  BERLNA_PACMAN="$out/pacman.conf $gnupg $shared/pkg" "$BERLNA_LAYER" "$root"\n&|' \
+    -e 's|^  size=\$((size + size / 4 + 256))$|  size=$((size + size / 20 + 256)) # berlna: grows at first start|' \
+    "$pw/image/build" > "$b"
+chmod +x "$b"
+[ "$(diff "$pw/image/build" "$b" | grep -c '^>')" = 4 ] && grep -q 'BERLNA_LAYER' "$b" &&
+  grep -q 'size / 20 + 256)) # berlna' "$b" ||
+  { echo "image/build changed: its berlna copy needs a look" >&2; diff "$pw/image/build" "$b" >&2; exit 1; }
+
+export BERLNA_LAYER=$here/berlna-layer BERLNA_DEVICE=$(dirname "$here")
+export BERLNA_SERVICES=$(cd "$here/../../../services" && pwd) BERLNA_SSH_KEY=$key BERLNA_GAPPS=$gapps
+"$b" --published --droidloom
+img=$PHONEWAVE_CACHE/image/out/userdata.img
+mv "$img" "$out/userdata.img"
+cp "$PHONEWAVE_CACHE/image/out/pacman.log" "$out/"
+git -C "$pw" rev-parse HEAD > "$out/phonewave.commit"
+(cd "$out" && sha256sum userdata.img > userdata.img.sha256 && ls -l userdata.img && cat userdata.img.sha256)

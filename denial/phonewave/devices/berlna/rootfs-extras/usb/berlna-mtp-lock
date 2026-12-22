@@ -1,8 +1,14 @@
 #!/bin/bash
-# berlna: MTP storage visible only while the phone is unlocked.
+# berlna: MTP storage visible only while the phone's person has it unlocked.
+# When setup makes the person's account, MTP restarts to share their home.
 prev=""
 while true; do
-  s=$(loginctl list-sessions --no-legend | awk "\$3==\"xphone\"{print \$1}" | head -1)
+  read -r user _ _ home < <(/usr/local/bin/berlna-mtp-person)
+  if [ -n "$home" ] && [ "$home" != "$(cat /run/berlna-mtp/home 2>/dev/null)" ]; then
+    systemctl --no-block restart berlna-mtp.service
+    exit 0
+  fi
+  s=$( [ -n "$user" ] && loginctl list-sessions --no-legend | awk -v u="$user" '$3==u{print $1}' | head -1)
   h=$( [ -n "$s" ] && loginctl show-session "$s" -p LockedHint --value || echo yes)
   if [ "$h" != "$prev" ]; then
     if [ "$h" = no ]; then /usr/local/bin/umtprd -cmd:unlock; else /usr/local/bin/umtprd -cmd:lock; fi

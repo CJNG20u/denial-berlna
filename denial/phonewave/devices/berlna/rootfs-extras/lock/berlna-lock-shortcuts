@@ -1,0 +1,38 @@
+#!/bin/sh
+# berlna-lock-shortcuts: give this person's Denial desktop the berlna lock
+# screen (flashlight and camera shortcuts, no battery line under the clock,
+# larger PIN keys). Denial's plugins are built per person, from the
+# denial-plugin-manager kit that matches the installed denial, so this runs
+# in the person's session (berlna-lock-shortcuts.service) and builds once per
+# denial version. The first build downloads Flutter packages from pub.dev:
+# without a network it fails and the service tries again later.
+# Undo: denial-plugins undo (or remove berlna_desktop, add denial_desktop,
+# apply) and `systemctl --user mask berlna-lock-shortcuts`.
+set -eu
+src=/usr/local/share/berlna/lock-shortcuts
+state=${XDG_STATE_HOME:-$HOME/.local/state}/berlna
+plugin=${XDG_DATA_HOME:-$HOME/.local/share}/berlna/berlna_desktop
+stamp=$state/lock-shortcuts
+want="$(pacman -Q denial denial-plugin-manager | tr '\n' ' ')$(cat "$src/make-plugin.py" "$src/lock_shortcuts.dart" | sha256sum | cut -c1-16)"
+mkdir -p "$state"
+if [ -f "$stamp" ] && [ "$(cat "$stamp")" = "$want" ] &&
+   denial-plugins list 2>/dev/null | grep -q berlna_desktop; then
+	# The home is encrypted and locked when Denial starts, so Denial starts on
+	# its built-in desktop (and the boot image's display scale). This service
+	# runs after the PIN unlock: apply again to load this person's desktop.
+	echo "berlna-lock-shortcuts: already built for $want; applying"
+	exec denial-plugins apply
+fi
+getent hosts pub.dev >/dev/null || { echo "berlna-lock-shortcuts: no network yet"; exit 75; }
+denial-plugins prepare >/dev/null
+kit=$(python3 -c 'import json,os,sys; c=json.load(open(os.path.expanduser(sys.argv[1]))); print(os.path.dirname(c["runtime"]))' \
+	"${XDG_STATE_HOME:-$HOME/.local/state}/denial/plugins/configuration.json")
+python3 -I "$src/make-plugin.py" "$kit" "$plugin" "$src/lock_shortcuts.dart"
+# A berlna_desktop from elsewhere (an older hand build) is replaced.
+denial-plugins remove berlna_desktop >/dev/null 2>&1 || true
+denial-plugins add "$plugin"
+# Already off on a second run: not an error.
+denial-plugins remove denial_desktop || true
+denial-plugins apply
+echo "$want" > "$stamp"
+echo "berlna-lock-shortcuts: built and applied for $want"

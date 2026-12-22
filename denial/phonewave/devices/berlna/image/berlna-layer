@@ -1,0 +1,134 @@
+#!/usr/bin/env bash
+# berlna-layer ROOT: add the Motorola edge 2021 (berlna) fixes to a Denial
+# image root, made by Phonewave's image/build. build-image runs it inside
+# image/build's namespace, just before the root is packed: as the root's own
+# root, with QEMU registered for the ARM install scripts.
+#
+# Environment (build-image sets it):
+#   BERLNA_DEVICE    this folder's parent (devices/berlna)
+#   BERLNA_SERVICES  the patched services' folder (services/, beside devices/)
+#   BERLNA_PKGS      the berlna builds of dmail and callaudio (pkgrel 1.1)
+#   BERLNA_BIN       hand-built programs: umtprd, berlna-fingerprint/
+#   BERLNA_PACMAN    image/build's pacman.conf, gnupg and package cache:
+#                    "CONF GPGDIR CACHEDIR"
+#   BERLNA_SSH_KEY   optional: a public key for root, a pre-release only
+#   BERLNA_GAPPS     0 removes droidloom-gapps (Google's apps, the Play
+#                    Store); else kept, as in Denial's own image
+#
+# Nothing of one person or one phone goes in: no account, Wi-Fi, keys (but
+# BERLNA_SSH_KEY), machine-id or firmware. The phone's own firmware comes
+# from its partitions at every start (the boot image's stock-firmware).
+set -euo pipefail
+root=${1:?usage: berlna-layer ROOT}
+dev=${BERLNA_DEVICE:?} svc=${BERLNA_SERVICES:?} pkgs=${BERLNA_PKGS:?} bin=${BERLNA_BIN:?}
+read -r conf gpgdir cachedir <<<"${BERLNA_PACMAN:?}"
+say() { echo "berlna-layer: $*"; }
+
+# 1. dmail and callaudio with the berlna patches, held so updates keep them.
+say "dmail and callaudio with the berlna patches"
+pacman -r "$root" --config "$conf" --gpgdir "$gpgdir" --cachedir "$cachedir" \
+  --hookdir "$root/etc/pacman.d/hooks" --noconfirm -U "$pkgs"/dmail-*-1.1-aarch64.pkg.tar.zst \
+  "$pkgs"/callaudio-*-1.1-aarch64.pkg.tar.zst
+[ "${BERLNA_GAPPS:-1}" != 0 ] || {
+  if chroot "$root" pacman -Q droidloom-gapps >/dev/null 2>&1; then
+    say "removing droidloom-gapps (--no-gapps)"
+    chroot "$root" pacman -R --noconfirm droidloom-gapps >/dev/null
+  fi
+}
+
+# 1b. Everyday apps Denial's image leaves out: a web browser, a file manager
+# and a video player (mpv, whose berlna settings step 4 installs).
+# image/build leaves the root without sync databases: fetch them for these
+# installs (minutes after image/build's own sync), drop them again below.
+say "apps: chromium, nautilus, mpv"
+pacman -r "$root" --config "$conf" --gpgdir "$gpgdir" --cachedir "$cachedir" \
+  --hookdir "$root/etc/pacman.d/hooks" --noconfirm --needed -Sy chromium nautilus mpv
+
+# 2. The berlna files: the hold, audio, the modem's clean stop, Wi-Fi, the
+# locked start, the earpiece's UCM.
+say "berlna files"
+cp -a "$dev/rootfs/." "$root/"
+grep -q 'berlna-hold.conf' "$root/etc/pacman.conf" ||
+  sed -i '/^Include = \/etc\/pacman.d\/phonewave-noextract.conf$/a Include = /etc/pacman.d/berlna-hold.conf' \
+    "$root/etc/pacman.conf"
+grep -q '^Include = /etc/pacman.d/berlna-hold.conf$' "$root/etc/pacman.conf" ||
+  { echo "berlna-layer: the hold is not in pacman.conf's [options]" >&2; exit 1; }
+cp -a "$svc/audio/ucm/ucm2/." "$root/usr/share/alsa/ucm2/"
+
+# 3. Power: Wi-Fi unstuck before suspend, a wake for push.
+x=$dev/rootfs-extras
+install -Dm755 -t "$root/usr/lib/systemd/system-sleep" "$x/power/berlna-0wifi-unstick" "$x/power/berlna-push-wake"
+
+# 4. USB: MTP file sharing beside Denial's network and serial, the
+# "connected to a computer" notification, screen-record's encoder settings.
+install -Dm755 -t "$root/usr/local/bin" "$x/usb/berlna-mtp-gadget" "$x/usb/berlna-mtp-lock" \
+  "$x/usb/berlna-mtp-person" "$x/usb/berlna-mtp-config" "$x/usb/berlna-usb-notify" "$bin/umtprd"
+install -Dm755 "$x/usb/ffmpeg-screen-record-wrapper" "$root/usr/local/bin/ffmpeg"
+install -Dm644 -t "$root/usr/local/share/berlna" "$x/usb/umtprd.conf.in"
+install -Dm644 -t "$root/etc/systemd/system" "$x/usb/berlna-mtp.service" "$x/usb/berlna-mtp-lock.service"
+install -Dm644 -t "$root/etc/systemd/user" "$x/usb/berlna-usb-notify.service"
+mkdir -p "$root/etc/systemd/system/multi-user.target.wants" "$root/etc/systemd/system/berlna-mtp.service.wants" \
+  "$root/etc/systemd/user/graphical-session.target.wants"
+ln -sf /etc/systemd/system/berlna-mtp.service "$root/etc/systemd/system/multi-user.target.wants/"
+ln -sf /etc/systemd/system/berlna-mtp-lock.service "$root/etc/systemd/system/berlna-mtp.service.wants/"
+ln -sf /etc/systemd/user/berlna-usb-notify.service "$root/etc/systemd/user/graphical-session.target.wants/"
+install -Dm644 "$x/mpv.conf" "$root/etc/mpv/mpv.conf"
+
+# 5. Fingerprint: the Egis worker, libfprint and secure storage built for
+# berlna, and the pacman hook that puts them back after an update.
+say "fingerprint"
+fp=$bin/berlna-fingerprint
+(cd "$fp" && sed 's#  */.*/#  #' SHA256SUMS | sha256sum -c --quiet)
+install -Dm644 -t "$root/usr/local/lib/berlna-fingerprint" "$fp/SHA256SUMS"
+install -Dm755 -t "$root/usr/local/lib/berlna-fingerprint" "$fp/libfprint-2.so.2.0.0" \
+  "$fp/qseecom-secure-storage" "$fp/egis-worker"
+install -Dm644 -t "$root/etc/pacman.d/hooks" "$svc/fingerprint/egis/pacman/90-berlna-fingerprint.hook"
+install -Dm755 -t "$root/usr/local/bin" "$svc/fingerprint/egis/pacman/berlna-fingerprint-restore"
+chroot "$root" /usr/local/bin/berlna-fingerprint-restore
+
+# 6. Updates that keep the fixes: berlna-update and the patches it applies.
+install -Dm755 -t "$root/usr/local/bin" "$x/update/berlna-update"
+for p in dmail callaudio; do
+  d=$(case $p in dmail) echo modem/dmail ;; callaudio) echo audio/callaudio ;; esac)
+  install -Dm644 -t "$root/usr/local/share/berlna/patches/$p" "$svc/$d"/*.patch
+done
+# git am needs an author: the patches' own is a person's name and address.
+sed -i 's/^From: .*/From: berlna <berlna@localhost>/' "$root"/usr/local/share/berlna/patches/*/*.patch
+
+# 7. A carrier's data settings, off until chosen (berlna-update's README).
+install -Dm644 -t "$root/usr/local/share/berlna/apn" "$dev/image/apn/"*.toml
+
+# 8. The berlna lock screen (flashlight and camera shortcuts): built per
+# person on their first session by Denial's plugin manager (needs a network
+# once; it matches the installed denial).
+say "lock-screen shortcuts"
+pacman -r "$root" --config "$conf" --gpgdir "$gpgdir" --cachedir "$cachedir" \
+  --hookdir "$root/etc/pacman.d/hooks" --noconfirm --needed -S denial-plugin-manager
+ls_src=$dev/../../shell/lock-shortcuts
+install -Dm644 -t "$root/usr/local/share/berlna/lock-shortcuts" "$ls_src/make-plugin.py" "$ls_src/lock_shortcuts.dart"
+install -Dm755 -t "$root/usr/local/bin" "$x/lock/berlna-lock-shortcuts"
+install -Dm644 -t "$root/etc/systemd/user" "$x/lock/berlna-lock-shortcuts.service"
+ln -sf /etc/systemd/user/berlna-lock-shortcuts.service "$root/etc/systemd/user/graphical-session.target.wants/"
+
+# 8b. Sounds: Denial plays none, so berlna adds an original notification chime
+# and ringtone (made here, public domain) and a user service that plays them
+# for dmail's SMS and incoming calls and for app notifications.
+say "notification and ringtone sounds"
+python3 -I "$x/sounds/make-sounds.py" "$(mkdir -p "$root/usr/local/share/berlna/sounds" && echo "$root/usr/local/share/berlna/sounds")"
+chmod 644 "$root"/usr/local/share/berlna/sounds/*.wav
+install -Dm755 -t "$root/usr/local/bin" "$x/sounds/berlna-sounds"
+install -Dm644 -t "$root/etc/systemd/user" "$x/sounds/berlna-sounds.service"
+ln -sf /etc/systemd/user/berlna-sounds.service "$root/etc/systemd/user/graphical-session.target.wants/"
+
+# 9. A pre-release: root's key, for diagnosis over USB and Wi-Fi SSH.
+if [ -n "${BERLNA_SSH_KEY:-}" ]; then
+  say "pre-release: root's SSH key"
+  install -Dm600 /dev/stdin "$root/etc/ssh/authorized_keys.d/root" <<<"$BERLNA_SSH_KEY"
+fi
+
+# Nothing of the build host or the phone used to make it.
+: > "$root/etc/machine-id"
+rm -rf "$root"/etc/ssh/ssh_host_* "$root"/var/cache/pacman/pkg/* "$root"/var/lib/pacman/sync/*
+# The build's log names the build host's folders.
+: > "$root/var/log/pacman.log"
+say "done"

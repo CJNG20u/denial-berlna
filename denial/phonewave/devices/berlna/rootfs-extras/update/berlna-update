@@ -7,6 +7,9 @@
 #   berlna-update --health   run the after-update checks only
 #   --yes                    do not ask
 #   --allow-denial           go on when the update includes the denial shell
+#   berlna-update --package NAME=VERSION... --out DIR
+#                            build berlna packages of those upstream versions
+#                            into DIR, installing nothing (for an image)
 #
 # dmail and callaudio are held (/etc/pacman.d/berlna-hold.conf). When Denial
 # publishes a newer build of one, this checks out the phonewave commit that
@@ -19,16 +22,23 @@ REPO=https://github.com/denialwm/phonewave
 WORK=/var/cache/berlna-update
 PATCHES=/usr/local/share/berlna/patches
 CARGO_ENV=/root/.cargo/env
-DESKTOP_USER=xphone
+# The phone's person: the account Denial runs as (first-user names it).
+# (denial-setup, before setup has made one, is not a person.)
+DESKTOP_USER=$(sed -n 's/^User=//p' /etc/systemd/system/denial.service.d/user.conf 2>/dev/null | tail -1 || true)
+[ "$DESKTOP_USER" != denial-setup ] || DESKTOP_USER=
+DESKTOP_USER=${DESKTOP_USER:-$(getent passwd 1000 | cut -d: -f1 || true)}
 declare -A DIR=([dmail]=services/modem/dmail [callaudio]=services/audio/callaudio)
 HELD=(dmail callaudio)
 
-mode=update yes= allow_denial=
-for a; do
+mode=update yes= allow_denial= out= packages=()
+while [ $# -gt 0 ]; do
+  a=$1; shift
   case $a in
+    --package) mode=package; packages+=("${1:?--package NAME=VERSION}"); shift ;;
+    --out) out=${1:?--out DIR}; shift ;;
     --check) mode=check ;; --rebuild) mode=rebuild ;; --health) mode=health ;;
     --yes) yes=1 ;; --allow-denial) allow_denial=1 ;;
-    -h|--help) sed -n '2,19p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    -h|--help) sed -n '2,/^set -euo/{/^#/p}' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     *) echo "unknown option: $a" >&2; exit 2 ;;
   esac
 done
@@ -97,6 +107,26 @@ checkout() {
   echo "$pkg $version is phonewave ${commit:0:12}"
 }
 
+# What a rebuild needs and a phone does not carry: base-devel (make,
+# fakeroot, a C compiler and pkg-config, for makepkg and the crates' native
+# parts) and Rust through rustup (root's stable toolchain). Installed from
+# the phone's current package lists, after the update when there is one.
+tools() {
+  local need=()
+  for t in make fakeroot cc pkg-config; do
+    command -v $t >/dev/null || { need+=(base-devel); break; }
+  done
+  [ -f "$CARGO_ENV" ] || command -v rustup >/dev/null || need+=(rustup)
+  if [ ${#need[@]} -gt 0 ]; then
+    say "Installing the build tools: ${need[*]}"
+    pacman -S --needed --noconfirm "${need[@]}" || return 1
+  fi
+  if [ ! -f "$CARGO_ENV" ]; then
+    HOME=/root rustup default stable || return 1
+    printf 'export PATH="$HOME/.cargo/bin:$PATH"\n' > "$CARGO_ENV"
+  fi
+}
+
 rebuild() {
   local pkg=$1 version=$2 src pkgdir_root depends
   checkout "$pkg" "$version" || return 1
@@ -107,7 +137,9 @@ rebuild() {
       git -C "$WORK/src-$pkg" am --abort 2>/dev/null || true
       echo "!! $pkg: the berlna patches no longer apply on $version; keeping the installed build" >&2
       return 1; }
+  tools || return 1
   # shellcheck disable=SC1090
+  export HOME=${HOME:-/root}  # rustup's env needs it; a systemd unit has none
   . "$CARGO_ENV"
   (cd "$src" && nice cargo test --release --locked -q) \
     || { echo "!! $pkg: tests fail on $version; keeping the installed build" >&2; return 1; }
@@ -128,7 +160,11 @@ EOF
   chown -R nobody: "$pkgdir_root"; chmod -R a+rX "$WORK"
   (cd "$pkgdir_root" && runuser -u nobody -- env HOME="$pkgdir_root" PKGDEST="$pkgdir_root" \
      makepkg -f --nodeps --noconfirm >/dev/null)
-  pacman -U --noconfirm "$pkgdir_root"/"$pkg"-*.pkg.tar.zst
+  if [ -n "$out" ]; then
+    install -m644 -t "$out" "$pkgdir_root"/"$pkg"-*.pkg.tar.zst
+  else
+    pacman -U --noconfirm "$pkgdir_root"/"$pkg"-*.pkg.tar.zst
+  fi
 }
 
 # A consistent copy of dmail's state, messages included, before a new dmail
@@ -201,6 +237,15 @@ health() {
 }
 
 case $mode in
+  package)
+    [ -n "$out" ] || { echo "--package needs --out DIR" >&2; exit 2; }
+    mkdir -p "$out"; failed=
+    for r in "${packages[@]}"; do
+      [ -n "${DIR[${r%%=*}]:-}" ] || { echo "not a berlna package: ${r%%=*}" >&2; exit 2; }
+      say "Building ${r%%=*} ${r#*=}"
+      rebuild "${r%%=*}" "${r#*=}" || failed=1
+    done
+    ls -l "$out"; [ -z "$failed" ]; exit ;;
   health) health; exit ;;
   check) plan; exit 0 ;;
 esac

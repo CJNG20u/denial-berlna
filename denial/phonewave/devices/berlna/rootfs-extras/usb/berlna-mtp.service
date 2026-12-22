@@ -4,7 +4,8 @@ After=usb-gadget.target systemd-logind.service
 
 [Service]
 ExecStartPre=/bin/sh -c "mkdir -p /sys/kernel/config/usb_gadget/phone/functions/ffs.mtp /dev/ffs-mtp; mountpoint -q /dev/ffs-mtp || mount -t functionfs mtp /dev/ffs-mtp"
-ExecStart=/usr/local/bin/umtprd
+ExecStartPre=/usr/local/bin/berlna-mtp-config
+ExecStart=/usr/local/bin/umtprd -conf /run/berlna-mtp/umtprd.conf
 ExecStartPost=/usr/local/bin/berlna-mtp-gadget add
 ExecStopPost=/usr/local/bin/berlna-mtp-gadget remove
 Restart=on-failure

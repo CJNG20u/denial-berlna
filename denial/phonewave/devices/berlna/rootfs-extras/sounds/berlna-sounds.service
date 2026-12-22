@@ -1,0 +1,13 @@
+[Unit]
+Description=berlna: notification chime and ringtone
+ConditionUser=!denial-setup
+After=graphical-session.target pipewire.service
+PartOf=graphical-session.target
+
+[Service]
+ExecStart=/usr/local/bin/berlna-sounds
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=graphical-session.target

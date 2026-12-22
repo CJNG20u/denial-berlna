@@ -13,7 +13,21 @@ reads the LED back. The camera opens the unlock prompt and
 starts the Camera app once the session unlocks (up to 60 s); Denial shows only
 the calls app over the lock screen.
 
-## Build on the phone (as the desktop user)
+## In the berlna image: automatic
+
+The image ships `denial-plugin-manager`, `make-plugin.py` and
+`lock_shortcuts.dart` (in `/usr/local/share/berlna/lock-shortcuts`), and a
+user service, `berlna-lock-shortcuts.service`
+(`devices/berlna/rootfs-extras/lock/`). On each session start the service
+checks a stamp (the denial and plugin-manager versions, plus a hash of the
+two sources). When the stamp is stale, it does steps 1-4 below with
+`make-plugin.py` and applies them. The first build needs a network: it
+downloads Flutter packages from pub.dev. Without one, the service retries
+every 5 minutes. Denial's setup account is skipped. After a `denial` update
+the stamp no longer matches, so the next session rebuilds. To turn it off:
+`denial-plugins undo`, then `systemctl --user mask berlna-lock-shortcuts`.
+
+## Build on the phone by hand (as the desktop user)
 
 1. `sudo pacman -S denial-plugin-manager` (must match the `denial` version), then
    `denial-plugins prepare`.

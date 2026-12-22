@@ -1,0 +1,15 @@
+#!/bin/sh
+# Write umtprd's configuration for the phone's person: their home, shown
+# while unlocked. Before setup has made an account, an empty folder.
+set -e
+mkdir -p /run/berlna-mtp
+set -- $(/usr/local/bin/berlna-mtp-person)
+if [ $# = 4 ]; then
+	home=$4 uid=$2 gid=$3
+else
+	mkdir -p /run/berlna-mtp/empty
+	home=/run/berlna-mtp/empty uid=0 gid=0
+fi
+sed -e "s|@HOME@|$home|g" -e "s|@UID@|$uid|g" -e "s|@GID@|$gid|g" \
+	/usr/local/share/berlna/umtprd.conf.in > /run/berlna-mtp/umtprd.conf
+echo "$home" > /run/berlna-mtp/home

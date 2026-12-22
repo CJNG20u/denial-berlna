@@ -1,0 +1,17 @@
+[Unit]
+Description=Build the berlna lock screen (flashlight and camera shortcuts) for this desktop
+# Not for Denial's setup account; once per denial version (the script checks).
+ConditionUser=!denial-setup
+After=graphical-session.target
+StartLimitIntervalSec=0
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/bin/berlna-lock-shortcuts
+# No network yet, or a failed build: try again in five minutes.
+Restart=on-failure
+RestartSec=300
+Nice=10
+
+[Install]
+WantedBy=graphical-session.target

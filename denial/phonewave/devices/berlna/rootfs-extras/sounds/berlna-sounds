@@ -1,0 +1,197 @@
+#!/usr/bin/python3 -I
+"""berlna-sounds: notification chime and ringtone for Denial on the edge 2021.
+
+Denial itself plays no sounds. This user service listens for:
+  * dmail's incoming calls (org.dmail.Voice1 Calls on the system bus):
+    the ringtone loops while a call is "incoming";
+  * dmail's new SMS (org.dmail.Messages1 MessageReceived) and desktop
+    notifications from apps (org.freedesktop.Notifications Notify): one chime.
+No chime during a call; chimes closer than 1.5 s together play once.
+"""
+import re, subprocess, threading, time
+
+SOUNDS = "/usr/local/share/berlna/sounds"
+CHIME = f"{SOUNDS}/notification.wav"
+RING = f"{SOUNDS}/ringtone.wav"
+
+def stop_player(proc):
+    proc.terminate()
+    try:
+        proc.wait(timeout=2)
+    except subprocess.TimeoutExpired:
+        proc.kill()
+        try:
+            proc.wait(timeout=2)
+        except subprocess.TimeoutExpired:
+            pass  # unkillable (D state): leave it, don't hang the ring
+
+
+class Ring:
+    """One ringing call: its own stop signal and its own player process."""
+
+    def __init__(self, owner):
+        self.owner = owner
+        self.stop = threading.Event()
+        threading.Thread(target=self.run, daemon=True).start()
+
+    def run(self):
+        # Bounded: at most RING_MAX seconds, a pause after a failed play, give
+        # up after 3 failures, and stop as soon as dmail no longer reports an
+        # incoming call (rechecked after every play, not only on signals).
+        started = time.monotonic()
+        failures = 0
+        proc = None
+        print("ringing", flush=True)
+        try:
+            while not self.stop.is_set() and time.monotonic() - started < RING_MAX and failures < 3:
+                t = time.monotonic()
+                try:
+                    proc = subprocess.Popen(["pw-play", "--media-role=Phone", "--volume=0.22", RING],
+                                            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                except OSError:
+                    proc = None
+                while proc is not None and proc.poll() is None:
+                    if self.stop.wait(0.5) or time.monotonic() - started >= RING_MAX:
+                        break
+                if proc is not None and proc.poll() is None:
+                    stop_player(proc)
+                    break
+                if proc is None or proc.returncode != 0 or time.monotonic() - t < 1.0:
+                    failures += 1
+                    if self.stop.wait(2):
+                        break
+                if not incoming_now():
+                    break
+        finally:
+            if proc is not None and proc.poll() is None:
+                stop_player(proc)
+            self.owner.ring_ended(self)
+            print("ring stop", flush=True)
+
+
+class Sounds:
+    def __init__(self):
+        self.ring = None      # the current Ring, if any
+        self.rung = False     # this incoming call has had its ring (don't restart it)
+        self.in_call = False
+        self.last_chime = 0.0
+        self.lock = threading.Lock()
+
+    def chime(self, why):
+        # Only the dmail watcher changes the call state. Here a remembered call
+        # is only double-checked, read-only, so a stale call can't keep chimes
+        # silent and a late answer can't overwrite newer state.
+        with self.lock:
+            ringing, in_call = self.ring is not None, self.in_call
+        if ringing:
+            return
+        if in_call:
+            text = calls_now()
+            if text is not None and set(re.findall(r"'([a-z]+)'", text)) & CALL_STATES:
+                return
+        with self.lock:
+            now = time.monotonic()
+            if self.ring is not None or now - self.last_chime < 1.5:
+                return
+            self.last_chime = now
+        print(f"chime: {why}", flush=True)
+        try:
+            subprocess.Popen(["pw-play", "--media-role=Notification", "--volume=0.15", CHIME],
+                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        except OSError:
+            pass
+
+    def ring_ended(self, ring):
+        with self.lock:
+            if self.ring is ring:
+                self.ring = None
+
+    def calls(self, text):
+        # text: dmail's Calls value as gdbus prints it, e.g. [(byte 0x01, '…', 'incoming', …)]
+        states = set(re.findall(r"'([a-z]+)'", text))
+        ringing = "incoming" in states
+        with self.lock:
+            self.in_call = bool(states & CALL_STATES)
+            if not ringing:
+                self.rung = False
+                if self.ring is not None:
+                    self.ring.stop.set()
+                    self.ring = None
+            elif self.ring is None and not self.rung:
+                self.rung = True
+                self.ring = Ring(self)
+
+    def lost_dmail(self):
+        # The monitor ended (dmail gone or restarted): stop any ring and forget
+        # the call state, so nothing rings on and chimes aren't held back.
+        with self.lock:
+            if self.ring is not None:
+                self.ring.stop.set()
+                self.ring = None
+            self.rung = False
+            self.in_call = False
+
+
+CALL_STATES = {"active", "held", "dialing", "alerting", "conversation", "waiting", "ending", "setup"}
+RING_MAX = 60  # seconds; the network sends an unanswered call to voicemail well before
+
+def calls_now():
+    """dmail's Calls value as text, or None if dmail can't be asked."""
+    try:
+        r = subprocess.run(["gdbus", "call", "--system", "--dest", "org.dmail",
+                            "--object-path", "/org/dmail", "--method",
+                            "org.freedesktop.DBus.Properties.Get", "org.dmail.Voice1", "Calls"],
+                           capture_output=True, text=True, timeout=5)
+        return r.stdout if r.returncode == 0 else None
+    except Exception:
+        return None
+
+def incoming_now():
+    text = calls_now()
+    return text is not None and "'incoming'" in text
+
+s = Sounds()
+
+def watch_dmail():
+    while True:
+        p = subprocess.Popen(["gdbus", "monitor", "--system", "--dest", "org.dmail",
+                              "--object-path", "/org/dmail"], stdout=subprocess.PIPE, text=True)
+        out = calls_now()  # a call already ringing at start
+        if out is not None:
+            s.calls(out)
+        for line in p.stdout:
+            if "does not have an owner" in line:   # dmail left the bus
+                s.lost_dmail()
+            elif "is owned by" in line:            # dmail (back) on the bus: resync
+                out = calls_now()
+                if out is not None:
+                    s.calls(out)
+            elif "org.dmail.Messages1.MessageReceived" in line:
+                s.chime("sms")
+            elif "PropertiesChanged" in line and "'org.dmail.Voice1'" in line and "'Calls'" in line:
+                s.calls(line.split("'Calls'", 1)[1])
+        p.wait()
+        s.lost_dmail()  # the monitor ended (dmail gone or restarted): never ring on
+        time.sleep(5)
+
+def watch_notifications():
+    # Watch Notify calls on the session bus (a monitor sees method calls).
+    skip = {"berlna-sounds"}
+    while True:
+        p = subprocess.Popen(["dbus-monitor", "--session",
+                              "type='method_call',interface='org.freedesktop.Notifications',member='Notify'"],
+                             stdout=subprocess.PIPE, text=True)
+        want = False
+        for line in p.stdout:
+            if line.startswith("method call") and "member=Notify" in line:
+                want = True
+            elif want and line.strip().startswith("string "):
+                want = False
+                app = line.strip()[7:].strip('"')
+                if app not in skip:
+                    s.chime("notification")
+        p.wait()
+        time.sleep(5)
+
+threading.Thread(target=watch_notifications, daemon=True).start()
+watch_dmail()
