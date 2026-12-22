@@ -24,9 +24,16 @@ failing test keeps the installed build.
 and installs code from GitHub as it is at that moment. Review the upstream
 changes to dmail and callaudio before a rebuild if that matters.
 
+**Messages:** dmail 2026.12.20 (phonewave 90e1c00) moves the message store
+under the PIN's key, converting it when it first runs. Before rebuilding dmail
+the script copies /var/lib/dmail to /var/lib/dmail-backup/<time>/ (root-only,
+messages.db through sqlite3's online backup; the last three kept).
+
 **Status (2026-12-21):** `--check` tested on the phone (pending: 60-odd
 packages including the denial shell; dmail 2026.12.20.r54 and callaudio
-2026.12.19.r10 to rebuild). The rebuild and full update have not been run yet.
+2026.12.19.r10 to rebuild). Rebuild dry run (checkout, patches, tests; nothing installed): dmail r54 =
+phonewave 90e1c00, patches apply, 179 tests pass; callaudio r10 = 2646271,
+patches apply, tests pass. The full update has not been run yet.
 
 The denial shell is not rebuilt automatically: after a `denial` update, redo
 the lock-screen shortcuts plugin (`denial/phonewave/shell/lock-shortcuts/`).

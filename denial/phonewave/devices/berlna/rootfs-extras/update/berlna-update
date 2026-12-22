@@ -131,6 +131,20 @@ EOF
   pacman -U --noconfirm "$pkgdir_root"/"$pkg"-*.pkg.tar.zst
 }
 
+# A consistent copy of dmail's state, messages included, before a new dmail
+# first opens it (2026.12.20 moves the message store under the PIN's key).
+# Root-only, beside the original; the last three are kept.
+backup_dmail() {
+  local dest=/var/lib/dmail-backup/$(date +%Y%m%d-%H%M%S)
+  install -d -m700 /var/lib/dmail-backup "$dest"
+  cp -a /var/lib/dmail/. "$dest/"
+  rm -f "$dest"/messages.db "$dest"/messages.db-wal "$dest"/messages.db-shm
+  sqlite3 /var/lib/dmail/messages.db ".backup '$dest/messages.db'"
+  chmod 600 "$dest/messages.db"
+  echo "dmail state backed up to $dest"
+  ls -1d /var/lib/dmail-backup/*/ | head -n -3 | xargs -r rm -rf
+}
+
 in_call() {
   [ "$(user_run busctl --user get-property org.callaudio /org/callaudio \
         org.callaudio.CallAudio1 Active 2>/dev/null)" = "b true" ]
@@ -210,6 +224,7 @@ fi
 failed=
 for r in "${rebuilds[@]}"; do
   say "Rebuilding ${r%%=*}"
+  [ "${r%%=*}" != dmail ] || backup_dmail
   rebuild "${r%%=*}" "${r#*=}" || failed=1
 done
 say "Restarting the phone services"
