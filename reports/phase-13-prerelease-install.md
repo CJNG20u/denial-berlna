@@ -1269,3 +1269,32 @@ the same app within 10 s (none); suppress-sound (none); another app
 `com.android.webview` on the phone's real dumpsys text and nothing for a
 "NOT installed/enabled" line. Both are installed on the phone. The image
 was rebuilt (see below).
+
+**Rebuilt v1.1 (after r24), the one to publish:** it supersedes the v1.1
+table above. Built from commit 736bc5f, `userdata.img` cd5fd1f6584bdf9e38cf14da1c51e11c077eb3c5974fa83ad9716ca4cfaa7dbd,
+expanding to 6,804,209,664 bytes with SHA-256 `2188b07d7a43f0bf99ff44403022f869faad3938e8cd74e527e981333aa4f715` (`simg2img` and
+the replay agree). berlna-sounds and berlna-webview are byte for byte the
+repo's. No root key, empty machine-id, none of the owner's names. The
+installer dry run sent all 6 pieces byte for byte.
+
+| Piece | Bytes | SHA-256 |
+|---|---:|---|
+| 000.bin | 1,038,451,548 | `5cbb08f4f6cc2d9b769bf6d1316f7e7f5aaea7c1bf8c5d2dd37298c520ab7d4c` |
+| 001.bin | 1,049,747,964 | `eb56a0dab7f9ce47ea3093f40fa666dec1a6b41129fb973d74b5f0f43f39f4b6` |
+| 002.bin | 1,065,480,756 | `911b4f12489d3d6895406b3a738dec9bd7fea58455eed1b14f4a21d47687baaf` |
+| 003.bin | 1,030,243,064 | `565231f284551925d0153a17f2b9142a2db971551c8af0268924c0c6f8456d95` |
+| 004.bin | 1,033,352,032 | `bec85a252084833a403ba8b14933c80a3613c90764d1384d8ca9767451c3cee3` |
+| 005.bin | 849,072,396 | `f628f82cdb031715e864d90c879d87bebbe7573dd0c4eeb6eed6e00543de507e` |
+
+**r25: NOT READY.** A multi-line body line that started with `error ` or
+`signal ` was taken for a message header (for example "Backup failed\nerror
+connecting to server"). Fixed: a message boundary is only a line that
+matches `^(method call|method return|signal|error) time=[0-9]`, the
+header format of the image's own `dbus-monitor` (format string
+`%s time=%ld.%06ld sender=%s -> destination=%s`, read from
+/usr/bin/dbus-monitor in the image). Tested with stand-ins: bodies with
+"error ...", "signal ...", "method call ..." and "method return ..." lines
+(all chime); a real signal and method return, then a multi-line one
+(chime); a new notification plus 5 multi-line updates (1 chime); the same
+app within 10 s (none); suppress-sound (none); the same app after 10 s
+(chime). The image was rebuilt (see below).

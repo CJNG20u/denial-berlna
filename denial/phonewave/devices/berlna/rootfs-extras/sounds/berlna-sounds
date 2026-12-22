@@ -133,6 +133,7 @@ class Sounds:
 
 
 CALL_STATES = {"active", "held", "dialing", "alerting", "conversation", "waiting", "ending", "setup"}
+HEADER = re.compile(r"^(method call|method return|signal|error) time=[0-9]")
 TOP_ARG = re.compile(r"^   (string|uint32|int32|array \[)")  # a Notify argument line
 APP_QUIET = 10  # seconds between chimes from one app
 RING_MAX = 60  # seconds; the network sends an unanswered call to voicemail well before
@@ -193,11 +194,9 @@ def watch_notifications():
         args = None
         nested = ""
         for line in p.stdout:
-            if line.startswith("method call") and "member=Notify" in line:
-                args, nested = [], ""
-                continue
-            if line.startswith(("method call", "method return", "signal ", "error ")):
-                args = None  # another message
+            if HEADER.match(line):
+                # a new message: dbus-monitor's header line, with its time=
+                args, nested = ([], "") if "member=Notify" in line else (None, "")
                 continue
             if args is None:
                 continue
