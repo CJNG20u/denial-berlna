@@ -1,0 +1,13 @@
+[Unit]
+Description=berlna: select Android's WebView (Google sign-in needs it)
+ConditionUser=!denial-setup
+After=graphical-session.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/bin/berlna-webview
+Restart=on-failure
+RestartSec=600
+
+[Install]
+WantedBy=graphical-session.target

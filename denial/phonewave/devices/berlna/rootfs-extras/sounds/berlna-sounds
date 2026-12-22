@@ -133,6 +133,7 @@ class Sounds:
 
 
 CALL_STATES = {"active", "held", "dialing", "alerting", "conversation", "waiting", "ending", "setup"}
+APP_QUIET = 10  # seconds between chimes from one app
 RING_MAX = 60  # seconds; the network sends an unanswered call to voicemail well before
 
 def calls_now():
@@ -176,20 +177,46 @@ def watch_dmail():
 
 def watch_notifications():
     # Watch Notify calls on the session bus (a monitor sees method calls).
+    # Notify(app_name s, replaces_id u, app_icon s, summary s, body s,
+    #        actions as, hints a{sv}, expire_timeout i): dbus-monitor prints
+    # each argument at an indent of 3 spaces, nested values deeper.
+    # Chime only for a new notification (replaces_id 0, not an update such as
+    # a download's progress), not with the hint suppress-sound, and at most
+    # once per app every APP_QUIET seconds.
     skip = {"berlna-sounds"}
+    last_by_app = {}
     while True:
         p = subprocess.Popen(["dbus-monitor", "--session",
                               "type='method_call',interface='org.freedesktop.Notifications',member='Notify'"],
                              stdout=subprocess.PIPE, text=True)
-        want = False
+        args = None
+        nested = ""
         for line in p.stdout:
             if line.startswith("method call") and "member=Notify" in line:
-                want = True
-            elif want and line.strip().startswith("string "):
-                want = False
-                app = line.strip()[7:].strip('"')
-                if app not in skip:
-                    s.chime("notification")
+                args, nested = [], ""
+                continue
+            if args is None or not line.strip():
+                continue
+            if not line.startswith("   "):
+                args = None  # another message
+                continue
+            if line.startswith("    "):
+                nested += " ".join(line.split()) + "\n"
+                continue
+            if line.strip() in ("]", ")"):
+                continue  # the end of an array printed at the argument's indent
+            args.append(line.strip())
+            if len(args) < 8:
+                continue
+            app = args[0][7:].strip('"') if args[0].startswith("string ") else ""
+            replaces = args[1].split()[-1] if args[1].startswith("uint32 ") else "0"
+            quiet = 'string "suppress-sound"\nvariant boolean true' in nested
+            args = None
+            now = time.monotonic()
+            if app in skip or replaces != "0" or quiet or now - last_by_app.get(app, -1e9) < APP_QUIET:
+                continue
+            last_by_app[app] = now
+            s.chime("notification")
         p.wait()
         time.sleep(5)
 

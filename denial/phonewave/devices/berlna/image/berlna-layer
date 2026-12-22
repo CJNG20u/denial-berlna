@@ -120,6 +120,14 @@ install -Dm755 -t "$root/usr/local/bin" "$x/sounds/berlna-sounds"
 install -Dm644 -t "$root/etc/systemd/user" "$x/sounds/berlna-sounds.service"
 ln -sf /etc/systemd/user/berlna-sounds.service "$root/etc/systemd/user/graphical-session.target.wants/"
 
+# 8c. Android's WebView: on new Android storage, Droidloom can come up with
+# no WebView selected, and Google sign-in then crashes. berlna-webview
+# selects the installed one once Android is running.
+say "Android WebView check"
+install -Dm755 -t "$root/usr/local/bin" "$x/webview/berlna-webview"
+install -Dm644 -t "$root/etc/systemd/user" "$x/webview/berlna-webview.service"
+ln -sf /etc/systemd/user/berlna-webview.service "$root/etc/systemd/user/graphical-session.target.wants/"
+
 # 9. A pre-release: root's key, for diagnosis over USB and Wi-Fi SSH.
 if [ -n "${BERLNA_SSH_KEY:-}" ]; then
   say "pre-release: root's SSH key"

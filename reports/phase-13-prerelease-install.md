@@ -1196,3 +1196,34 @@ shortcuts after the first login and after a restart.
 ## Published (2026-12-22)
 
 The owner asked to publish. The draft became the public release `edge2021-v1`, "Denial for Motorola edge 2021 (XT2141-2): v1" (latest, not a pre-release), with 12 assets. A logged-out download of SHA256SUMS matches. The text files hold no personal data. The working branch is still unpushed, so the release is tagged on `main`.
+
+## After the v1 install: notification beeps and Google sign-in (2026-12-22)
+
+- **A beep for every MB of a Play Store download.** `berlna-sounds`
+  chimed on every `Notify` call, and a download notification calls it
+  for each progress update. Fixed: it parses the Notify arguments from
+  `dbus-monitor` (top-level arguments at an indent of 3, array ends
+  skipped) and chimes only when `replaces_id` is 0 (a new notification,
+  not an update), not with the hint `suppress-sound`, and at most once per
+  app every 10 s. Tested with dbus-monitor-format stand-ins: 1 new and 6
+  progress updates give 1 chime; a second new one from the same app within
+  10 s, none; another app, 1; suppress-sound, none; the same app after
+  10 s, 1. Installed on the phone.
+- **Play Store sign-in loop, and Play services not installing.**
+  `com.google.android.gms.ui` crashed on every sign-in with
+  `MissingWebViewPackageException: No WebView installed`. `dumpsys
+  webviewupdate` showed "Current WebView package is null" and "Any WebView
+  package installed: false", even though `com.android.webview` 145
+  (`/product/app/webview`) was listed as valid and enabled. The WebView
+  service on the new Android storage never picked a provider.
+  `cmd webviewupdate set-webview-implementation com.android.webview`
+  fixed it, and Android keeps it (`settings global webview_provider`). The
+  owner then signed in. To make this automatic: `rootfs-extras/webview/`,
+  a user oneshot service after login. It waits up to 10 minutes for
+  "Android is ready" (it never starts Android itself), checks `dumpsys
+  webviewupdate` over Droidloom's adb, and selects the installed valid
+  WebView only when none is selected. Retried every 10 minutes if Android
+  isn't running. Added as berlna-layer step 8c. Installed on the phone,
+  where it reports that a WebView is selected.
+- Both fixes are in the repo. The published v1 release files don't have
+  them yet: they need a rebuilt image (a v1.1).
