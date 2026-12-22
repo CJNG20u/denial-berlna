@@ -12,6 +12,12 @@ apps.
 This project isn't affiliated with Motorola, Qualcomm or the Denial
 project.
 
+> **⚠ Use at your own risk.** Installing this erases your phone and replaces
+> its software. This is a community port provided **as is, without any
+> warranty**. The author is **not responsible** for bricked or damaged
+> phones, lost data, or any other problem that results from installing or
+> using it. If you aren't comfortable with that, don't install it.
+
 ## Supported phone
 
 | | Supported |
