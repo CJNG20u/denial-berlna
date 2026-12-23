@@ -48,6 +48,24 @@ The root grows to fill the storage at first start. The phone keeps its own
 Motorola firmware, which is read from its own partitions at every start.
 None of it is copied into this repository or the release.
 
+### After installing: get the latest fixes
+
+The phone updates itself with Denial's packages through `sudo berlna-update`.
+Fixes made since the release need one extra step, once. Open Terminal on the
+phone, with Wi-Fi or mobile data on, and run:
+
+```
+curl -fsSL https://raw.githubusercontent.com/CJNG20u/denial-berlna/main/denial/phonewave/devices/berlna/rootfs-extras/update/get-fixes | sudo sh
+sudo berlna-update
+```
+
+Type your PIN when asked, and `y` to update. The first run builds the phone's
+calls-and-texts service with its fixes, which takes about 15 minutes; leave
+the phone plugged in to a charger.
+
+Fixed since v1.1: `berlna-update` now builds on a freshly installed phone,
+and the GPS fix follows Denial's newer calls-and-texts service (2026-12-22).
+
 ## What works
 
 | Area | Status |

@@ -1,0 +1,25 @@
+#!/bin/sh
+# get-fixes: bring a phone installed from a release up to the repository's
+# latest berlna-update and dmail patches. Downloads everything first and
+# changes nothing unless every file arrived and the script parses.
+# Run as root:  curl -fsSL <raw URL of this file> | sudo sh
+set -eu
+B=https://raw.githubusercontent.com/CJNG20u/denial-berlna/main/denial/phonewave
+PATCHES="0001-dmail-run-the-IMS-bearer-on-the-profile-that-names-t.patch
+0002-dmail-send-SMS-over-IMS-where-the-network-has-no-CS-.patch
+0003-dmail-send-SMS-on-IMS-first-while-IMS-is-registered.patch
+0004-dmail-start-the-GNSS-engine-from-the-last-fix.patch"
+[ "$(id -u)" = 0 ] || { echo "run with sudo" >&2; exit 1; }
+T=$(mktemp -d); trap 'rm -rf "$T"' EXIT
+curl -fsSL "$B/devices/berlna/rootfs-extras/update/berlna-update" -o "$T/berlna-update"
+bash -n "$T/berlna-update"
+mkdir "$T/dmail"
+for p in $PATCHES; do
+  curl -fsSL "$B/services/modem/dmail/$p" -o "$T/dmail/$p"
+  grep -q '^From ' "$T/dmail/$p"
+done
+install -m 755 "$T/berlna-update" /usr/local/bin/berlna-update
+install -d /usr/local/share/berlna/patches/dmail
+rm -f /usr/local/share/berlna/patches/dmail/*.patch
+install -m 644 "$T"/dmail/*.patch /usr/local/share/berlna/patches/dmail/
+echo "Fixes installed. Now run:  sudo berlna-update"
