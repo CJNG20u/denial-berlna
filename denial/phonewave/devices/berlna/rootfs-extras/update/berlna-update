@@ -123,6 +123,7 @@ tools() {
   fi
   if [ ! -f "$CARGO_ENV" ]; then
     HOME=/root rustup default stable || return 1
+    mkdir -p "${CARGO_ENV%/*}"
     printf 'export PATH="$HOME/.cargo/bin:$PATH"\n' > "$CARGO_ENV"
   fi
 }
@@ -161,9 +162,9 @@ EOF
   (cd "$pkgdir_root" && runuser -u nobody -- env HOME="$pkgdir_root" PKGDEST="$pkgdir_root" \
      makepkg -f --nodeps --noconfirm >/dev/null)
   if [ -n "$out" ]; then
-    install -m644 -t "$out" "$pkgdir_root"/"$pkg"-*.pkg.tar.zst
+    install -m644 -t "$out" "$pkgdir_root"/"$pkg"-*.pkg.tar.*
   else
-    pacman -U --noconfirm "$pkgdir_root"/"$pkg"-*.pkg.tar.zst
+    pacman -U --noconfirm "$pkgdir_root"/"$pkg"-*.pkg.tar.*
   fi
 }
 

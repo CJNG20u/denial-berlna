@@ -1,22 +1,25 @@
-From a1d18286e8fb98e3d62292439a6e5daa2a64563e Mon Sep 17 00:00:00 2001
+From 8ede046fc3974cad895c821255dbbfe6753b2e35 Mon Sep 17 00:00:00 2001
 From: Ulises Sierra <sierraucj@gmail.com>
 Date: Mon, 21 Dec 2026 13:28:11 -0500
-Subject: [PATCH] dmail: run the IMS bearer on the profile that names the IMS
- APN
+Subject: [PATCH 1/4] dmail: run the IMS bearer on the profile that names the
+ IMS APN
 
 Verizon's modem configuration puts IMS on profile 1 and VZWADMIN on 2.
 The IMS bearer always ran on profile 2, so the modem's IMS stack got
 an admin bearer and never registered. Pick the 3GPP profile whose APN
-is the one the modem asked for; profile 2 when none is.
+is the one the modem asked for; profile 2 when none is. A profile that
+can't be read is skipped, not the end of the search.
 
-Base: phonewave 3567e4b. Tested on berlna (Verizon): IMS registered
+Tested on the Motorola edge 2021 (berlna, Verizon): IMS registered
 0.7 s after the bearer came up on profile 1.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
 ---
- src/ims.rs | 94 +++++++++++++++++++++++++++++++++++++++++++++++++++---
- 1 file changed, 90 insertions(+), 4 deletions(-)
+ src/ims.rs | 101 ++++++++++++++++++++++++++++++++++++++++++++++++++---
+ 1 file changed, 97 insertions(+), 4 deletions(-)
 
 diff --git a/src/ims.rs b/src/ims.rs
-index 542fd59..68dcfa3 100644
+index 42ade7c..992df78 100644
 --- a/src/ims.rs
 +++ b/src/ims.rs
 @@ -36,8 +36,13 @@ const LINK_LOCAL_MUX: u8 = 4;
@@ -34,7 +37,7 @@ index 542fd59..68dcfa3 100644
  const NO_PROFILE: u8 = 0xff;
  
  const SUBSCRIPTION_NONE: u32 = 0xff;
-@@ -395,6 +400,8 @@ struct Ims<'a> {
+@@ -401,6 +406,8 @@ struct Ims<'a> {
      modem: Option<Addr>,
      handshake: Option<ModemEnd>,
      bearer: Option<Bearer>,
@@ -43,7 +46,7 @@ index 542fd59..68dcfa3 100644
      txn: u16,
  }
  
-@@ -486,6 +493,7 @@ impl<'a> Ims<'a> {
+@@ -497,6 +504,7 @@ impl<'a> Ims<'a> {
              modem: None,
              handshake: None,
              bearer: None,
@@ -51,7 +54,7 @@ index 542fd59..68dcfa3 100644
              txn: 0,
          })
      }
-@@ -631,7 +639,7 @@ impl<'a> Ims<'a> {
+@@ -642,7 +650,7 @@ impl<'a> Ims<'a> {
                  // A failure after a success reply resets the phone: refuse in
                  // the reply itself.
                  let started = if apn.eq_ignore_ascii_case(BEARER_APN) {
@@ -60,7 +63,7 @@ index 542fd59..68dcfa3 100644
                  } else {
                      Err(format!("no bearer for APN {apn:?}"))
                  };
-@@ -703,10 +711,11 @@ impl<'a> Ims<'a> {
+@@ -714,10 +722,11 @@ impl<'a> Ims<'a> {
  
      /// Step 4: starts the bearer; its address. IPv6 first: Iliad refuses
      /// IPv4 on its IMS profile (nx809j, 2026-11-02).
@@ -73,7 +76,7 @@ index 542fd59..68dcfa3 100644
          let mut refused = Vec::new();
          for family in [IPV6, IPV4] {
              let wds = wds_on(
-@@ -718,7 +727,7 @@ impl<'a> Ims<'a> {
+@@ -729,7 +738,7 @@ impl<'a> Ims<'a> {
              .await?;
              let msg = Message::request(WDS_START_NETWORK)
                  .with(0x19, [family])
@@ -82,7 +85,7 @@ index 542fd59..68dcfa3 100644
                  .with(0x32, [NO_PROFILE])
                  .with(0x35, [CALL_EMBEDDED]);
              let reply = wds
-@@ -748,6 +757,73 @@ impl<'a> Ims<'a> {
+@@ -759,6 +768,80 @@ impl<'a> Ims<'a> {
          }
          Err(refused.join("; "))
      }
@@ -100,14 +103,21 @@ index 542fd59..68dcfa3 100644
 +                .await
 +                .map_err(|e| format!("profile list: {e}"))?;
 +            for index in profile_indexes(list.tlv(0x01).unwrap_or_default()) {
-+                let settings = wds
++                // One profile that can't be read doesn't end the search.
++                let settings = match wds
 +                    .call(
 +                        Message::request(WDS_GET_PROFILE_SETTINGS)
 +                            .with(0x01, [PROFILE_3GPP, index]),
 +                        TIMEOUT,
 +                    )
 +                    .await
-+                    .map_err(|e| format!("profile {index}: {e}"))?;
++                {
++                    Ok(settings) => settings,
++                    Err(e) => {
++                        log(format!("profile {index}: {e}; skipped"));
++                        continue;
++                    }
++                };
 +                if settings
 +                    .tlv(0x14)
 +                    .is_some_and(|a| a.eq_ignore_ascii_case(apn.as_bytes()))
@@ -156,7 +166,7 @@ index 542fd59..68dcfa3 100644
  }
  
  #[cfg(test)]
-@@ -823,6 +899,16 @@ mod tests {
+@@ -834,6 +917,16 @@ mod tests {
          assert!(a.wake().is_some());
      }
  

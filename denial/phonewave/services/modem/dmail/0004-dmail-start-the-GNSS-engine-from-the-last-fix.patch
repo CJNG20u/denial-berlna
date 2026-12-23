@@ -1,7 +1,7 @@
-From ccb5858c45664a7c557bb356a5720b7edca30a29 Mon Sep 17 00:00:00 2001
+From 2d428be2c6fdece1ff0cdf8c5ed7df392f230324 Mon Sep 17 00:00:00 2001
 From: Ulises Sierra <sierraucj@gmail.com>
 Date: Mon, 21 Dec 2026 18:59:21 -0500
-Subject: [PATCH] dmail: start the GNSS engine from the last fix
+Subject: [PATCH 4/4] dmail: start the GNSS engine from the last fix
 
 After a boot the modem's engine knows the time and the predicted orbits
 but not where it is, so it searches the whole sky and the first fix takes
@@ -11,17 +11,46 @@ Maps never finds the phone.
 Keep each session's first and last fix in the state directory
 (last-position, root-only) and give the next session it with
 QMI_LOC_INJECT_POSITION, reliability low, its radius widened by 30 m/s
-since the fix was taken; past 1500 km it is not given.
----
- src/daemon.rs   |  67 +++++++++++++++++++++++++++++-
- src/location.rs | 105 ++++++++++++++++++++++++++++++++++++++++++++++++
- 2 files changed, 171 insertions(+), 1 deletion(-)
+since the fix was taken; past 1500 km (about 14 hours) it is not given,
+and it is removed, with a half-written one a cut-short save left, when dmail
+next starts the modem or the engine with the
+clock synchronized. The README says what is kept and for how long.
 
+On the Motorola edge 2021 (berlna, Verizon) the first fix after a boot
+came 11 s after start-up.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ README.md       |   9 +++
+ src/daemon.rs   |  80 ++++++++++++++++++++++++-
+ src/location.rs | 156 ++++++++++++++++++++++++++++++++++++++++++++++++
+ 3 files changed, 244 insertions(+), 1 deletion(-)
+
+diff --git a/README.md b/README.md
+index 295a2f8..15494cd 100644
+--- a/README.md
++++ b/README.md
+@@ -26,6 +26,15 @@ the bus and waits: apps see no modem. The phone's user is in `dmail`.
+ Processes started before the user joined the group have no access until they
+ restart: the Denial session, and the user manager (it lingers on aston).
+ 
++The GNSS engine starts from the last fix: dmail keeps the first and last
++fix of each session in `/var/lib/dmail/last-position` (latitude, longitude,
++accuracy and time; readable by root only). It is used while the phone can be
++no more than 1500 km from it, at 30 m/s since the fix (about 14 hours).
++After that it is removed the next time dmail starts the modem or the engine
++with the clock synchronized; a phone that never does keeps it. To forget it
++sooner, stop dmail and delete `last-position` (and `last-position.part`, if
++a save was cut short); dmail saves the last fix again when a session ends.
++
+ ## Decisions
+ 
+ Decided on 2026-10-21.
 diff --git a/src/daemon.rs b/src/daemon.rs
-index a1fbc30..a040ad3 100644
+index 061c8a9..098d7b0 100644
 --- a/src/daemon.rs
 +++ b/src/daemon.rs
-@@ -995,6 +995,11 @@ struct Gnss {
+@@ -1005,6 +1005,11 @@ struct Gnss {
      /// The running XTRA refresh, and when the last one failed.
      xtra: Option<Task<()>>,
      xtra_failed: Rc<Cell<Option<Instant>>>,
@@ -33,7 +62,22 @@ index a1fbc30..a040ad3 100644
  }
  
  impl Gnss {
-@@ -2138,6 +2143,9 @@ impl Life {
+@@ -2130,6 +2135,14 @@ impl Life {
+     /// Looks for the modem's GNSS engine. Some modems register it only after
+     /// the services dmail waits for: then it is taken when it comes.
+     async fn find_gnss(&mut self, d: &Daemon<'_>) {
++        // A kept fix too old to help goes now, whether or not the modem has GNSS.
++        if let Some((now_ms, _)) = location::synced_time() {
++            match location::Kept::prune(&d.state_dir, now_ms) {
++                Ok(true) => log("location: removed a last fix too old to help, or a half-written one"),
++                Ok(false) => {}
++                Err(e) => log(format!("location: forgetting the last fix: {e}")),
++            }
++        }
+         let lookup = match Lookup::new(service::LOC).await {
+             Ok(lookup) => lookup,
+             Err(e) => {
+@@ -2161,6 +2174,9 @@ impl Life {
              used: Vec::new(),
              xtra: None,
              xtra_failed: Rc::default(),
@@ -43,7 +87,7 @@ index a1fbc30..a040ad3 100644
          });
          d.bus
              .update_location(|p| *p = LocationProps::with_state("off"));
-@@ -2159,7 +2167,7 @@ impl Life {
+@@ -2182,7 +2198,7 @@ impl Life {
          };
          match (wanted, g.session.is_some()) {
              (true, false) => {
@@ -52,7 +96,7 @@ index a1fbc30..a040ad3 100644
                      .await
                      .map_err(|e| {
                          log(format!("location: {e}"));
-@@ -2169,6 +2177,8 @@ impl Life {
+@@ -2192,6 +2208,8 @@ impl Life {
                  g.status = None;
                  g.satellites.clear();
                  g.used.clear();
@@ -61,7 +105,7 @@ index a1fbc30..a040ad3 100644
                  log("location: engine on");
                  g.refresh_xtra(d);
                  d.bus
-@@ -2198,6 +2208,9 @@ impl Life {
+@@ -2221,6 +2239,9 @@ impl Life {
          }
          // Closing the client ends whatever the stop left.
          drop(session);
@@ -71,7 +115,7 @@ index a1fbc30..a040ad3 100644
          lock_gnss(g.addr, false).await;
          log("location: engine off");
      }
-@@ -2217,6 +2230,15 @@ impl Life {
+@@ -2240,6 +2261,15 @@ impl Life {
                  }
                  d.nmea.send(&r);
                  if let Some(fix) = bus_fix(&r) {
@@ -87,7 +131,7 @@ index a1fbc30..a040ad3 100644
                      g.used = r.used_signals;
                      let satellites = bus_satellites(&g.satellites, &g.used);
                      d.bus.update_location(|p| {
-@@ -2278,6 +2300,25 @@ pub(crate) fn bus_fix(r: &location::Report) -> Option<bus::Fix> {
+@@ -2301,6 +2331,25 @@ pub(crate) fn bus_fix(r: &location::Report) -> Option<bus::Fix> {
      })
  }
  
@@ -113,7 +157,7 @@ index a1fbc30..a040ad3 100644
  /// What turns a horizontal radius of `confidence` percent into the radius
  /// of 68%, for a circular normal error: r(p) grows as sqrt(-ln(1 - p)).
  fn to_68(confidence: Option<u8>) -> f64 {
-@@ -2320,6 +2361,7 @@ fn bus_satellites(list: &[location::Satellite], used: &[(u16, u64)]) -> Vec<bus:
+@@ -2343,6 +2392,7 @@ fn bus_satellites(list: &[location::Satellite], used: &[(u16, u64)]) -> Vec<bus:
  async fn start_gnss(
      ex: &LocalExecutor<'static>,
      addr: Addr,
@@ -121,7 +165,7 @@ index a1fbc30..a040ad3 100644
      tx: Sender<Event>,
  ) -> Result<(Rc<Client>, Task<()>), String> {
      let ctl = Client::new(addr).map_err(|e| format!("QMI client: {e}"))?;
-@@ -2336,6 +2378,7 @@ async fn start_gnss(
+@@ -2363,6 +2413,7 @@ async fn start_gnss(
              Ok(false) => log("location: the clock is not synchronized, no time for the engine"),
              Err(e) => log(format!("location: injecting time: {e}")),
          }
@@ -129,21 +173,26 @@ index a1fbc30..a040ad3 100644
          location::start(&session, GNSS_SESSION)
              .await
              .map_err(|e| format!("starting the session: {e}"))?;
-@@ -2352,6 +2395,28 @@ async fn start_gnss(
+@@ -2379,6 +2430,33 @@ async fn start_gnss(
      Ok((session, task))
  }
  
 +/// Starts the engine from the last fix, when one is kept and still says
 +/// roughly where the phone is. Needs the synchronized clock to age it.
 +async fn inject_kept(ctl: &Client, state_dir: &Path) {
-+    let Some(kept) = location::Kept::load(state_dir) else {
-+        return;
-+    };
 +    let Some((now_ms, _)) = location::synced_time() else {
 +        return;
 +    };
++    // The same cleanup as at modem start: the clock may only now be synced.
++    match location::Kept::prune(state_dir, now_ms) {
++        Ok(true) => log("location: removed a last fix too old to help, or a half-written one"),
++        Ok(false) => {}
++        Err(e) => log(format!("location: forgetting the last fix: {e}")),
++    }
++    let Some(kept) = location::Kept::load(state_dir) else {
++        return;
++    };
 +    let Some(radius) = kept.uncertainty(now_ms) else {
-+        log("location: the last fix is too old to start from");
 +        return;
 +    };
 +    match location::inject_position(ctl, &kept, radius).await {
@@ -159,7 +208,7 @@ index a1fbc30..a040ad3 100644
  /// leaves an engine that is already locked alone.
  async fn lock_gnss(addr: Addr, if_needed: bool) {
 diff --git a/src/location.rs b/src/location.rs
-index 610b5c4..38ca9e4 100644
+index 88742c6..4efb1f4 100644
 --- a/src/location.rs
 +++ b/src/location.rs
 @@ -6,6 +6,7 @@
@@ -177,8 +226,8 @@ index 610b5c4..38ca9e4 100644
 +const INJECT_POSITION: u16 = 0x39;
  const SET_ENGINE_LOCK: u16 = 0x3a;
  const GET_ENGINE_LOCK: u16 = 0x3b;
- const GET_OPERATION_MODE: u16 = 0x4b;
-@@ -216,6 +218,82 @@ pub async fn inject_time(loc: &Client) -> Result<bool, Error> {
+ const SET_OPERATION_MODE: u16 = 0x4a;
+@@ -257,6 +259,114 @@ pub async fn inject_time(loc: &Client) -> Result<bool, Error> {
      ask(loc, msg).await.map(|_| true)
  }
  
@@ -249,6 +298,30 @@ index 610b5c4..38ca9e4 100644
 +        std::fs::rename(&part, state_dir.join(KEPT_FILE))
 +    }
 +
++    /// Removes the kept fix, and a half-written one a failed save left.
++    /// Both are tried; the first failure is returned.
++    pub fn forget(state_dir: &Path) -> std::io::Result<()> {
++        let kept = remove_if_present(&state_dir.join(KEPT_FILE));
++        let part = remove_if_present(&state_dir.join(format!("{KEPT_FILE}.part")));
++        kept.and(part)
++    }
++
++    /// Removes the kept fix if it is too old to help at `now_ms`, or
++    /// unreadable. Says whether it removed one.
++    /// A half-written fix a failed save left always goes.
++    pub fn prune(state_dir: &Path, now_ms: u64) -> std::io::Result<bool> {
++        let part = state_dir.join(format!("{KEPT_FILE}.part"));
++        let had_part = part.exists();
++        let part_gone = remove_if_present(&part);
++        let stale = match Self::load(state_dir) {
++            Some(kept) => kept.uncertainty(now_ms).is_none(),
++            None => state_dir.join(KEPT_FILE).exists(),
++        };
++        let kept_gone = if stale { Self::forget(state_dir) } else { Ok(()) };
++        part_gone.and(kept_gone)?;
++        Ok(stale || had_part)
++    }
++
 +    /// The radius the phone can be in now, `now_ms` being Unix
 +    /// milliseconds; None once that is too wide to help.
 +    pub fn uncertainty(&self, now_ms: u64) -> Option<f32> {
@@ -258,10 +331,18 @@ index 610b5c4..38ca9e4 100644
 +    }
 +}
 +
++/// Removes a file; one that isn't there is already gone.
++fn remove_if_present(path: &Path) -> std::io::Result<()> {
++    match std::fs::remove_file(path) {
++        Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e),
++        _ => Ok(()),
++    }
++}
++
  /// The time in Unix milliseconds and its uncertainty in milliseconds, if the
  /// kernel says the clock is synchronized.
  pub(crate) fn synced_time() -> Option<(u64, u32)> {
-@@ -587,6 +665,33 @@ pub fn signal(s: &Satellite) -> Option<(&'static str, f64)> {
+@@ -628,6 +738,52 @@ pub fn signal(s: &Satellite) -> Option<(&'static str, f64)> {
  mod tests {
      use super::*;
  
@@ -290,6 +371,25 @@ index 610b5c4..38ca9e4 100644
 +        // Older than the clock: no younger than it was.
 +        assert_eq!(k.uncertainty(0), Some(100.0));
 +        assert_eq!(k.uncertainty(k.time_ms + 50_000_000), None);
++        let dir = std::env::temp_dir().join(format!("dmail-forget-{}", std::process::id()));
++        std::fs::create_dir_all(&dir).unwrap();
++        let part = dir.join(format!("{KEPT_FILE}.part"));
++        k.save(&dir).unwrap();
++        assert!(!Kept::prune(&dir, k.time_ms + 60_000).unwrap());
++        assert_eq!(Kept::load(&dir), Some(k));
++        // A fresh fix stays; a half-written one beside it goes.
++        std::fs::write(&part, "1").unwrap();
++        assert!(Kept::prune(&dir, k.time_ms + 60_000).unwrap());
++        assert_eq!(Kept::load(&dir), Some(k));
++        assert!(!part.exists());
++        // A stale fix goes, with its half-written one.
++        std::fs::write(&part, "1").unwrap();
++        assert!(Kept::prune(&dir, k.time_ms + 50_000_000).unwrap());
++        assert_eq!(Kept::load(&dir), None);
++        assert!(!part.exists());
++        // Forgetting what isn't there is not an error.
++        Kept::forget(&dir).unwrap();
++        std::fs::remove_dir_all(&dir).unwrap();
 +    }
 +
      fn indication(id: u16, tlvs: &[(u8, Vec<u8>)]) -> Message {

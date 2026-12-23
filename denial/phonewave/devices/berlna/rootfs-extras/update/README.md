@@ -35,5 +35,12 @@ packages including the denial shell; dmail 2026.12.20.r54 and callaudio
 phonewave 90e1c00, patches apply, 179 tests pass; callaudio r10 = 2646271,
 patches apply, tests pass. The full update has not been run yet.
 
+**Status (2026-12-22):** dmail 2026.12.22.r57 (phonewave 5bc8843) changed the
+GNSS lookup, so the last-fix patch was rebased onto it. Built on the phone with
+`--package` (181 tests pass) and installed: health checks pass, VoLTE and data
+up, first GNSS fix 1.1 s. Two script fixes came out of it: create root's
+`~/.cargo` before writing its env file, and accept any makepkg package
+extension (the phone's makepkg writes `.pkg.tar.xz`).
+
 The denial shell is not rebuilt automatically: after a `denial` update, redo
 the lock-screen shortcuts plugin (`denial/phonewave/shell/lock-shortcuts/`).
