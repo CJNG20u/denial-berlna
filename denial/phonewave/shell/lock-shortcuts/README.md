@@ -1,4 +1,4 @@
-# berlna lock-screen shortcuts
+# berlna lock-screen shortcuts and home row
 
 Flashlight (bottom left) and camera (bottom right) on the phone lock screen.
 Denial's lock-screen plugin widgets are drawn under `IgnorePointer`, so the
@@ -12,6 +12,24 @@ writes (and app launches) while the session is locked, so the button writes
 reads the LED back. The camera opens the unlock prompt and
 starts the Camera app once the session unlocks (up to 60 s); Denial shows only
 the calls app over the lock screen.
+
+## Home: five apps across
+
+`make-plugin.py` also changes the home page of the same copy, on the phone in
+portrait only:
+
+- Five columns instead of four. Icons keep their size; the space between
+  columns is 9 instead of 22. Rows keep their height, so home keeps its rows.
+- No names under the bottom row. Screen readers still get them.
+- A clock four columns wide is centered over the five.
+- The app drawer keeps four columns and its names.
+
+Home saves its layout (`~/.config/denia-home/layout.json`) as one list of
+cells, row by row. A layout made with four columns shows its icons in other
+cells with five, so move them once. Until the desktop is built, and for a few
+seconds after each unlock, Denial's own four-column home shows.
+
+Built and run on the phone with denial 0.7.10.
 
 ## In the berlna image: automatic
 
@@ -52,6 +70,8 @@ the stamp no longer matches, so the next session rebuilds. To turn it off:
      mobile PIN keys: in the stage's `keySize`, use `maxWidth * 0.29`,
      `maxHeight * 0.125` and `.clamp(64.0, 112.0)` (stock 0.25, 0.11 and
      64-92), and in the pad use `columnGap = keySize * 0.16` (stock 0.3).
+   - for the five-app home row, use the edits under "Home" in
+     `make-plugin.py`.
 4. Run `denial-plugins add ~/plugins/berlna_desktop`,
    `denial-plugins remove denial_desktop`, then `denial-plugins apply` from
    inside the session. To go back: `denial-plugins undo`.
