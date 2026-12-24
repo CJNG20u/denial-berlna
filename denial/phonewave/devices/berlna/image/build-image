@@ -10,8 +10,7 @@
 #   --no-gapps     leave out droidloom-gapps (Google's apps and the Play
 #                  Store, which Denial's own image includes)
 #   --personal     one person's own image (never published): DIR/root is
-#                  copied over the image's root, and new apps' icons get the
-#                  iOS-style shape. berlna-layer has the details.
+#                  copied over the image's root. berlna-layer has the details.
 #
 # Environment: BERLNA_PKGS (dmail and callaudio built by
 # `berlna-update --package ... --out DIR`), BERLNA_BIN (umtprd and the

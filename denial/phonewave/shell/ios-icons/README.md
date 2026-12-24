@@ -23,9 +23,12 @@ app's own picture, follows the app's icon updates, and leaves alone any icon
 it did not make. It needs only librsvg and Python. An icon it cannot read
 stays as it is.
 
-The public image has neither the service nor these icons. `build-image
---personal DIR` adds the service and whatever is in `DIR/root`, for an image
-that is not published.
+The berlna image has these icons and the service by default, in
+`/usr/local/share/icons` (release v1.1 and earlier do not). To go back to
+Denial's own icons there: as root, delete
+`/usr/local/share/icons/hicolor/scalable/apps`; as the desktop user, run
+`systemctl --user mask --now berlna-icon-style.path berlna-icon-style.service`
+and delete the icons the service made in the folder above.
 
 ## Sources
 
