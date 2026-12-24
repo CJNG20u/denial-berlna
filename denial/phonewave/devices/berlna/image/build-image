@@ -3,11 +3,15 @@
 # Droidloom), plus berlna-layer's fixes, packed as image/build packs it.
 #
 # Usage: build-image PHONEWAVE OUT [--pre-release KEY.pub] [--no-gapps]
+#                    [--personal DIR]
 #   PHONEWAVE      a checkout of github.com/denialwm/phonewave
 #   OUT            where userdata.img and its log go
 #   --pre-release  root may log in with KEY.pub over SSH (never published)
 #   --no-gapps     leave out droidloom-gapps (Google's apps and the Play
 #                  Store, which Denial's own image includes)
+#   --personal     one person's own image (never published): DIR/root is
+#                  copied over the image's root, and new apps' icons get the
+#                  iOS-style shape. berlna-layer has the details.
 #
 # Environment: BERLNA_PKGS (dmail and callaudio built by
 # `berlna-update --package ... --out DIR`), BERLNA_BIN (umtprd and the
@@ -23,16 +27,21 @@ set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 pw=$(cd "${1:?usage: build-image PHONEWAVE OUT}" && pwd); out=${2:?usage: build-image PHONEWAVE OUT}
 shift 2
-key= gapps=1
+key= gapps=1 personal=
 while [ $# -gt 0 ]; do
   case $1 in
     --pre-release) key=$(cat "${2:?--pre-release KEY.pub}"); shift 2 ;;
     --no-gapps) gapps=0; shift ;;
+    --personal) personal=$(cd "${2:?--personal DIR}" && pwd); shift 2
+      [ -d "$personal/root" ] || { echo "--personal: no $personal/root" >&2; exit 2; } ;;
     *) echo "unknown option $1" >&2; exit 2 ;;
   esac
 done
 : "${BERLNA_PKGS:?}" "${BERLNA_BIN:?}" "${PHONEWAVE_CACHE:?}"
 mkdir -p "$out"
+# An image with someone's own files says so beside it, from the start.
+rm -f "$out/PERSONAL-DO-NOT-PUBLISH"
+[ -z "$personal" ] || echo "userdata.img holds one person's own apps and addresses." > "$out/PERSONAL-DO-NOT-PUBLISH"
 
 b=$pw/image/build-berlna
 sed -e 's|^  "\$here/init-boot" --check$|  : # berlna: no shared init_boot|' \
@@ -47,6 +56,7 @@ chmod +x "$b"
 
 export BERLNA_LAYER=$here/berlna-layer BERLNA_DEVICE=$(dirname "$here")
 export BERLNA_SERVICES=$(cd "$here/../../../services" && pwd) BERLNA_SSH_KEY=$key BERLNA_GAPPS=$gapps
+export BERLNA_PERSONAL=$personal
 "$b" --published --droidloom
 img=$PHONEWAVE_CACHE/image/out/userdata.img
 mv "$img" "$out/userdata.img"

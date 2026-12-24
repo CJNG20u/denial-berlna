@@ -14,6 +14,19 @@ any package. Denial updates leave them alone.
 Icons for Android apps and other apps with their own logos are not here: those
 logos belong to their owners.
 
+## New apps: the icon service
+
+`service/` holds a user service that gives a newly installed app's icon the
+same rounded shape. `berlna-icon-style.path` watches the lists of apps, and
+`berlna-icon-style` writes the shaped icon to the folder above. It keeps the
+app's own picture, follows the app's icon updates, and leaves alone any icon
+it did not make. It needs only librsvg and Python. An icon it cannot read
+stays as it is.
+
+The public image has neither the service nor these icons. `build-image
+--personal DIR` adds the service and whatever is in `DIR/root`, for an image
+that is not published.
+
 ## Sources
 
 The PNGs in `icons/` are 512x512 renders (`rsvg-convert`) of the SVGs in

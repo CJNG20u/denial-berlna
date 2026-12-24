@@ -34,5 +34,18 @@ denial-plugins add "$plugin"
 # Already off on a second run: not an error.
 denial-plugins remove denial_desktop || true
 denial-plugins apply
+# A personal image brings its own first home layout, made for this desktop's
+# five columns. Once: afterwards home is the person's to arrange.
+layout=/usr/local/share/berlna/home-layout.json
+if [ -f "$layout" ] && [ ! -e "$state/home-layout" ]; then
+	home=${XDG_CONFIG_HOME:-$HOME/.config}/denia-home
+	mkdir -p "$home"
+	[ ! -f "$home/layout.json" ] || cp "$home/layout.json" "$home/layout.json.before-berlna"
+	cp "$layout" "$home/layout.json.new"
+	mv "$home/layout.json.new" "$home/layout.json"
+	: > "$state/home-layout"
+	# Home reads its layout when it starts.
+	denial-plugins apply
+fi
 echo "$want" > "$stamp"
 echo "berlna-lock-shortcuts: built and applied for $want"

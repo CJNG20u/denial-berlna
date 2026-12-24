@@ -14,9 +14,11 @@
 #   BERLNA_SSH_KEY   optional: a public key for root, a pre-release only
 #   BERLNA_GAPPS     0 removes droidloom-gapps (Google's apps, the Play
 #                    Store); else kept, as in Denial's own image
+#   BERLNA_PERSONAL  optional: a folder with one person's own additions, for
+#                    an image that is never published (step 8d)
 #
 # Nothing of one person or one phone goes in: no account, Wi-Fi, keys (but
-# BERLNA_SSH_KEY), machine-id or firmware. The phone's own firmware comes
+# BERLNA_SSH_KEY), own apps (but BERLNA_PERSONAL), machine-id or firmware. The phone's own firmware comes
 # from its partitions at every start (the boot image's stock-firmware).
 set -euo pipefail
 root=${1:?usage: berlna-layer ROOT}
@@ -127,6 +129,24 @@ say "Android WebView check"
 install -Dm755 -t "$root/usr/local/bin" "$x/webview/berlna-webview"
 install -Dm644 -t "$root/etc/systemd/user" "$x/webview/berlna-webview.service"
 ln -sf /etc/systemd/user/berlna-webview.service "$root/etc/systemd/user/graphical-session.target.wants/"
+
+# 8d. A personal image only: the person's own apps, icons and settings.
+# BERLNA_PERSONAL/root is copied over the root as root's files. Its
+# usr/local/share/{applications,icons} come before the system's, and
+# usr/local/share/berlna/home-layout.json is the first home layout
+# (berlna-lock-shortcuts). New apps' icons get the iOS-style shape.
+if [ -n "${BERLNA_PERSONAL:-}" ]; then
+  say "PERSONAL image, not for publishing: files from the personal folder"
+  tar -C "$BERLNA_PERSONAL/root" --owner=0 --group=0 --mode='u+rwX,go+rX,go-w' -cf - . |
+    tar -C "$root" --no-overwrite-dir -xpf -
+  is_src=$dev/../../shell/ios-icons/service
+  install -Dm755 -t "$root/usr/local/bin" "$is_src/berlna-icon-style"
+  install -Dm644 -t "$root/etc/systemd/user" "$is_src/berlna-icon-style.service" "$is_src/berlna-icon-style.path"
+  for u in service path; do
+    ln -sf "/etc/systemd/user/berlna-icon-style.$u" "$root/etc/systemd/user/graphical-session.target.wants/"
+  done
+  echo "This image holds one person's own files: do not publish it." > "$root/etc/berlna-personal"
+fi
 
 # 9. A pre-release: root's key, for diagnosis over USB and Wi-Fi SSH.
 if [ -n "${BERLNA_SSH_KEY:-}" ]; then

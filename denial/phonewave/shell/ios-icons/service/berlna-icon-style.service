@@ -1,0 +1,13 @@
+[Unit]
+Description=berlna: give new apps' icons the iOS-style shape
+ConditionUser=!denial-setup
+After=graphical-session.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/bin/berlna-icon-style
+Nice=10
+TimeoutStartSec=300
+
+[Install]
+WantedBy=graphical-session.target

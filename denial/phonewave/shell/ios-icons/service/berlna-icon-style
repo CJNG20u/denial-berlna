@@ -1,0 +1,267 @@
+#!/usr/bin/env -S python3 -I
+"""Give new apps' icons the same rounded shape as the iOS-style set.
+
+Runs in the user's session when the list of apps changes
+(berlna-icon-style.path). For every app in the launcher that has no icon in
+~/.local/share/icons/hicolor/scalable/apps, it writes one there: the app's own
+picture, cut to the shape and size the set uses. Icons it did not make, or
+that were changed since, are never touched. Only librsvg is needed.
+
+--once: do not wait for the list to settle, and do not refresh the desktop.
+"""
+import base64
+import hashlib
+import json
+import os
+import struct
+import subprocess
+import sys
+import time
+import zlib
+from pathlib import Path
+
+HOME = Path.home()
+DATA = Path(os.environ.get("XDG_DATA_HOME") or HOME / ".local/share")
+STATE = Path(os.environ.get("XDG_STATE_HOME") or HOME / ".local/state") / "berlna/icon-style.json"
+OUT = DATA / "icons/hicolor/scalable/apps"
+ROOTS = [DATA, Path("/usr/local/share"), Path("/usr/share")]
+SIZES = ["scalable", "512x512", "256x256", "192x192", "128x128", "96x96", "64x64", "48x48"]
+TYPES = {".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".svg": "image/svg+xml"}
+# A personal image keeps its ready-made icons here.
+READY = Path("/usr/local/share/icons/hicolor/scalable/apps")
+MAX_BYTES = 8 << 20
+# The set's shape: a 448 square in a 512 canvas, with corners of 116.
+BOX, PAD, RADIUS = 448, 32, 116
+PROBE = 96
+
+
+def entry(path):
+    fields, inside = {}, False
+    for line in path.read_text(errors="replace").splitlines():
+        line = line.strip()
+        if line.startswith("["):
+            inside = line == "[Desktop Entry]"
+        elif inside and "=" in line:
+            key, value = line.split("=", 1)
+            fields.setdefault(key.strip(), value.strip())
+    return fields
+
+
+def app_icons():
+    """The icon names of the apps the launcher shows."""
+    seen, names = set(), set()
+    for root in ROOTS:
+        for path in sorted((root / "applications").glob("*.desktop")):
+            if path.name in seen:
+                continue
+            seen.add(path.name)
+            try:
+                fields = entry(path)
+            except OSError:
+                continue
+            if any(fields.get(k, "").lower() == "true" for k in ("NoDisplay", "Hidden", "Terminal")):
+                continue
+            name = fields.get("Icon", "")
+            if Path(name).suffix.lower() in TYPES:
+                name = name[: -len(Path(name).suffix)]
+            # An icon given as a path cannot be replaced by name.
+            if name and "/" not in name and "\\" not in name and not name.startswith("."):
+                names.add(name)
+    return sorted(names)
+
+
+def source_of(name):
+    for root in ROOTS:
+        places = [root / "pixmaps"] + [root / "icons/hicolor" / s / "apps" for s in SIZES]
+        for place in places:
+            if place == OUT:
+                continue
+            for suffix in TYPES:
+                path = place / (name + suffix)
+                if path.is_file() and path.stat().st_size <= MAX_BYTES:
+                    return path
+    return None
+
+
+def render(svg, size):
+    done = subprocess.run(
+        ["rsvg-convert", "--unlimited", "-w", str(size), "-h", str(size)],
+        input=svg.encode(), capture_output=True, timeout=30, check=True)
+    return done.stdout
+
+
+def pixels(png):
+    """The RGBA rows of an 8-bit PNG as rsvg-convert writes it."""
+    at, data, head = 8, b"", None
+    while at < len(png):
+        size, kind = struct.unpack(">I4s", png[at:at + 8])
+        body = png[at + 8:at + 8 + size]
+        if kind == b"IHDR":
+            head = struct.unpack(">IIBBBBB", body)
+        elif kind == b"IDAT":
+            data += body
+        at += size + 12
+    width, height, depth, colour, _, _, interlace = head
+    if depth != 8 or colour not in (2, 6) or interlace:
+        raise ValueError("unexpected PNG format")
+    step = 4 if colour == 6 else 3
+    raw, stride = zlib.decompress(data), width * step
+    rows, last = [], bytearray(stride)
+    for y in range(height):
+        kind = raw[y * (stride + 1)]
+        row = bytearray(raw[y * (stride + 1) + 1:(y + 1) * (stride + 1)])
+        for x in range(stride):
+            a = row[x - step] if x >= step else 0
+            b = last[x]
+            c = last[x - step] if x >= step else 0
+            if kind == 1:
+                add = a
+            elif kind == 2:
+                add = b
+            elif kind == 3:
+                add = (a + b) // 2
+            elif kind == 4:
+                p = a + b - c
+                pa, pb, pc = abs(p - a), abs(p - b), abs(p - c)
+                add = a if pa <= pb and pa <= pc else b if pb <= pc else c
+            else:
+                add = 0
+            row[x] = (row[x] + add) & 255
+        rows.append([tuple(row[i:i + 3]) + ((row[i + 3],) if step == 4 else (255,))
+                     for i in range(0, stride, step)])
+        last = row
+    return rows
+
+
+def picture(path):
+    data = base64.b64encode(path.read_bytes()).decode()
+    return f"data:{TYPES[path.suffix.lower()]};base64,{data}"
+
+
+def svg(view, body):
+    return (f'<svg xmlns="http://www.w3.org/2000/svg" '
+            f'xmlns:xlink="http://www.w3.org/1999/xlink" viewBox="{view}">{body}</svg>')
+
+
+def restyle(path):
+    uri = picture(path)
+    rows = pixels(render(svg(f"0 0 {PROBE} {PROBE}",
+                             f'<image width="{PROBE}" height="{PROBE}" xlink:href="{uri}"/>'), PROBE))
+    solid = [(x, y) for y in range(PROBE) for x in range(PROBE) if rows[y][x][3] > 200]
+    if len(solid) < PROBE:
+        raise ValueError("the icon is empty or cannot be read")
+    left, right = min(x for x, _ in solid), max(x for x, _ in solid) + 1
+    top, bottom = min(y for _, y in solid), max(y for _, y in solid) + 1
+    side = max(right - left, bottom - top)
+
+    def at(fx, fy):
+        return rows[min(PROBE - 1, int(top + fy * (bottom - top)))][
+            min(PROBE - 1, int(left + fx * (right - left)))]
+
+    # A tile fills its box nearly to the corners; a circle does not.
+    square = min(right - left, bottom - top) > side * 0.94
+    tile = square and all(at(x, y)[3] > 200 for x, y in (
+        (.1, .1), (.9, .1), (.1, .9), (.9, .9), (.5, .03), (.5, .97), (.03, .5), (.97, .5)))
+    if tile:
+        back, fill = at(.5, .04)[:3], BOX
+    else:
+        # A free-standing logo sits on white, or on dark when it is itself light.
+        light = sum((299 * rows[y][x][0] + 587 * rows[y][x][1] + 114 * rows[y][x][2]) / 1000
+                    for x, y in solid) / len(solid)
+        back, fill = ((28, 28, 30) if light > 215 else (255, 255, 255)), BOX * 0.72
+    scale = fill / side
+    size = PROBE * scale
+    x = 256 - (left + right) / 2 * scale
+    y = 256 - (top + bottom) / 2 * scale
+    shape = f'<rect x="{PAD}" y="{PAD}" width="{BOX}" height="{BOX}" rx="{RADIUS}"'
+    return render(svg("0 0 512 512",
+                      f'<clipPath id="c">{shape}/></clipPath>'
+                      f'{shape} fill="#{bytes(back).hex()}"/>'
+                      f'<g clip-path="url(#c)"><image x="{x:.3f}" y="{y:.3f}" width="{size:.3f}" '
+                      f'height="{size:.3f}" xlink:href="{uri}"/></g>'), 512)
+
+
+def digest(data):
+    return hashlib.sha256(data).hexdigest()
+
+
+def write(path, data):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    new = path.with_name(f".{path.name}.new")
+    new.write_bytes(data)
+    os.replace(new, path)
+
+
+def update():
+    try:
+        made = json.loads(STATE.read_text())
+    except (OSError, ValueError):
+        made = {}
+    changed = []
+    for name in app_icons():
+        source = source_of(name)
+        if source is None or source.parent == READY:
+            continue
+        out, before = OUT / f"{name}.png", made.get(name)
+        theirs = [p for p in OUT.glob("*") if p.stem == name and p.suffix.lower() in (*TYPES, ".webp")]
+        try:
+            origin = digest(source.read_bytes())
+            if before and before["source"] == origin and (theirs or before.get("failed")):
+                continue
+            if theirs and not (before and theirs == [out] and
+                               digest(out.read_bytes()) == before.get("made")):
+                continue  # Someone's own icon.
+            try:
+                image = restyle(source)
+            except (ValueError, IndexError, zlib.error, subprocess.SubprocessError) as error:
+                print(f"{name}: left as it is ({error})", flush=True)
+                made[name] = {"source": origin, "failed": True}
+                continue
+            write(out, image)
+        except OSError as error:
+            print(f"{name}: {error}", flush=True)
+            continue
+        made[name] = {"source": origin, "made": digest(image)}
+        changed.append(name)
+        print(f"{name}: styled", flush=True)
+    write(STATE, json.dumps(made, indent=1, sort_keys=True).encode())
+    return changed
+
+
+def listing():
+    found = []
+    for place in [r / "applications" for r in ROOTS] + [DATA / "icons/hicolor/128x128/apps"]:
+        try:
+            found += [(e.path, e.stat().st_mtime_ns) for e in os.scandir(place)]
+        except OSError:
+            pass
+    return sorted(found)
+
+
+def refresh():
+    """The desktop reads icons again when the list of apps changes."""
+    temporary = DATA / "applications/berlna-icon-refresh.desktop"
+    temporary.parent.mkdir(parents=True, exist_ok=True)
+    temporary.write_text("[Desktop Entry]\nType=Application\nName=refresh\nExec=true\nNoDisplay=true\n")
+    time.sleep(1)
+    temporary.unlink(missing_ok=True)
+
+
+def main():
+    if "--once" in sys.argv:
+        update()
+        return
+    # An install writes several files: wait until two seconds pass without a
+    # change, and look again for changes made while icons were drawn.
+    for _ in range(30):
+        before = listing()
+        time.sleep(2)
+        if listing() != before:
+            continue
+        if update():
+            refresh()
+        elif listing() == before:
+            break
+
+
+main()
